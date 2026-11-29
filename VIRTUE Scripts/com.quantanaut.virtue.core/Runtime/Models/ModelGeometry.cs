@@ -117,7 +117,6 @@ namespace VirtueCore.Models
             {0, 4}, {1, 5}, {2, 6}, {3, 7}  // Connecting edges
             };
 
-            Material lineMaterial = new Material(Shader.Find("Sprites/Default"));
 
             if (isReal)
             {
@@ -134,8 +133,7 @@ namespace VirtueCore.Models
                     lineRenderer.SetPosition(0, vertices[edges[i, 0]]);
                     lineRenderer.SetPosition(1, vertices[edges[i, 1]]);
 
-                    lineRenderer.material = lineMaterial;
-                    lineRenderer.material.renderQueue = -1;
+                    lineRenderer.sharedMaterial = SharedMaterials.Line(-1);
 
                     lines[i].transform.parent = prism.transform;
                     lines[i].transform.localPosition = Vector3.zero;
@@ -259,7 +257,6 @@ namespace VirtueCore.Models
             };
 
             List<GameObject> lineObjects = new List<GameObject>();
-            Material lineMaterial = new Material(Shader.Find("Sprites/Default"));
             for (int i = 0; i < 12; i++)
             {
                 GameObject line = new GameObject("Line");
@@ -270,8 +267,7 @@ namespace VirtueCore.Models
                 lineRenderer.endWidth = lineThickness;
                 lineRenderer.SetPosition(0, vertices[edges[i, 0]]);
                 lineRenderer.SetPosition(1, vertices[edges[i, 1]]);
-                lineRenderer.material = lineMaterial;
-                lineRenderer.material.renderQueue = -1;
+                lineRenderer.sharedMaterial = SharedMaterials.Line(-1);
 
                 line.transform.parent = hexahedron.transform;
                 line.transform.localPosition = Vector3.zero;
@@ -343,7 +339,7 @@ namespace VirtueCore.Models
 
             lineRenderer.positionCount = segments + 1;
             lineRenderer.widthMultiplier = lineThickness;
-            lineRenderer.material = new Material(Shader.Find("Sprites/Default"));
+            lineRenderer.sharedMaterial = SharedMaterials.Line();
 
             for (int i = 0; i <= segments; i++)
             {
@@ -406,7 +402,6 @@ namespace VirtueCore.Models
                 Vector3 start;
                 Vector3 end;
                 LineRenderer lr = new LineRenderer();
-                Material whiteDiffuseMat = new Material(Shader.Find("Sprites/Default"));
                 for (float j = (-0.5f); j <= 0.5f; j++)
                 {
 
@@ -422,8 +417,7 @@ namespace VirtueCore.Models
                     lines[lineIndex].transform.position = start;
                     lines[lineIndex].AddComponent<LineRenderer>();
                     lr = lines[lineIndex].GetComponent<LineRenderer>();
-                    lr.material = whiteDiffuseMat;
-                    lr.material.renderQueue = -1;
+                    lr.sharedMaterial = SharedMaterials.Line(-1);
                     lr.SetWidth(lineThickness, lineThickness);
                     lr.SetPosition(0, start);
                     lr.SetPosition(1, end);
@@ -442,8 +436,7 @@ namespace VirtueCore.Models
                         lines[lineIndex].transform.position = start;
                         lines[lineIndex].AddComponent<LineRenderer>();
                         lr = lines[lineIndex].GetComponent<LineRenderer>();
-                        lr.material = whiteDiffuseMat;
-                        lr.material.renderQueue = -1;
+                        lr.sharedMaterial = SharedMaterials.Line(-1);
                         lr.SetWidth(lineThickness, lineThickness);
                         lr.SetPosition(0, start);
                         lr.SetPosition(1, end);
@@ -462,8 +455,7 @@ namespace VirtueCore.Models
                             lines[lineIndex].transform.position = start;
                             lines[lineIndex].AddComponent<LineRenderer>();
                             lr = lines[lineIndex].GetComponent<LineRenderer>();
-                            lr.material = whiteDiffuseMat;
-                            lr.material.renderQueue = -1;
+                            lr.sharedMaterial = SharedMaterials.Line(-1);
                             lr.SetWidth(lineThickness, lineThickness);
                             lr.SetPosition(0, start);
                             lr.SetPosition(1, end);
@@ -483,8 +475,7 @@ namespace VirtueCore.Models
                     lines[lineIndex].transform.position = start;
                     lines[lineIndex].AddComponent<LineRenderer>();
                     lr = lines[lineIndex].GetComponent<LineRenderer>();
-                    lr.material = whiteDiffuseMat;
-                    lr.material.renderQueue = 100;
+                    lr.sharedMaterial = SharedMaterials.Line(100);
                     lr.SetWidth(lineThickness, lineThickness);
                     lr.SetPosition(0, start);
                     lr.SetPosition(1, end);
@@ -503,8 +494,7 @@ namespace VirtueCore.Models
                         lines[lineIndex].transform.position = start;
                         lines[lineIndex].AddComponent<LineRenderer>();
                         lr = lines[lineIndex].GetComponent<LineRenderer>();
-                        lr.material = whiteDiffuseMat;
-                        lr.material.renderQueue = -1;
+                        lr.sharedMaterial = SharedMaterials.Line(-1);
                         lr.SetWidth(lineThickness, lineThickness);
                         lr.SetPosition(0, start);
                         lr.SetPosition(1, end);
@@ -669,7 +659,7 @@ namespace VirtueCore.Models
             LineRenderer lineRenderer = lineObject.AddComponent<LineRenderer>();
 
             // Set line material and appearance
-            lineRenderer.material = new Material(Shader.Find("Sprites/Default"));
+            lineRenderer.sharedMaterial = SharedMaterials.Line();
             lineRenderer.startWidth = lineThickness;
             lineRenderer.endWidth = lineThickness;
             lineRenderer.positionCount = 2;

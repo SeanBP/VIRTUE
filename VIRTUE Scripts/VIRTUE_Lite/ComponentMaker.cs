@@ -25,8 +25,8 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private string filename = "EIC_ePIC.json";
-    private string lastFilename = "EIC_ePIC.json";
+    private string filename = "BNL/ePIC.json";
+    private string lastFilename = "BNL/ePIC.json";
     private StreamReader source;
     private string fileContents;
     private List<GameObject> nameTagObjects = new List<GameObject>();  // Stores references to name tags
@@ -86,7 +86,7 @@ public class ComponentMaker : MonoBehaviour
 
         figures.SetActive(false);
         LoadFilesIntoDropdown();
-        int initialIndex = FileSelection.FindIndex(fileNames, "EIC_ePIC.json");
+        int initialIndex = FileSelection.FindIndex(fileNames, "BNL/ePIC.json");
         if (initialIndex != -1)
         {
             fileDropdown.value = initialIndex;
@@ -198,6 +198,10 @@ public class ComponentMaker : MonoBehaviour
         modelTextCache = detectorText.text;
         detectorText.text = "";
 
+
+        // Alphas are written directly below, so the fade cache's recorded
+        // values no longer hold; the next fade rebuilds it.
+        componentFadeCache = null;
 
         // Immediately hide all components by setting their alpha to 0
         for (int i = 0; i < detectorParts.Count; i++)
@@ -562,6 +566,9 @@ public class ComponentMaker : MonoBehaviour
         FileSelection.ShowSelection(fileDropdown, -1);
     }
 
+    // The container the current JSON model's parts were moved under.
+    private GameObject jsonModelRoot;
+
     public void ResetModelState()
     {
         activeModel = null;
@@ -602,6 +609,21 @@ public class ComponentMaker : MonoBehaviour
         }
 
         GameObject[] components = detectorObjects.ToArray();
+
+        // FindObjectsOfType above only returns active objects, so a model
+        // hidden with Hide Model (or an FBX still waiting for its materials)
+        // would be left in memory. Destroy everything this model owns, active
+        // or not; never the scene's own models under "Models".
+        foreach (GameObject part in detectorParts)
+        {
+            if (part != null && part.transform.root.name != "Models")
+                Destroy(part);
+        }
+        if (jsonModelRoot != null)
+        {
+            Destroy(jsonModelRoot);
+            jsonModelRoot = null;
+        }
 
         // Clear and destroy any detector components
         detectorParts = new List<GameObject>();
@@ -717,6 +739,7 @@ public class ComponentMaker : MonoBehaviour
                     // IMPORTANT: detectorParts is left unchanged so tour mode still
                     // has access to every individual detector component.
                     GameObject jsonRoot = new GameObject(modelTitle);
+                    jsonModelRoot = jsonRoot;
 
                     foreach (GameObject part in detectorParts)
                     {

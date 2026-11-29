@@ -99,11 +99,17 @@ public class TourMaker : MonoBehaviour
         foreach (string relative in files)
         {
             string name = FileListing.DisplayName(relative);
+            string fullPath = FileListing.FullPath(path, relative);
 
-            tourFiles.Add(FileListing.FullPath(path, relative));
+            // Tours whose header has "hidden": true are left out of the
+            // list, the same as hidden model and event files.
+            if (FileHeaderFlags.IsHidden(fullPath))
+                continue;
+
+            tourFiles.Add(fullPath);
             displayNames.Add(name);
 
-            if (name == "ePIC_Tour")
+            if (name == "EIC Tour")
             {
                 defaultIndex = displayNames.Count - 1;
             }
@@ -347,12 +353,26 @@ public class TourMaker : MonoBehaviour
 
         // Model fade and text change straight away.
         componentMaker?.ActivateComponents(scene.model_settings);
-        titleText.text = scene.text.title;
-        bodyText.text = scene.text.body;
+        ShowSceneText(scene.text);
 
         if (sceneTransitionCoroutine != null)
             StopCoroutine(sceneTransitionCoroutine);
         sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+    }
+
+    // Fills in the scene's title and body. A scene with neither has its text
+    // box hidden altogether -- tourText holds both text boxes and the
+    // translucent panel behind them.
+    private void ShowSceneText(TourText text)
+    {
+        string title = text != null && text.title != null ? text.title : "";
+        string body = text != null && text.body != null ? text.body : "";
+
+        titleText.text = title;
+        bodyText.text = body;
+
+        bool hasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
+        tourText.SetActive(hasText);
     }
 
     // Moves (or teleports) the camera to the scene, then starts its event:

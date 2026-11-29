@@ -65,8 +65,8 @@ public class EventLoader : MonoBehaviour
     private Vector3 bFieldDirection = Vector3.forward;
     private float[] trackerGeometry;
 
-    public string filename = "NCDIS_Q2=100_Pythia8.json";
-    private string lastFilename = "NCDIS_Q2=100_Pythia8.json";
+    public string filename = "BNL/ePIC Events.json";
+    private string lastFilename = "BNL/ePIC Events.json";
     private string targetVersion = "3.2.3";
     // 3.2.0 event files remain compatible: the only change since then is the
     // header field rename (experiment -> title), which this parser already
@@ -113,11 +113,21 @@ public class EventLoader : MonoBehaviour
     private ComponentMaker componentMaker;
 
     // Start is called before the first frame update
+    // The file list is built here rather than in Start, because Awake runs
+    // for every script before any Start: ComponentMaker's Start can load
+    // the default model, whose header.event_file then asks for an event
+    // file by name. If that came before this list existed, the file wasn't
+    // found, the event was emptied (clearing filename), and Start below
+    // fell back to the first listed file instead of the default.
+    void Awake()
+    {
+        LoadFilesIntoDropdown();
+    }
+
     void Start()
     {
         componentMaker = FindAnyObjectByType<ComponentMaker>();
 
-        LoadFilesIntoDropdown();
         int initialIndex = FileSelection.FindIndex(fileNames, filename);
         if (initialIndex != -1)
         {

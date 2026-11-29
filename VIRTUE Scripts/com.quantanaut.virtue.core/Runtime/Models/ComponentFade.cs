@@ -16,15 +16,29 @@ namespace VirtueCore.Models
     //    which is why some transitions stuttered and others didn't. They're
     //    switched back on when they fade in.
     //  * Each part's renderer, material and lines are looked up once per
-    //    model (the Cache), not every frame.
+    //    model (the Cache), not every frame -- and so are their current
+    //    alphas and on/off states, which the cache then keeps up to date as
+    //    it changes them. Working out which parts a scene changes is then
+    //    plain array work, done in the first frame of the scene change, so
+    //    the fades start together with the camera move. (Reading those
+    //    values back from Unity for every part, spread over frames, took
+    //    longer than the whole camera move on phones with the large tour
+    //    models, so lines only appeared once the camera had arrived.)
     //  * Only parts (and lines) whose alpha actually changes are animated;
     //    those are updated every frame, so fades stay smooth.
-    //  * The one-off passes over every part (building the cache, reading the
-    //    starting alphas) are spread over frames within a small time budget.
+    //  * The one-off pass over every part (building the cache) is spread
+    //    over frames within a small time budget.
+    //
+    // Anything that changes these parts' alphas or renderer on/off states
+    // other than through Fade must drop the cache (set it to null), so the
+    // next fade rebuilds it from the parts as they actually are.
     public static class ComponentFade
     {
         public const float DefaultFrameBudgetMs = 1.5f;
         private const int MinPartsPerFrame = 50;
+
+        // On/off state of a part's renderer or of its lines.
+        private const sbyte StateOff = 0, StateOn = 1, StateUnknown = -1;
 
         // Per-model lookups. Rebuilt when the part list is replaced (a new
         // model) or grows.
@@ -35,6 +49,12 @@ namespace VirtueCore.Models
             internal Renderer[] renderers;
             internal Material[] materials;
             internal LineRenderer[][] lines;
+
+            // Current values, as last read or written.
+            internal float[] meshAlpha;
+            internal float[][] lineAlpha;
+            internal sbyte[] meshState;
+            internal sbyte[] lineState;   // all of a part's lines together
 
             public bool Matches(List<GameObject> parts)
             {
@@ -54,7 +74,11 @@ namespace VirtueCore.Models
                 sourceCount = count,
                 renderers = new Renderer[count],
                 materials = new Material[count],
-                lines = new LineRenderer[count][]
+                lines = new LineRenderer[count][],
+                meshAlpha = new float[count],
+                lineAlpha = new float[count][],
+                meshState = new sbyte[count],
+                lineState = new sbyte[count]
             };
 
             Stopwatch watch = Stopwatch.StartNew();
@@ -62,6 +86,7 @@ namespace VirtueCore.Models
             for (int i = 0; i < count; i++)
             {
                 GameObject part = parts[i];
+                LineRenderer[] partLines;
                 if (part != null)
                 {
                     Renderer renderer = part.GetComponent<Renderer>();
@@ -69,13 +94,27 @@ namespace VirtueCore.Models
                     // .material: the renderer's own instance (made once), so
                     // changing alpha never touches a material shared with
                     // other parts.
-                    cache.materials[i] = renderer != null ? renderer.material : null;
-                    cache.lines[i] = part.GetComponentsInChildren<LineRenderer>(true);
+                    Material material = renderer != null ? renderer.material : null;
+                    cache.materials[i] = material;
+                    if (material != null) cache.meshAlpha[i] = material.color.a;
+                    cache.meshState[i] = renderer == null ? StateUnknown
+                                       : renderer.enabled ? StateOn : StateOff;
+                    partLines = part.GetComponentsInChildren<LineRenderer>(true);
                 }
                 else
                 {
-                    cache.lines[i] = new LineRenderer[0];
+                    partLines = new LineRenderer[0];
+                    cache.meshState[i] = StateUnknown;
                 }
+
+                cache.lines[i] = partLines;
+                float[] alphas = new float[partLines.Length];
+                for (int j = 0; j < partLines.Length; j++)
+                    if (partLines[j] != null) alphas[j] = partLines[j].startColor.a;
+                cache.lineAlpha[i] = alphas;
+                // Lines may be in mixed states; the first SetLines call
+                // settles them.
+                cache.lineState[i] = StateUnknown;
 
                 if (++done >= MinPartsPerFrame && watch.Elapsed.TotalMilliseconds > frameBudgetMs)
                 {
@@ -95,11 +134,11 @@ namespace VirtueCore.Models
                                        float frameBudgetMs = DefaultFrameBudgetMs)
         {
             int count = cache.sourceCount;
-            Stopwatch watch = Stopwatch.StartNew();
-            int done = 0;
 
-            // 1. Starting alphas and which parts change. Parts already at an
-            //    alpha of 0 that stay there are switched off on the way.
+            // 1. Starting alphas and which parts change -- from the cache, so
+            //    this is quick enough for every part in one frame. Parts
+            //    already at an alpha of 0 that stay there are switched off on
+            //    the way.
             List<int> changing = new List<int>();
             float[] meshStart = new float[count];
             float[][] lineStart = new float[count][];
@@ -108,55 +147,43 @@ namespace VirtueCore.Models
             {
                 bool changes = false;
 
-                Material material = cache.materials[i];
-                if (material != null)
+                if (cache.materials[i] != null)
                 {
-                    meshStart[i] = material.color.a;
+                    meshStart[i] = cache.meshAlpha[i];
                     if (!Mathf.Approximately(meshStart[i], meshTargets[i]))
                         changes = true;
                     else if (meshTargets[i] <= 0f)
-                        SetEnabled(cache.renderers[i], false);
+                        SetMesh(cache, i, false);
                 }
 
-                LineRenderer[] partLines = cache.lines[i];
-                float[] starts = new float[partLines.Length];
-                for (int j = 0; j < partLines.Length; j++)
+                float[] alphas = cache.lineAlpha[i];
+                float[] starts = (float[])alphas.Clone();
+                bool linesChange = false;
+                for (int j = 0; j < starts.Length; j++)
                 {
-                    LineRenderer line = partLines[j];
-                    if (line == null) continue;
-                    starts[j] = line.startColor.a;
-                    if (!Mathf.Approximately(starts[j], lineTargets[i]))
-                        changes = true;
-                    else if (lineTargets[i] <= 0f)
-                        SetEnabled(line, false);
+                    if (cache.lines[i][j] != null && !Mathf.Approximately(starts[j], lineTargets[i]))
+                        linesChange = true;
                 }
+                if (linesChange)
+                    changes = true;
+                else if (lineTargets[i] <= 0f)
+                    SetLines(cache, i, false);
                 lineStart[i] = starts;
 
                 if (changes) changing.Add(i);
-
-                if (++done >= MinPartsPerFrame && watch.Elapsed.TotalMilliseconds > frameBudgetMs)
-                {
-                    yield return null;
-                    watch.Restart();
-                    done = 0;
-                }
             }
 
-            int changeCount = changing.Count;
-            if (changeCount == 0)
+            if (changing.Count == 0)
                 yield break;
 
             // 2. Anything fading in has to be drawn from the start.
             foreach (int i in changing)
             {
                 if (meshTargets[i] > 0f && cache.materials[i] != null)
-                    SetEnabled(cache.renderers[i], true);
+                    SetMesh(cache, i, true);
 
                 if (lineTargets[i] > 0f)
-                {
-                    foreach (LineRenderer line in cache.lines[i])
-                        SetEnabled(line, true);
-                }
+                    SetLines(cache, i, true);
             }
 
             // 3. Animate every changing part every frame.
@@ -177,13 +204,10 @@ namespace VirtueCore.Models
             foreach (int i in changing)
             {
                 if (meshTargets[i] <= 0f)
-                    SetEnabled(cache.renderers[i], false);
+                    SetMesh(cache, i, false);
 
                 if (lineTargets[i] <= 0f)
-                {
-                    foreach (LineRenderer line in cache.lines[i])
-                        SetEnabled(line, false);
-                }
+                    SetLines(cache, i, false);
             }
         }
 
@@ -193,12 +217,15 @@ namespace VirtueCore.Models
             Material material = cache.materials[i];
             if (material != null && !Mathf.Approximately(meshStart, meshTarget))
             {
+                float a = Mathf.Lerp(meshStart, meshTarget, s);
                 Color c = material.color;
-                c.a = Mathf.Lerp(meshStart, meshTarget, s);
+                c.a = a;
                 material.color = c;
+                cache.meshAlpha[i] = a;
             }
 
             LineRenderer[] partLines = cache.lines[i];
+            float[] alphas = cache.lineAlpha[i];
             for (int j = 0; j < partLines.Length; j++)
             {
                 LineRenderer line = partLines[j];
@@ -211,13 +238,32 @@ namespace VirtueCore.Models
                 ec.a = a;
                 line.startColor = sc;
                 line.endColor = ec;
+                alphas[j] = a;
             }
         }
 
-        private static void SetEnabled(Renderer renderer, bool enabled)
+        private static void SetMesh(Cache cache, int i, bool enabled)
         {
-            if (renderer != null && renderer.enabled != enabled)
-                renderer.enabled = enabled;
+            sbyte want = enabled ? StateOn : StateOff;
+            if (cache.meshState[i] == want) return;
+
+            Renderer renderer = cache.renderers[i];
+            if (renderer == null) return;
+            if (renderer.enabled != enabled) renderer.enabled = enabled;
+            cache.meshState[i] = want;
+        }
+
+        private static void SetLines(Cache cache, int i, bool enabled)
+        {
+            sbyte want = enabled ? StateOn : StateOff;
+            if (cache.lineState[i] == want) return;
+
+            foreach (LineRenderer line in cache.lines[i])
+            {
+                if (line != null && line.enabled != enabled)
+                    line.enabled = enabled;
+            }
+            cache.lineState[i] = want;
         }
     }
 }

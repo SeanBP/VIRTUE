@@ -13,6 +13,35 @@ namespace VirtueCore.Events
     // these methods return.
     public static class EventGeometry
     {
+        // Event spheres and cubes are display-only. GameObject.CreatePrimitive
+        // also gives each one a collider, which was immediately switched off
+        // -- tens of thousands of them for a large event file, all built and
+        // kept for nothing. These are the same built-in meshes with just a
+        // MeshFilter and MeshRenderer.
+        private static readonly Dictionary<PrimitiveType, Mesh> primitiveMeshes = new Dictionary<PrimitiveType, Mesh>();
+
+        private static Mesh PrimitiveMesh(PrimitiveType type)
+        {
+            if (!primitiveMeshes.TryGetValue(type, out Mesh mesh) || mesh == null)
+            {
+                GameObject temp = GameObject.CreatePrimitive(type);
+                temp.SetActive(false);
+                mesh = temp.GetComponent<MeshFilter>().sharedMesh;
+                UnityEngine.Object.Destroy(temp);
+                primitiveMeshes[type] = mesh;
+            }
+            return mesh;
+        }
+
+        // Like GameObject.CreatePrimitive (same name and mesh), without the
+        // collider. The caller assigns the material.
+        private static GameObject CreateDisplayPrimitive(PrimitiveType type)
+        {
+            GameObject go = new GameObject(type.ToString(), typeof(MeshFilter), typeof(MeshRenderer));
+            go.GetComponent<MeshFilter>().sharedMesh = PrimitiveMesh(type);
+            return go;
+        }
+
         public static Material MakeMaterial(float[] color_rgba)
         {
             Material material = new Material(Shader.Find("Transparent/Diffuse"))
@@ -87,9 +116,8 @@ namespace VirtueCore.Events
         public static (GameObject particle, Vector3 finalPosition, Vector3 direction) CreateParticle(Particle particleData, float totScale, Func<float[], Material> makeMaterial)
         {
             // Create a particle GameObject
-            GameObject particle = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            GameObject particle = CreateDisplayPrimitive(PrimitiveType.Sphere);
             particle.transform.localScale = new Vector3(particleData.size * totScale, particleData.size * totScale, particleData.size * totScale);
-            particle.GetComponent<Collider>().enabled = false;
             particle.GetComponent<Renderer>().enabled = false;
 
             // Set particle material and color
@@ -129,7 +157,7 @@ namespace VirtueCore.Events
             {
                 Hits JsonHitObject = hits[j];
                 timeData[j] = JsonHitObject.time_ns;
-                GameObject hitObject = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                GameObject hitObject = CreateDisplayPrimitive(PrimitiveType.Sphere);
                 hitObject.transform.position = new Vector3(
                     -1f * JsonHitObject.position[0] * totScale,
                     JsonHitObject.position[1] * totScale,
@@ -140,7 +168,6 @@ namespace VirtueCore.Events
                     JsonHitObject.size * totScale,
                     JsonHitObject.size * totScale
                 );
-                hitObject.GetComponent<Collider>().enabled = false;
                 hitObject.GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonHitObject.color_rgba);
@@ -168,11 +195,10 @@ namespace VirtueCore.Events
 
                 blockTimeData[j] = JsonBlockObject.time_ns;
 
-                eventBlockObjects[j] = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                eventBlockObjects[j] = CreateDisplayPrimitive(PrimitiveType.Cube);
                 eventBlockObjects[j].transform.position = new Vector3(-1f * JsonBlockObject.position[0] * totScale, JsonBlockObject.position[1] * totScale, JsonBlockObject.position[2] * totScale);
                 eventBlockObjects[j].transform.localScale = new Vector3(JsonBlockObject.size[0] * totScale, JsonBlockObject.size[1] * totScale, JsonBlockObject.size[2] * totScale);
                 eventBlockObjects[j].transform.eulerAngles = new Vector3(JsonBlockObject.euler_angles_deg[0], -JsonBlockObject.euler_angles_deg[1], JsonBlockObject.euler_angles_deg[2]);
-                eventBlockObjects[j].GetComponent<Collider>().enabled = false;
                 eventBlockObjects[j].GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonBlockObject.color_rgba);
@@ -284,7 +310,7 @@ namespace VirtueCore.Events
                 float granularity = JsonClusterObject.granularity * totScale;
                 float length = JsonClusterObject.length * totScale;
 
-                eventClusterObjects[j] = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                eventClusterObjects[j] = CreateDisplayPrimitive(PrimitiveType.Cube);
 
                 // Determine the direction vector
                 Vector3 direction = new Vector3(x, y, z).normalized;
@@ -299,7 +325,6 @@ namespace VirtueCore.Events
                 // Rotate the cube to face away from the origin (point along the direction vector)
                 eventClusterObjects[j].transform.rotation = Quaternion.LookRotation(direction);
 
-                eventClusterObjects[j].GetComponent<Collider>().enabled = false;
                 eventClusterObjects[j].GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonClusterObject.color_rgba);
@@ -471,7 +496,7 @@ namespace VirtueCore.Events
 
                         lineRenderer.startWidth = lineWidth;
                         lineRenderer.endWidth = lineWidth;
-                        lineRenderer.material = new Material(Shader.Find("Sprites/Default")) { renderQueue = RenderOrder.EventQueue };
+                        lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
                         lineRenderer.startColor = color;
                         lineRenderer.endColor = color;
 
@@ -547,7 +572,7 @@ namespace VirtueCore.Events
 
                         lineRenderer.startWidth = lineWidth;
                         lineRenderer.endWidth = lineWidth;
-                        lineRenderer.material = new Material(Shader.Find("Sprites/Default")) { renderQueue = RenderOrder.EventQueue };
+                        lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
                         lineRenderer.startColor = color;
                         lineRenderer.endColor = color;
 

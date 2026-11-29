@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace VirtueCore.Shared
 {
-    // Reads flags from a model/event file's "header" object without parsing
+    // Reads flags from a model/event/tour file's "header" object without parsing
     // the whole file -- event files in particular can be very large, and the
     // file lists are rebuilt every time the menu opens.
     //
@@ -19,12 +19,6 @@ namespace VirtueCore.Shared
         // this much of the file is read to find it. A header that starts or
         // ends beyond this counts as "not hidden".
         private const int MaxHeaderBytes = 64 * 1024;
-
-        [Serializable]
-        private class Flags
-        {
-            public bool hidden = false;
-        }
 
         private struct CacheEntry
         {
@@ -90,8 +84,16 @@ namespace VirtueCore.Shared
 
             try
             {
-                Flags flags = JsonUtility.FromJson<Flags>(header);
-                return flags != null && flags.hidden;
+                // Accepts both "hidden": true and "hidden": "true" -- the
+                // bundled example files use the quoted form, which
+                // JsonUtility won't read into a bool.
+                if (MiniJson.Parse(header) is Dictionary<string, object> fields &&
+                    fields.TryGetValue("hidden", out object value))
+                {
+                    if (value is bool b) return b;
+                    if (value is string s) return string.Equals(s.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+                }
+                return false;
             }
             catch (Exception)
             {

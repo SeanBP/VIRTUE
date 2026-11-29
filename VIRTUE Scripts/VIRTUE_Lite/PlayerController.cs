@@ -32,7 +32,7 @@ public class PlayerController : MonoBehaviour
     private int notGroundedFrames = 0; // Count frames player has been in the air
     private int ledgeFallThreshold = 10; // Number of frames to wait before detecting ledge fall
 
-    private float distance = 10f;
+    private float distance = 14f;
 
     private int viewNum = 0;
 
@@ -404,7 +404,7 @@ public class PlayerController : MonoBehaviour
         }
         catch
         {
-            distance = 10f;
+            distance = 14f;
         }
 
         if (Mathf.Abs(distance) < 0.2f)

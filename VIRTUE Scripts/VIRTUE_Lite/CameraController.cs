@@ -25,7 +25,7 @@ public class CameraController : MonoBehaviour
     private bool orthoView = false;
 
     private float sensitivity = 1f;
-    private float distance = 10f;
+    private float distance = 14f;
 
     private bool inTour = false;
     public float targetMoveDuration = 1.0f;
@@ -266,18 +266,25 @@ public class CameraController : MonoBehaviour
         float desiredXAngle = pivot.eulerAngles.x;
 
         Quaternion rotation = Quaternion.Euler(desiredXAngle, desiredYAngle, 0);
-        transform.position = target.position - (rotation * offset);
+        Vector3 toTarget = rotation * offset;
+        transform.position = target.position - toTarget;
 
         if (transform.position.y < target.position.y - 0.5f)
         {
             transform.position = new Vector3(transform.position.x, target.position.y - 0.5f, transform.position.z);
+            toTarget = target.position - transform.position;
         }
         if (looping == true)
         {
             target.transform.position = new Vector3(0f, 0f, 0f);
+            toTarget = target.position - transform.position;
         }
+        // Aim along the offset itself rather than LookAt(target): the camera
+        // sits only ~1 cm from the target, and subtracting two world
+        // positions that close loses precision far from the origin (out
+        // along a collider ring), which made turning move in visible steps.
         if (!inTour)
-            transform.LookAt(target);
+            transform.rotation = Quaternion.LookRotation(toTarget);
         else if (tourRotationActive)
             transform.rotation = Quaternion.Slerp(tourRotationStart, tourRotationEnd, tourRotationProgress);
         else
@@ -298,7 +305,7 @@ public class CameraController : MonoBehaviour
         }
         catch
         {
-            distance = 10f;
+            distance = 14f;
         }
         
         if (distance < 0.2f)
