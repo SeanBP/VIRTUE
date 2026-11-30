@@ -1,0 +1,944 @@
+#!/usr/bin/env python3
+"""
+VIRTUE Preview -- an ultra-lightweight VIRTUE Lite: renders VIRTUE model, event and tour JSON files to images,
+drawn the way VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib.
+
+    python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [--tour TOUR.json] [options]
+
+  * With a tour: one image per tour scene -- the scene's camera (perspective or orthographic), the model
+    components it shows (with its highlighted lines), the event it plays, and its title/body text box.
+  * Without a tour: one image from VIRTUE's default camera (at x = 10 m looking at the origin), every model
+    component shown, and event --event (default 0).
+  * A file that isn't given isn't drawn: no --model, no detector; no --events, no event. (--tour-files
+    loads the model and events files a tour's header names instead, as VIRTUE does.)
+
+Examples
+    python3 virtue_preview.py --model ePIC.json --events "ePIC Events.json" --event 3
+    python3 virtue_preview.py --tour "EIC Tour.json" --tour-files -o eic_tour --aspect 4:3 --format jpg
+    python3 virtue_preview.py --tour T.json --model M.json --scenes 0,4-6 --width 1280 --labels
+
+How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite, and the Lite scene)
+  * Geometry: blocks, toroids, hexahedra and spheroids are built with the same vertices and triangles, in the
+    same order, as ModelGeometry.cs (so toroids keep their bore open); hits, blocks, hexahedra, clusters, jets
+    and helical tracks as EventGeometry.cs. Units, header scale and the mirrored x axis as in the loaders.
+  * Draw order: every part is see-through (Transparent/Diffuse: no depth writes, back faces culled), so the
+    picture is purely the order things are drawn in. Model component k (in index order) gets render queue
+    count - k clamped to 1..2999, so earlier components draw later, i.e. on top; parts sharing a queue are
+    sorted back to front above queue 2500 and front to back at or below it, as Unity does. Inside a part,
+    triangles draw in mesh order. Then highlighted lines and name tags (queue 3000), then the event (3500,
+    sorted back to front).
+  * Lighting: flat white ambient plus the scene's two directional lights. Model meshes carry no normals in
+    VIRTUE, so they show their plain colour; spheres, cubes and cones of events (and spheroids) are lit.
+  * Camera: 60 deg vertical field of view, clip planes 0.05 m and 2500 m, black background. A tour scene with
+    camera_settings.projection "orthographic"/"ortho" uses an orthographic camera of half-height
+    max(|position - focus|, 0.2) / 3, as TourData.cs sizes it.
+  * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
+    out like the Lite UI (800x600 reference canvas, scaled to fit), text wrapped and cut off where VIRTUE
+    cuts it. A scene with no title and no body shows no box.
+  * Events are drawn as they stand once fully played (everything shown, beam particles gone); --time NS
+    shows the event at that time after the collision instead (negative times show the incoming beams).
+"""
+import argparse
+import json
+import math
+import os
+import re
+import sys
+
+import numpy as np
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.collections import PolyCollection  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+from matplotlib.font_manager import FontProperties  # noqa: E402
+from matplotlib.textpath import TextPath  # noqa: E402
+
+# ----------------------------------------------------------------------------------------------------------
+# VIRTUE Lite constants (scripts and the level0 scene)
+# ----------------------------------------------------------------------------------------------------------
+FOV_DEG = 60.0                     # Main Camera field of view (vertical)
+NEAR, FAR = 0.05, 2500.0           # Main Camera clip planes
+DEFAULT_POSITION = (10.0, 0.0, 0.0)  # PlayerController.ResetPosition, looking at the origin
+DEFAULT_FOCUS = (0.0, 0.0, 0.0)
+AMBIENT = 1.0                      # RenderSettings: flat ambient, white
+LIGHTS = [                         # the two directional lights: (unit vector towards the light, intensity)
+    (np.array([-0.4472, 0.1256, -0.8856]), 0.6698),
+    (np.array([0.3214, 0.7660, -0.5567]), 0.6792),
+]
+DETECTOR_QUEUE_MIN, DETECTOR_QUEUE_MAX = 1, 2999   # RenderOrder.cs
+LINE_QUEUE, EVENT_QUEUE = 3000, 3500
+LINE_WIDTH = 0.01                  # ComponentMaker.lineThickness (m)
+TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
+TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
+C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
+
+# Tour text box (Canvas/TourTextContainer), in reference-canvas units (800 x 600, CanvasScaler "shrink"),
+# origin at the bottom left of the screen: panel rectangle, title and body text rectangles.
+PANEL_RECT = (0.0, 0.0, 375.0, 156.25)
+PANEL_RGBA = (0.075, 0.075, 0.075, 0.737)
+TITLE_RECT, TITLE_SIZE = (22.5, 123.5, 372.5, 146.0), 16
+BODY_RECT, BODY_SIZE = (24.0, 0.2, 354.0, 122.7), 14
+LINE_SPACING = 1.15                # Arial line height / font size
+
+MIN_LINE_PX = 1.0                  # thinnest line drawn (output pixels), so far lines/tracks stay visible
+MIN_HIT_PX = 0.6                   # smallest hit radius drawn (output pixels)
+VECTOR_FORMATS = {"pdf", "svg", "eps", "ps"}
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Unity maths
+# ----------------------------------------------------------------------------------------------------------
+def Rx(a):
+    a = math.radians(a)
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def Ry(a):
+    a = math.radians(a)
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+
+
+def Rz(a):
+    a = math.radians(a)
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def file_rotation(e):
+    """rotation of a part with file euler angles e: VIRTUE sets transform.eulerAngles = (e0, -e1, e2),
+    which Unity applies as Z, then X, then Y."""
+    e = list(e) if e is not None else [0.0, 0.0, 0.0]
+    return Ry(-e[1]) @ Rx(e[0]) @ Rz(e[2])
+
+
+def to_unity(p, s):
+    """file position -> Unity world position (x mirrored, scaled)."""
+    return np.array([-p[0] * s, p[1] * s, p[2] * s], float)
+
+
+def look_rotation(forward, up=(0.0, 1.0, 0.0)):
+    """Unity Quaternion.LookRotation as a matrix with columns (right, up, forward)."""
+    f = np.asarray(forward, float)
+    f = f / np.linalg.norm(f)
+    r = np.cross(up, f)
+    if np.linalg.norm(r) < 1e-9:
+        r = np.cross([1.0, 0.0, 0.0], f) if abs(f[0]) < 0.9 else np.cross([0.0, 0.0, 1.0], f)
+    r = r / np.linalg.norm(r)
+    return np.column_stack([r, np.cross(f, r), f])
+
+
+def tour_look(cam_pos, focus, reference):
+    """TourMotion.LookRotation: world up unless looking (nearly) straight up or down, then the previous
+    camera's up (or forward)."""
+    d = np.asarray(focus, float) - np.asarray(cam_pos, float)
+    if d @ d < 1e-8:
+        return reference
+    d = d / np.linalg.norm(d)
+    up = np.array([0.0, 1.0, 0.0])
+    if abs(d @ up) > 0.995:
+        up = reference[:, 1]
+        if abs(d @ up) > 0.995:
+            up = reference[:, 2]
+    return look_rotation(d, up)
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Meshes
+# ----------------------------------------------------------------------------------------------------------
+class Mesh:
+    """one renderer: world vertices, triangles (drawn in this order, back faces culled), colour, queue."""
+    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name")
+
+    def __init__(self, V, T, rgba, lit, queue, name=""):
+        self.V = np.asarray(V, float).reshape(-1, 3)
+        self.T = np.asarray(T, int).reshape(-1, 3)
+        self.rgba = np.asarray(list(rgba) + [1.0] * (4 - len(rgba)), float)[:4]
+        self.lit = lit
+        self.queue = queue
+        self.center = (self.V.min(0) + self.V.max(0)) / 2 if len(self.V) else np.zeros(3)
+        self.lines = []      # world polylines shown when the part's lines are active
+        self.tag = None      # (text pivot, text below pivot?, nearest vertex) for the name tag
+        self.name = name
+
+
+def both_windings(quads):
+    """triangles of quads (a, b, c, d) in both windings, as MakeHexahedron builds them."""
+    out = []
+    for a, b, c, d in quads:
+        q = [a, b, c, a, c, d]
+        out += q + q[::-1]
+    return np.array(out).reshape(-1, 3)
+
+
+BLOCK_TRIS = np.array([
+    0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+    2, 3, 0, 1, 2, 0, 7, 6, 4, 6, 5, 4, 4, 5, 0, 5, 1, 0, 6, 7, 2, 7, 3, 2, 3, 7, 0, 7, 4, 0, 5, 6, 1, 6, 2, 1,
+]).reshape(-1, 3)
+BOX_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
+HEXA_TRIS = both_windings([(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
+
+
+def box_vertices(size):
+    sx, sy, sz = [v / 2 for v in size]
+    return np.array([(-sx, -sy, -sz), (sx, -sy, -sz), (sx, sy, -sz), (-sx, sy, -sz),
+                     (-sx, -sy, sz), (sx, -sy, sz), (sx, sy, sz), (-sx, sy, sz)])
+
+
+def outward(V, T):
+    """triangles reordered so each is clockwise seen from outside a convex mesh centred on the origin
+    (Unity's front faces), as the built-in primitives are."""
+    T = T.copy()
+    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), a + b + c) < 0
+    T[flip] = T[flip][:, [0, 2, 1]]
+    return T
+
+
+def unit_sphere(n_lon=24, n_lat=16):
+    """Unity's built-in sphere (diameter 1): 24 x 16 bands."""
+    V = [(0.0, 0.5, 0.0)]
+    for i in range(1, n_lat):
+        th = math.pi * i / n_lat
+        for j in range(n_lon):
+            ph = 2 * math.pi * j / n_lon
+            V.append((0.5 * math.sin(th) * math.cos(ph), 0.5 * math.cos(th), 0.5 * math.sin(th) * math.sin(ph)))
+    V.append((0.0, -0.5, 0.0))
+    V = np.array(V)
+    T, last = [], len(V) - 1
+    ring = lambda i, j: 1 + (i - 1) * n_lon + (j % n_lon)  # noqa: E731
+    for j in range(n_lon):
+        T.append((0, ring(1, j), ring(1, j + 1)))
+        T.append((last, ring(n_lat - 1, j + 1), ring(n_lat - 1, j)))
+    for i in range(1, n_lat - 1):
+        for j in range(n_lon):
+            a, b, c, d = ring(i, j), ring(i, j + 1), ring(i + 1, j + 1), ring(i + 1, j)
+            T += [(a, b, c), (a, c, d)]
+    return V, outward(V, np.array(T))
+
+
+SPHERE_V, SPHERE_T = unit_sphere()
+CUBE_V = box_vertices([1, 1, 1])
+CUBE_T = outward(CUBE_V, np.array([(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (0, 4, 5), (0, 5, 1),
+                                   (3, 2, 6), (3, 6, 7), (0, 3, 7), (0, 7, 4), (1, 5, 6), (1, 6, 2)]))
+
+
+def circle(axis, n=64):
+    """CreateCircle: a radius-0.5 circle perpendicular to axis."""
+    R = look_rotation(axis)
+    a = np.linspace(0, 2 * math.pi, n + 1)
+    return (R @ np.column_stack([0.5 * np.cos(a), 0.5 * np.sin(a), 0 * a]).T).T
+
+
+def toroid_local(c, s):
+    """MakeToroid: vertices, triangles (in VIRTUE's order) and outline lines, in local coordinates."""
+    n = int(c.get("sides", 0))
+    radii = c.get("radii") or {}
+    rl = list(radii.get("left", [-1.0, -1.0]))
+    rr = list(radii.get("right", [-1.0, -1.0]))
+    if rl[0] == -1:
+        rl = rr
+    elif rr[0] == -1:
+        rr = rl
+    L = list(c.get("length", [-1.0, -1.0]))
+    if L[0] == -1:
+        L[0] = L[1]
+    elif L[1] == -1:
+        L[1] = L[0]
+    l_in, l_out, off = s * L[0], s * L[1], s * c.get("inner_offset", 0.0)
+    r_in, r_out, r_in2, r_out2 = s * rl[0], s * rl[1], s * rr[0], s * rr[1]
+    if n <= 0:
+        return np.zeros((0, 3)), np.zeros((0, 3), int), []
+    rot = (360 // (n * 2)) + 90 if n % 2 == 0 else 90          # C# integer division
+    V, lines = [], []
+    for i in range(n):
+        t = math.radians(360.0 / n * i + rot)
+        t2 = math.radians(360.0 / n * (i + 1) + rot)
+        ct, st = math.cos(t), math.sin(t)
+        V += [(r_out * ct, r_out * st, -l_out / 2), (r_in * ct, r_in * st, -l_in / 2 + off),
+              (r_out2 * ct, r_out2 * st, l_out / 2), (r_in2 * ct, r_in2 * st, l_in / 2 + off)]
+        c2, s2 = math.cos(t2), math.sin(t2)
+        for j in (-0.5, 0.5):
+            ro, ri = (r_out, r_in) if j < 0 else (r_out2, r_in2)
+            lines.append([(ro * ct, ro * st, j * l_out), (ro * c2, ro * s2, j * l_out)])
+            if (r_in != 0 and j < 0) ^ (r_in2 != 0 and j > 0):
+                lines.append([(ri * ct, ri * st, j * l_in + off), (ri * c2, ri * s2, j * l_in + off)])
+                if n <= 1:
+                    lines.append([(ro * ct, ro * st, j * l_out), (ri * ct, ri * st, j * l_in + off)])
+    T, m = [], n * 4
+    for i in range(n):                                          # front and back faces
+        nx = ((i + 1) * 4) % m
+        for j in (0, 2):
+            T += [i * 4 + j, nx + j, i * 4 + 1 + j, i * 4 + 1 + j, nx + j, nx + 1 + j,
+                  nx + 1 + j, nx + j, i * 4 + 1 + j, i * 4 + 1 + j, nx + j, i * 4 + j]
+    for i in range(n):                                          # outer and inner faces
+        nx = ((i + 1) * 4) % m
+        for j in (0, 1):
+            T += [i * 4 + j, nx + j, i * 4 + 2 + j, i * 4 + 2 + j, nx + j, (i * 4 + 6) % m + j,
+                  (i * 4 + 6) % m + j, nx + j, i * 4 + 2 + j, i * 4 + 2 + j, nx + j, i * 4 + j]
+    return np.array(V), np.array(T).reshape(-1, 3), [np.array(l) for l in lines]
+
+
+def name_tag(local_V, R, pos, queue, euler, name):
+    """CreateNameTag: (text pivot, text above the pivot?, nearest vertex) in world coordinates."""
+    mx, mn = local_V.max(0), local_V.min(0)
+    if queue % 2 == 0:
+        corner = np.array([mx[0], mn[1], mx[2]]) - [0.2, 0.2, 0.0]
+    else:
+        corner = np.array([mx[0], mx[1], mx[2]]) + [0.2, 0.2, 0.0]
+    top_left = R @ corner + pos
+    width, h = text_width(name, TAG_LINE_HEIGHT / LINE_SPACING), TAG_LINE_HEIGHT
+    flip = any(90 < (a % 360) < 270 for a in (euler or [0, 0, 0]))
+    from_bottom = not ((flip and queue % 2 == 1) or (not flip and queue % 2 == 0))
+    centre = top_left + [width / 2, -h / 2, 0.0]
+    pivot = centre + [0.0, -h / 2 if from_bottom else h / 2, 0.0]
+    W = (R @ local_V.T).T + pos
+    near = W[np.argmin(np.linalg.norm(W - pivot, axis=1))]
+    return pivot, from_bottom, near
+
+
+def build_model(model):
+    """the model's parts in VIRTUE's order (the tour's component numbers index this list)."""
+    h = model.get("header", {})
+    s = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(h.get("length_unit", "m"), 1.0) * h.get("scale", 1.0)
+    comps = sorted(model.get("components", []), key=lambda c: c.get("index", -1) if c.get("index", -1) != -1
+                   else sys.maxsize)
+    count, built, parts = len(comps), 0, []
+    for c in comps:
+        typ = str(c.get("type", "")).lower()
+        idx = c.get("index", -1)
+        queue = count - (built if idx == -1 else idx)
+        rq = min(max(queue, DETECTOR_QUEUE_MIN), DETECTOR_QUEUE_MAX)
+        euler = c.get("euler_angles_deg", [0.0, 0.0, 0.0])
+        R, pos = file_rotation(euler), to_unity(c.get("position", [0, 0, 0]), s)
+        rgba = c.get("color_rgba", [0.5, 0.5, 0.5, 0.5])
+        name = c.get("name", "") or ""
+        lit = False
+        if "hex" in typ:
+            vs = c.get("vertices")
+            if not (isinstance(vs, list) and len(vs) == 8 and all(isinstance(v, list) and len(v) == 3 for v in vs)):
+                print(f"  warning: skipped hexahedron {name!r}: needs 8 [x, y, z] vertices")
+                continue
+            LV = np.array([(-v[0] * s, v[1] * s, v[2] * s) for v in vs], float)
+            T, lines = HEXA_TRIS, [LV[[a, b]] for a, b in BOX_EDGES]
+            tag_V = LV
+        elif "t" in typ:
+            LV, T, lines = toroid_local(c, s)
+            tag_V = LV
+        elif "b" in typ:
+            LV = box_vertices([v * s for v in c.get("size", [1, 1, 1])])
+            T, lines, tag_V = BLOCK_TRIS, [LV[[a, b]] for a, b in BOX_EDGES], LV
+        elif "s" in typ:
+            size = np.array(c.get("size", [1, 1, 1]), float) * s
+            LV, T, lit = SPHERE_V * size, SPHERE_T, True
+            lines = [circle(ax) * size for ax in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+            tag_V = box_vertices(size)                          # the hidden supporting block
+        else:
+            continue
+        part = Mesh((R @ LV.T).T + pos if len(LV) else LV, T, rgba, lit, rq, name)
+        part.lines = [(R @ l.T).T + pos for l in lines]
+        if name and len(tag_V):
+            part.tag = name_tag(tag_V, R, pos, queue, euler, name)
+        parts.append(part)
+        built += 1
+    return parts
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Events
+# ----------------------------------------------------------------------------------------------------------
+class EventScene:
+    def __init__(self):
+        self.meshes = []     # lit / unlit meshes (event blocks, hexahedra, clusters, jets, beam particles)
+        self.hits = []       # (centre, radius, rgba)
+        self.segments = []   # (start, end, width, rgba)
+
+
+def float32_steps(end, step):
+    """the times `for (float t = 0; t <= end; t += step)` visits."""
+    if step <= 0:
+        return np.zeros(1)
+    n = int(end / step) + 3
+    t = np.concatenate([[0.0], np.cumsum(np.full(n, step, np.float32), dtype=np.float32)]).astype(float)
+    return t[t <= np.float32(end)]
+
+
+def build_event(header, ev, time=None):
+    """the event's objects, as they stand once played to `time` ns after the collision (None: everything)."""
+    units = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(str(header.get("length_unit", "mm")).lower(), 1.0)
+    scale = header.get("scale", 1.0)
+    tot = units * scale
+    escale = {"ev": 1e0, "kev": 1e3, "mev": 1e6, "gev": 1e9, "tev": 1e12, "pev": 1e15, "eev": 1e18}.get(
+        str(header.get("energy_unit", "GeV")).lower(), 1e9)
+    shown = (lambda t: True) if time is None else (lambda t: t <= time)
+    out = EventScene()
+
+    for h in ev.get("hits") or []:
+        if shown(h.get("time_ns", 0.0)):
+            out.hits.append((to_unity(h["position"], tot), h.get("size", 0.0) * tot / 2,
+                             h.get("color_rgba", [1, 1, 1, 1])))
+    for b in ev.get("blocks") or []:
+        if shown(b.get("time_ns", 0.0)):
+            R = file_rotation(b.get("euler_angles_deg"))
+            size = np.array(b.get("size", [1, 1, 1]), float) * tot
+            V = (R @ (CUBE_V * size).T).T + to_unity(b.get("position", [0, 0, 0]), tot)
+            out.meshes.append(Mesh(V, CUBE_T, b.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), True, EVENT_QUEUE))
+    for x in ev.get("hexahedrons") or []:
+        vs = x.get("vertices")
+        if shown(x.get("time_ns", 0.0)) and isinstance(vs, list) and len(vs) == 8:
+            R = file_rotation(x.get("euler_angles_deg"))
+            LV = np.array([(-v[0] * tot, v[1] * tot, v[2] * tot) for v in vs], float)
+            V = (R @ LV.T).T + to_unity(x.get("position", [0, 0, 0]), tot)
+            out.meshes.append(Mesh(V, HEXA_TRIS, x.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), False, EVENT_QUEUE))
+    for c in ev.get("clusters") or []:
+        if shown(c.get("time_ns", 0.0)):
+            p = to_unity(c["position"], tot)
+            d = p / np.linalg.norm(p) if np.linalg.norm(p) > 0 else np.array([0.0, 0.0, 1.0])
+            L, g = c.get("length", 0.0) * tot, c.get("granularity", 0.0) * tot
+            V = (look_rotation(d) @ (CUBE_V * [g, g, L]).T).T + p + d * L / 2
+            out.meshes.append(Mesh(V, CUBE_T, c.get("color_rgba", [1, 1, 1, 1]), True, EVENT_QUEUE))
+    for j in ev.get("jets") or []:
+        if shown(j.get("time_ns", 0.0)):
+            th, ph = j["angle_rad"]
+            L = j.get("length", 100.0) * tot
+            r = L * math.tan(j.get("R_rad", 0.0) / 2)
+            d = np.array([-math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)])
+            a = 2 * math.pi * np.arange(20) / 20
+            LV = np.vstack([[0, 0, 0], np.column_stack([np.cos(a) * r, np.full(20, L), np.sin(a) * r]), [0, L, 0]])
+            T = [(0, 1 if i == 19 else i + 2, i + 1) for i in range(20)] + \
+                [(21, i + 1, 1 if i == 19 else i + 2) for i in range(20)]          # CreateConeMesh
+            R = look_rotation(d) @ Rx(90)
+            V = (R @ LV.T).T + to_unity(j.get("vertex", [0, 0, 0]), tot)
+            out.meshes.append(Mesh(V, T, j.get("color_rgba", [1, 1, 1, 0.5]), True, EVENT_QUEUE))
+
+    ts = header.get("tracker_settings") or {}
+    B = ts.get("B_field_T", 0.0)
+    bdir = np.array(ts.get("B_field_direction", [0.0, 0.0, 1.0]), float)
+    bdir = bdir / np.linalg.norm(bdir) if np.linalg.norm(bdir) > 0 else np.array([0.0, 0.0, 1.0])
+    seg = ts.get("segment_ns", 0.05)
+    bound = ts.get("tracker_boundary", [1e5, 1e5, 1e5])
+    rmax, zmin, zmax = bound[0] * units, bound[1] * units, bound[2] * units
+    for t in ev.get("tracks") or []:
+        qop = t.get("qOverP", 0.0)
+        q = -1 if qop < 0 else (1 if qop > 0 else 0)
+        p = escale / (2.998e8 * abs(qop)) if qop != 0 else 1.0
+        th, ph = t["angle_rad"]
+        mom = np.array([-p * math.sin(th) * math.cos(ph), p * math.sin(th) * math.sin(ph), p * math.cos(th)])
+        P = np.linalg.norm(mom)
+        v0 = to_unity(t.get("vertex", [0, 0, 0]), units)
+        t0, t1 = t.get("duration_ns", [0.0, 100.0])
+        ts_ = float32_steps(t1, seg)
+        te = (ts_.astype(np.float32) + np.float32(seg)).astype(float)
+        if q == 0 or B == 0 or P == 0:
+            v = mom / P * C_LIGHT if P > 0 else np.zeros(3)
+            pos = lambda tt: v0 + np.outer(tt, v)  # noqa: E731
+        else:
+            e1 = np.cross([0.0, 1.0, 0.0], bdir)
+            if e1 @ e1 < 1e-6:
+                e1 = np.cross([1.0, 0.0, 0.0], bdir)
+            e1 /= np.linalg.norm(e1)
+            e2 = np.cross(bdir, e1)
+            w = (q * B / P) * C_LIGHT
+            vpar, a0, b0 = (C_LIGHT * (mom @ x) / P for x in (bdir, e1, e2))
+
+            def pos(tt, w=w, vpar=vpar, a0=a0, b0=b0, e1=e1, e2=e2):
+                sw, cw = np.sin(w * tt), np.cos(w * tt)
+                return v0 + np.outer((a0 * sw + b0 * (1 - cw)) / w, e1) + np.outer((a0 * (cw - 1) + b0 * sw) / w, e2) \
+                    + np.outer(vpar * tt, bdir)
+        A, E = pos(ts_), pos(te)
+        out_ = (E[:, 2] < zmin) | (E[:, 2] > zmax) | (np.hypot(E[:, 0], E[:, 1]) > rmax)
+        stop = int(np.argmax(out_)) if out_.any() else len(E)
+        width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
+        rgba = t.get("color_rgba", [1, 1, 1, 1])
+        for k in range(stop):
+            if shown(te[k] + t0):
+                out.segments.append((A[k] * scale, E[k] * scale, width, rgba))
+
+    if time is not None and time < 0:                            # incoming beam particles
+        for b in header.get("particles") or []:
+            a0, a1 = b["angle_rad"]
+            d = np.array([-math.cos(a1) * math.sin(a0), math.sin(a1), math.cos(a1) * math.cos(a0)])
+            d /= np.linalg.norm(d)
+            centre = (to_unity(b.get("ip", [0, 0, 0]), tot) + d * time * C_LIGHT) * scale
+            size = b.get("size", 100.0) * tot
+            out.meshes.append(Mesh(SPHERE_V * size + centre, SPHERE_T, b.get("color_rgba", [1, 1, 1, 1]), True,
+                                   EVENT_QUEUE))
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Camera and rasterising (painter's algorithm in VIRTUE's draw order)
+# ----------------------------------------------------------------------------------------------------------
+class Camera:
+    def __init__(self, position, focus, rotation, ortho, W, H):
+        self.pos = np.asarray(position, float)
+        self.R = rotation                         # columns: right, up, forward
+        self.ortho = ortho
+        self.size = max(float(np.linalg.norm(np.asarray(focus, float) - self.pos)), 0.2) / 3.0
+        self.f = 1.0 / math.tan(math.radians(FOV_DEG) / 2)
+        self.W, self.H = W, H
+
+    def to_cam(self, P):
+        return (np.asarray(P, float) - self.pos) @ self.R
+
+    def to_px(self, C):
+        C = np.asarray(C, float)
+        if self.ortho:
+            x, y = C[..., 0] / self.size, C[..., 1] / self.size
+        else:
+            x, y = self.f * C[..., 0] / C[..., 2], self.f * C[..., 1] / C[..., 2]
+        return np.stack([self.W / 2 + x * self.H / 2, self.H / 2 + y * self.H / 2], -1)
+
+    def px_per_m(self, z):
+        return self.H / 2 / self.size if self.ortho else self.f * self.H / 2 / np.maximum(z, 1e-9)
+
+    def sort_distance(self, centre):
+        d = np.asarray(centre, float) - self.pos
+        return float(d @ self.R[:, 2]) if self.ortho else float(np.linalg.norm(d))
+
+
+def clip_depth(P):
+    """clip a camera-space polygon to NEAR <= z <= FAR."""
+    for sign, d in ((1.0, NEAR), (-1.0, FAR)):
+        out, n = [], len(P)
+        for i in range(n):
+            a, b = P[i], P[(i + 1) % n]
+            da, db = sign * (a[2] - d), sign * (b[2] - d)
+            if da >= 0:
+                out.append(a)
+            if (da >= 0) != (db >= 0):
+                out.append(a + da / (da - db) * (b - a))
+        if len(out) < 3:
+            return None
+        P = out
+    return np.array(P)
+
+
+def shade(rgba, normals):
+    """Transparent/Diffuse: albedo x (ambient + lights), one colour per face normal."""
+    f =np.full(len(normals), AMBIENT)
+    for L, inten in LIGHTS:
+        f += inten * np.maximum(0.0, normals @ L)
+    col = np.empty((len(normals), 4))
+    col[:, :3] = np.clip(rgba[:3] * f[:, None], 0, 1)
+    col[:, 3] = rgba[3]
+    return col
+
+
+def mesh_polygons(cam, mesh):
+    """screen polygons and colours of a mesh's front-facing triangles, in triangle order."""
+    if not len(mesh.T) or mesh.rgba[3] <= 0:
+        return [], np.zeros((0, 4))
+    C = cam.to_cam(mesh.V)
+    tri = C[mesh.T]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    front = (n[:, 2] < 0) if cam.ortho else (np.einsum("ij,ij->i", n, -tri[:, 0]) > 0)
+    z = tri[:, :, 2]
+    keep = front & (z.max(1) >= NEAR) & (z.min(1) <= FAR)
+    if not keep.any():
+        return [], np.zeros((0, 4))
+    full = keep & (z.min(1) >= NEAR) & (z.max(1) <= FAR)
+    polys = [None] * len(tri)
+    if full.any():
+        P = cam.to_px(tri[full])
+        for k, p in zip(np.flatnonzero(full), P):
+            polys[k] = p
+    for k in np.flatnonzero(keep & ~full):
+        clipped = clip_depth(list(tri[k]))
+        if clipped is not None:
+            polys[k] = cam.to_px(clipped)
+    idx = [k for k in range(len(tri)) if polys[k] is not None]
+    # drop polygons wholly off screen
+    W, H = cam.W, cam.H
+    idx = [k for k in idx if not (polys[k][:, 0].max() < 0 or polys[k][:, 0].min() > W
+                                  or polys[k][:, 1].max() < 0 or polys[k][:, 1].min() > H)]
+    if not idx:
+        return [], np.zeros((0, 4))
+    normals = None
+    if mesh.lit:
+        nw = n[idx] @ cam.R.T
+        normals = nw / np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
+    col = shade(mesh.rgba, normals) if normals is not None else np.tile(mesh.rgba, (len(idx), 1))
+    return [polys[k] for k in idx], col
+
+
+def line_quad(cam, a, b, width, min_px=MIN_LINE_PX):
+    """screen quad of a LineRenderer segment (camera-facing, `width` m wide), or None."""
+    A, B = cam.to_cam(a), cam.to_cam(b)
+    for lo, sign in ((NEAR, 1), (FAR, -1)):
+        da, db = sign * (A[2] - lo), sign * (B[2] - lo)
+        if da < 0 and db < 0:
+            return None
+        if da < 0:
+            A = A + da / (da - db) * (B - A)
+        elif db < 0:
+            B = B + db / (db - da) * (A - B)
+    pa, pb = cam.to_px(A), cam.to_px(B)
+    d = pb - pa
+    L = math.hypot(*d)
+    if L < 1e-9:
+        return None
+    nrm = np.array([-d[1], d[0]]) / L
+    wa = max(width * cam.px_per_m(A[2]), min_px) / 2
+    wb = max(width * cam.px_per_m(B[2]), min_px) / 2
+    return np.array([pa + nrm * wa, pb + nrm * wb, pb - nrm * wb, pa - nrm * wa])
+
+
+def sphere_light_table(n=2000):
+    """mean brightness factor of a lit sphere's visible disc, against cos(view, light)."""
+    rng = np.random.default_rng(1)
+    u = rng.uniform(-1, 1, (n * 2, 2))
+    u = u[(u ** 2).sum(1) < 1][:n]
+    N = np.column_stack([u, np.sqrt(1 - (u ** 2).sum(1))])        # normals of the visible disc, view = +z
+    cs = np.linspace(-1, 1, 41)
+    table = []
+    for c in cs:
+        L = np.array([math.sqrt(max(0.0, 1 - c * c)), 0.0, c])
+        table.append(np.maximum(0, N @ L).mean())
+    return cs, np.array(table)
+
+
+SPHERE_CS, SPHERE_TABLE = sphere_light_table()
+
+
+def hit_polygons(cam, hits, n=20):
+    """screen discs (distance, polygon, colour) of hit spheres."""
+    if not hits:
+        return []
+    P = np.array([h[0] for h in hits])
+    r = np.array([h[1] for h in hits])
+    rgba = np.array([list(h[2]) + [1.0] * (4 - len(h[2])) for h in hits], float)[:, :4]
+    C = cam.to_cam(P)
+    ok = (C[:, 2] >= NEAR) & (C[:, 2] <= FAR)
+    if not ok.any():
+        return []
+    C, r, rgba, P = C[ok], r[ok], rgba[ok], P[ok]
+    xy = cam.to_px(C)
+    rp = np.maximum(r * cam.px_per_m(C[:, 2]), MIN_HIT_PX)
+    view = -np.tile(cam.R[:, 2], (len(P), 1)) if cam.ortho else cam.pos - P
+    view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-12)
+    f = np.full(len(P), AMBIENT)
+    for L, inten in LIGHTS:
+        f += inten * np.interp(view @ L, SPHERE_CS, SPHERE_TABLE)
+    rgba[:, :3] = np.clip(rgba[:, :3] * f[:, None], 0, 1)
+    a = 2 * math.pi * np.arange(n) / n
+    ring = np.column_stack([np.cos(a), np.sin(a)])
+    polys = xy[:, None, :] + rp[:, None, None] * ring[None]
+    on = (polys[:, :, 0].max(1) >= 0) & (polys[:, :, 0].min(1) <= cam.W) & \
+         (polys[:, :, 1].max(1) >= 0) & (polys[:, :, 1].min(1) <= cam.H)
+    dist = (C[:, 2] if cam.ortho else np.linalg.norm(P - cam.pos, axis=1))
+    return [(dist[k], polys[k], rgba[k]) for k in np.flatnonzero(on)]
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Text
+# ----------------------------------------------------------------------------------------------------------
+_installed = {f.name for f in font_manager.fontManager.ttflist}
+FAMILY = next((f for f in ("Arial", "Liberation Sans", "Arimo", "Helvetica") if f in _installed), "DejaVu Sans")
+FONT = FontProperties(family=FAMILY)             # VIRTUE's UI and name tags use Unity's built-in Arial
+FONT_BOLD = FontProperties(family=FAMILY, weight="bold")
+_width_cache = {}
+
+
+def text_width(s, size, bold=False):
+    """width of s set in Arial at font size `size` (same units)."""
+    key = (s, bold)
+    if key not in _width_cache:
+        _width_cache[key] = TextPath((0, 0), s, size=1.0, prop=FONT_BOLD if bold else FONT).get_extents().width \
+            if s.strip() else 0.27 * len(s)
+    return _width_cache[key] * size
+
+
+def wrap(text, width, size, bold=False):
+    """Unity Text horizontal wrap: greedy, on spaces; explicit newlines kept."""
+    lines = []
+    for para in text.split("\n"):
+        words, cur = para.split(" "), ""
+        for w in words:
+            cand = w if not cur else cur + " " + w
+            if text_width(cand, size, bold) <= width or not cur:
+                cur = cand
+            else:
+                lines.append(cur)
+                cur = w
+        lines.append(cur)
+    return lines
+
+
+def strip_rich(s):
+    return re.sub(r"</?(b|i|color|size|material|quad)(=[^>]*)?>", "", s or "")
+
+
+def draw_text_box(ax, W, H, title, body, pt_per_px):
+    """the tour text box, as the Lite UI lays it out (bottom left)."""
+    title, body = strip_rich(title), strip_rich(body)
+    if not title.strip() and not body.strip():
+        return
+    k = min(W / 800.0, H / 600.0)              # CanvasScaler: 800 x 600 reference, "shrink"
+    x0, y0, x1, y1 = [v * k for v in PANEL_RECT]
+    ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=PANEL_RGBA, edgecolor="none", zorder=20))
+    for text, (rx0, ry0, rx1, ry1), size, bold in ((title, TITLE_RECT, TITLE_SIZE, True),
+                                                   (body, BODY_RECT, BODY_SIZE, False)):
+        fs = size * k                           # pixels
+        lh = fs * LINE_SPACING
+        top = ry1 * k
+        for i, line in enumerate(wrap(text, (rx1 - rx0) * k, fs, bold)):
+            if top - (i + 1) * lh < ry0 * k - 0.5:   # vertical overflow: truncate
+                break
+            ax.text(rx0 * k, top - i * lh - 0.92 * fs, line, color="white",
+                    fontproperties=FONT_BOLD if bold else FONT, fontsize=fs * pt_per_px, va="baseline",
+                    ha="left", zorder=21)
+
+
+# ----------------------------------------------------------------------------------------------------------
+# One frame
+# ----------------------------------------------------------------------------------------------------------
+def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title, body, ssaa):
+    vector = fmt in VECTOR_FORMATS
+    ss = 1 if vector else max(1, ssaa)
+    dpi = 100
+    fig = plt.figure(figsize=(W * ss / dpi, H * ss / dpi), dpi=dpi)
+    fig.patch.set_facecolor("black")
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, W)
+    ax.set_ylim(0, H)
+    ax.set_facecolor("black")
+    ax.axis("off")
+    pt_per_px = ss * 72.0 / dpi
+
+    # model parts: render queue, then Unity's per-queue sort (back to front above 2500, front to back below)
+    order = []
+    for k in visible:
+        p = parts[k]
+        d = cam.sort_distance(p.center)
+        order.append((p.queue, -d if p.queue > 2500 else d, k))
+    order.sort()
+    polys, cols = [], []
+    for _, _, k in order:
+        P, C = mesh_polygons(cam, parts[k])
+        polys += P
+        cols.append(C)
+    if polys:
+        ax.add_collection(PolyCollection(polys, facecolors=np.vstack(cols), edgecolors="none", linewidths=0,
+                                         antialiased=True, zorder=1))
+
+    # queue 3000: highlighted outlines and name tags, back to front
+    items = []
+    for k in visible:
+        p = parts[k]
+        if k in lines_on:
+            for l in p.lines:
+                for a, b in zip(l[:-1], l[1:]):
+                    items.append((cam.sort_distance((a + b) / 2), "line", (a, b)))
+        if labels and p.tag is not None:
+            items.append((cam.sort_distance(p.tag[0]), "tag", p))
+    items.sort(key=lambda it: -it[0])
+    q_polys = []
+    for _, kind, obj in items:
+        if kind == "line":
+            q = line_quad(cam, obj[0], obj[1], LINE_WIDTH)
+            if q is not None:
+                q_polys.append(q)
+        else:
+            draw_name_tag(ax, cam, obj, pt_per_px)
+    if q_polys:
+        ax.add_collection(PolyCollection(q_polys, facecolors="white", edgecolors="none", linewidths=0,
+                                         antialiased=True, zorder=2))
+
+    # queue 3500: the event, back to front
+    if event is not None:
+        objs = []
+        for m in event.meshes:
+            P, C = mesh_polygons(cam, m)
+            if P:
+                objs.append((cam.sort_distance(m.center), P, C))
+        for d, poly, col in hit_polygons(cam, event.hits):
+            objs.append((d, [poly], col[None]))
+        for a, b, w, rgba in event.segments:
+            q = line_quad(cam, a, b, w)
+            if q is not None:
+                objs.append((cam.sort_distance((a + b) / 2), [q], np.array([list(rgba) + [1.0] * (4 - len(rgba))])[:, :4]))
+        objs.sort(key=lambda o: -o[0])
+        polys = [p for o in objs for p in o[1]]
+        if polys:
+            ax.add_collection(PolyCollection(polys, facecolors=np.vstack([o[2] for o in objs]), edgecolors="none",
+                                             linewidths=0, antialiased=True, zorder=4))
+
+    draw_text_box(ax, W, H, title, body, pt_per_px)
+
+    if vector:
+        fig.savefig(path, format=fmt, facecolor="black")
+    else:
+        fig.canvas.draw()
+        img = np.asarray(fig.canvas.buffer_rgba())[:, :, :3]
+        from PIL import Image
+        im = Image.fromarray(img)
+        if ss > 1:
+            im = im.resize((W, H), Image.LANCZOS)
+        im.save(path, **({"quality": 95} if fmt in ("jpg", "jpeg") else {}))
+    plt.close(fig)
+
+
+def draw_name_tag(ax, cam, part, pt_per_px):
+    pivot, from_bottom, near = part.tag
+    c = cam.to_cam(pivot)
+    if not NEAR <= c[2] <= FAR:
+        return
+    q = line_quad(cam, pivot, near, LINE_WIDTH)
+    if q is not None:
+        ax.add_patch(plt.Polygon(q, closed=True, facecolor="white", edgecolor="none", zorder=3))
+    p = cam.to_px(c)
+    fs = TAG_LINE_HEIGHT / LINE_SPACING * cam.px_per_m(c[2])
+    if fs < 1.5 or not (-cam.W < p[0] < 2 * cam.W and -cam.H < p[1] < 2 * cam.H):
+        return
+    ax.text(p[0], p[1], part.name, color="white", fontproperties=FONT, fontsize=fs * pt_per_px, ha="center",
+            va="bottom" if from_bottom else "top", zorder=3, clip_on=True)
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Command line
+# ----------------------------------------------------------------------------------------------------------
+def find_file(name, tour_path, kind):
+    """a file named in a tour header: next to the tour, in ../<kind> (StreamingAssets layout) or ./<kind>."""
+    if not name:
+        return None
+    if os.path.isabs(name) and os.path.exists(name):
+        return name
+    base = os.path.dirname(os.path.abspath(tour_path))
+    for d in (base, os.path.join(base, "..", kind), os.path.join(base, kind), os.getcwd()):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return os.path.normpath(p)
+    return None
+
+
+def parse_aspect(s):
+    if ":" in s:
+        a, b = s.split(":")
+        return float(a) / float(b)
+    return float(s)
+
+
+def parse_scenes(s, n):
+    if s is None:
+        return list(range(n))
+    out = []
+    for part in s.split(","):
+        if "-" in part:
+            a, b = part.split("-")
+            out += range(int(a), int(b) + 1)
+        elif part.strip():
+            out.append(int(part))
+    return [k for k in out if 0 <= k < n]
+
+
+def slug(text):
+    return re.sub(r"[^A-Za-z0-9]+", "_", text or "").strip("_")[:40]
+
+
+def load_json(path, what):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"could not read {what} file {path}: {e}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", help="model JSON file (none: no detector drawn)")
+    ap.add_argument("--events", help="events JSON file (none: no event drawn)")
+    ap.add_argument("--tour", help="tour JSON file: one image per scene (none: VIRTUE's default view)")
+    ap.add_argument("--tour-files", action="store_true",
+                    help="load the model/events files the tour header names when --model/--events aren't given")
+    ap.add_argument("-o", "--out", default="virtue_preview", help="output directory (default ./virtue_preview)")
+    ap.add_argument("--format", default="png", help="png (default), jpg, tif, webp, bmp, pdf, svg, eps")
+    ap.add_argument("--aspect", default="16:9", help="screen aspect ratio, W:H or a number (default 16:9)")
+    ap.add_argument("--width", type=int, default=1920, help="image width in pixels (default 1920)")
+    ap.add_argument("--scenes", help="tour scenes to render, e.g. 0,3,5-8 (default: all)")
+    ap.add_argument("--event", type=int, default=0, help="event shown without a tour (default 0)")
+    ap.add_argument("--time", type=float, default=None,
+                    help="show events as they stand this many ns after the collision (default: fully played)")
+    ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
+    ap.add_argument("--wireframe", action="store_true",
+                    help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
+    ap.add_argument("--no-text", action="store_true", help="leave out the tour text box")
+    ap.add_argument("--ssaa", type=int, default=2, help="supersampling factor for raster images (default 2)")
+    a = ap.parse_args()
+
+    fmt = a.format.lower().lstrip(".")
+    fmt = "jpg" if fmt == "jpeg" else fmt
+    W = int(a.width)
+    H = max(1, int(round(W / parse_aspect(a.aspect))))
+
+    tour = load_json(a.tour, "tour") if a.tour else None
+    model_path, events_path = a.model, a.events
+    if tour is not None and a.tour_files:
+        th = tour.get("header", {})
+        if not model_path and th.get("model_file"):
+            model_path = find_file(th["model_file"], a.tour, "Models")
+            if not model_path:
+                print(f"warning: tour model {th['model_file']!r} not found; drawing no model")
+        if not events_path and th.get("events_file"):
+            events_path = find_file(th["events_file"], a.tour, "Events")
+            if not events_path:
+                print(f"warning: tour events {th['events_file']!r} not found; drawing no events")
+
+    parts = build_model(load_json(model_path, "model")) if model_path else []
+    events = load_json(events_path, "events") if events_path else None
+    ev_header = (events or {}).get("header", {})
+    ev_list = (events or {}).get("events") or []
+    os.makedirs(a.out, exist_ok=True)
+    ext = fmt
+
+    def event_scene(i):
+        if events is None or i is None or not 0 <= i < len(ev_list):
+            return None
+        return build_event(ev_header, ev_list[i], a.time)
+
+    if tour is None:
+        rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
+        cam = Camera(DEFAULT_POSITION, DEFAULT_FOCUS, rot, False, W, H)
+        vis = list(range(len(parts)))
+        name = slug(os.path.splitext(os.path.basename(model_path or events_path or "view"))[0]) or "view"
+        path = os.path.join(a.out, f"{name}.{ext}")
+        render(path, fmt, W, H, cam, parts, vis, set(vis) if a.wireframe else set(),
+               event_scene(a.event), a.labels, "", "", a.ssaa)
+        print(f"wrote {path}")
+        return
+
+    scenes = tour.get("scenes") or []
+    wanted = set(parse_scenes(a.scenes, len(scenes)))
+    # the camera's orientation carries over from scene to scene (it matters only when looking straight down)
+    rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
+    cache = {}
+    for k, sc in enumerate(scenes):
+        cs = sc.get("camera_settings") or {}
+        pos = np.array(cs.get("position", [10.0, 0.0, 0.0]), float)
+        foc = np.array(cs.get("focus", [0.0, 0.0, 0.0]), float)
+        rot = tour_look(pos, foc, rot)
+        if k not in wanted:
+            continue
+        ortho = str(cs.get("projection") or "").strip().lower() in ("orthographic", "ortho")
+        cam = Camera(pos, foc, rot, ortho, W, H)
+        ms = sc.get("model_settings") or {}
+        if ms.get("all_components"):
+            vis = list(range(len(parts)))
+        else:
+            vis = sorted({i for i in ms.get("components") or [] if 0 <= i < len(parts)})
+        lines_on = set(ms.get("lines_active") or [])
+        evi = (sc.get("event_settings") or {}).get("index", -1)
+        if evi not in cache:
+            cache = {evi: event_scene(evi)}
+        text = sc.get("text") or {}
+        title, body = ("", "") if a.no_text else (text.get("title", ""), text.get("body", ""))
+        path = os.path.join(a.out, f"scene_{k:02d}_{slug(text.get('title', ''))}".rstrip("_") + f".{ext}")
+        render(path, fmt, W, H, cam, parts, vis, lines_on, cache[evi], a.labels, title, body, a.ssaa)
+        print(f"wrote {path}" + (" (orthographic)" if ortho else "") + (f" (event {evi})" if cache[evi] else ""))
+
+
+if __name__ == "__main__":
+    main()
