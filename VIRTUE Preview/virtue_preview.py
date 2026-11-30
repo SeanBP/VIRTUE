@@ -3,19 +3,21 @@
 VIRTUE Preview -- an ultra-lightweight VIRTUE Lite: renders VIRTUE model, event and tour JSON files to images,
 drawn the way VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib.
 
-    python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [--tour TOUR.json] [options]
+    python3 virtue_preview.py --tour TOUR.json [options]
+    python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [options]
 
-  * With a tour: one image per tour scene -- the scene's camera (perspective or orthographic), the model
-    components it shows (with its highlighted lines), the event it plays, and its title/body text box.
+  * With a tour: one image per tour scene, using the model and events files the tour header names (as VIRTUE
+    does) -- the scene's camera (perspective or orthographic), the model components it shows (with its
+    highlighted lines), the event it plays, and its title/body text box. The header's files are looked for
+    next to the tour, in ../Models and ../Events (the StreamingAssets layout), and in the current folder.
   * Without a tour: one image from VIRTUE's default camera (at x = 10 m looking at the origin), every model
-    component shown, and event --event (default 0).
-  * A file that isn't given isn't drawn: no --model, no detector; no --events, no event. (--tour-files
-    loads the model and events files a tour's header names instead, as VIRTUE does.)
+    component shown, and event --event (default 0). A file that isn't given isn't drawn: no --model, no
+    detector; no --events, no event.
 
 Examples
+    python3 virtue_preview.py --tour "StreamingAssets/Tours/EIC Tour.json" -o eic_tour --aspect 4:3 --format jpg
+    python3 virtue_preview.py --tour T.json --scenes 0,4-6 --width 1280 --labels
     python3 virtue_preview.py --model ePIC.json --events "ePIC Events.json" --event 3
-    python3 virtue_preview.py --tour "EIC Tour.json" --tour-files -o eic_tour --aspect 4:3 --format jpg
-    python3 virtue_preview.py --tour T.json --model M.json --scenes 0,4-6 --width 1280 --labels
 
 How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite, and the Lite scene)
   * Geometry: blocks, toroids, hexahedra and spheroids are built with the same vertices and triangles, in the
@@ -849,11 +851,10 @@ def load_json(path, what):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", help="model JSON file (none: no detector drawn)")
-    ap.add_argument("--events", help="events JSON file (none: no event drawn)")
-    ap.add_argument("--tour", help="tour JSON file: one image per scene (none: VIRTUE's default view)")
-    ap.add_argument("--tour-files", action="store_true",
-                    help="load the model/events files the tour header names when --model/--events aren't given")
+    ap.add_argument("--tour", help="tour JSON file: one image per scene, with the model and events files its "
+                                   "header names (none: VIRTUE's default view of --model/--events)")
+    ap.add_argument("--model", help="without a tour: model JSON file (none: no detector drawn)")
+    ap.add_argument("--events", help="without a tour: events JSON file (none: no event drawn)")
     ap.add_argument("-o", "--out", default="virtue_preview", help="output directory (default ./virtue_preview)")
     ap.add_argument("--format", default="png", help="png (default), jpg, tif, webp, bmp, pdf, svg, eps")
     ap.add_argument("--aspect", default="16:9", help="screen aspect ratio, W:H or a number (default 16:9)")
@@ -876,13 +877,17 @@ def main():
 
     tour = load_json(a.tour, "tour") if a.tour else None
     model_path, events_path = a.model, a.events
-    if tour is not None and a.tour_files:
+    if tour is not None:
+        # as in VIRTUE, a tour brings its own model and events (TourMaker.LoadTourCoroutine)
+        if a.model or a.events:
+            ap.error("--model/--events are only used without --tour; a tour uses the files its header names")
         th = tour.get("header", {})
-        if not model_path and th.get("model_file"):
+        model_path = events_path = None
+        if th.get("model_file"):
             model_path = find_file(th["model_file"], a.tour, "Models")
             if not model_path:
                 print(f"warning: tour model {th['model_file']!r} not found; drawing no model")
-        if not events_path and th.get("events_file"):
+        if th.get("events_file"):
             events_path = find_file(th["events_file"], a.tour, "Events")
             if not events_path:
                 print(f"warning: tour events {th['events_file']!r} not found; drawing no events")
