@@ -127,6 +127,11 @@ public class EventLoader : MonoBehaviour
     void Start()
     {
         componentMaker = FindAnyObjectByType<ComponentMaker>();
+        DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        SavedSettings.Register(this, SaveSettings);
+
+        if (RestoreSavedEvent())
+            return;
 
         int initialIndex = FileSelection.FindIndex(fileNames, filename);
         if (initialIndex != -1)
@@ -148,6 +153,102 @@ public class EventLoader : MonoBehaviour
 
         activeLoadCoroutine = StartCoroutine(LoadJSONFile());
 
+    }
+
+    // ---- Saved settings ----
+    // The event file last loaded (or none), its timing fields, the event
+    // being shown and how (looping, played once, shown whole, or cleared)
+    // are remembered between launches. The saved file's own
+    // header.model_file isn't chased on startup: ComponentMaker restores the
+    // model that was loaded last time instead.
+    private const string EventFileKey = "event.file";
+    private const string SpeedKey = "event.speed";
+    private const string BeforeKey = "event.timeBefore";
+    private const string AfterKey = "event.timeAfter";
+    private const string IndexKey = "event.index";
+    private const string PlaybackKey = "event.playback";
+
+    private const string PlaybackLoop = "loop";
+    private const string PlaybackAnimate = "animate";
+    private const string PlaybackShown = "shown";
+    private const string PlaybackCleared = "cleared";
+
+    // Whether the current event is on screen when not animating (Load Hits
+    // shows it whole; Clear Hits empties it).
+    private bool eventShown = false;
+
+    // Set from startup until the saved event is back.
+    private bool restoringSettings = false;
+
+    private string CurrentPlayback()
+    {
+        if (looping) return PlaybackLoop;
+        if (animating) return PlaybackAnimate;
+        return eventShown ? PlaybackShown : PlaybackCleared;
+    }
+
+    private void SaveSettings()
+    {
+        if (restoringSettings || loadingEvent || inTour) return;
+
+        SavedSettings.SetString(EventFileKey, lastFilename ?? "");
+        SavedSettings.SetString(SpeedKey, speedField.text);
+        SavedSettings.SetString(BeforeKey, beforeField.text);
+        SavedSettings.SetString(AfterKey, afterField.text);
+        SavedSettings.SetInt(IndexKey, iEvt);
+        SavedSettings.SetString(PlaybackKey, CurrentPlayback());
+    }
+
+    // Loads the event file saved last time, if there is one and it still
+    // exists. Returns false to fall back to the default event file.
+    private bool RestoreSavedEvent()
+    {
+        if (!SavedSettings.TryGetString(EventFileKey, out string saved))
+            return false;
+
+        if (string.IsNullOrEmpty(saved))
+        {
+            ShowEmptyEvent();
+            FileSelection.ShowSelection(fileDropdown, -1);
+            return true;
+        }
+
+        string resolved = ResolveFileReference(saved);
+        if (FileSelection.FindExact(fileNames, resolved) < 0 && FileSelection.FindExact(hiddenFileNames, resolved) < 0)
+            return false;
+
+        filename = resolved;
+        lastFilename = resolved;
+        ShowCurrentSelection();
+        restoringSettings = true;
+        activeLoadCoroutine = StartCoroutine(LoadJSONFile(chaseCompanion: false));
+        return true;
+    }
+
+    // Called by LoadJSONFile once the restored file has loaded, in place of
+    // the usual auto-play: the saved timing (over the file's own), event and
+    // playback come back.
+    private void RestoreSavedPlayback()
+    {
+        restoringSettings = false;
+
+        if (SavedSettings.TryGetString(SpeedKey, out string speedText)) speedField.text = speedText;
+        if (SavedSettings.TryGetString(BeforeKey, out string beforeText)) beforeField.text = beforeText;
+        if (SavedSettings.TryGetString(AfterKey, out string afterText)) afterField.text = afterText;
+
+        int count = hitObjects != null ? hitObjects.Length : 1;
+        iEvt = Mathf.Clamp(SavedSettings.GetInt(IndexKey, 0), 0, Mathf.Max(0, count - 1));
+        SetHUD(inTour);
+
+        switch (SavedSettings.GetString(PlaybackKey, PlaybackLoop))
+        {
+            case PlaybackAnimate: AnimateHits(); break;
+            case PlaybackShown: LoadHits(); break;
+            case PlaybackCleared: break;
+            default:
+                if (autoAnimate) LoopAnimation();
+                break;
+        }
     }
 
     // ---- Returning from a tour ----
@@ -388,6 +489,8 @@ public class EventLoader : MonoBehaviour
     private void CancelAndClearCurrentLoad()
     {
         eventGeneration++;
+        // A restore that's replaced doesn't apply to whatever comes next.
+        restoringSettings = false;
 
         if (activeLoadCoroutine != null)
         {
@@ -568,6 +671,7 @@ public class EventLoader : MonoBehaviour
             // leaving a tour, the next file) waiting forever.
             loadingEvent = false;
             activeLoadCoroutine = null;
+            restoringSettings = false;
             ShowEmptyEvent();
             yield break;
         }
@@ -663,8 +767,13 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
         loadingEvent = false;
         activeLoadCoroutine = null;
+        eventShown = false;
         SetHUD(inTour);
-        if (autoAnimate)
+        if (restoringSettings)
+        {
+            RestoreSavedPlayback();
+        }
+        else if (autoAnimate)
         {
             LoopAnimation();
         }
@@ -856,7 +965,7 @@ public class EventLoader : MonoBehaviour
                 speed = 0.001f * 5f / totScale;
 
             }
-            if (speed < 0 || speed > 100)
+            if (speed < 0 || speed > 1000)
             {
                 if (!inTour)
                     speed = 0.001f * 5f / totScale;
@@ -1096,6 +1205,7 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
             animating = false;
             looping = false;
+            eventShown = true;
 
             for (int i = 0; i < hitObjects[iEvt].Length; i++)
             {
@@ -1131,6 +1241,7 @@ public class EventLoader : MonoBehaviour
             start_time = Time.time;
             animating = false;
             looping = false;
+            eventShown = false;
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 
@@ -1216,6 +1327,15 @@ public class EventLoader : MonoBehaviour
 
         filename = fileNames[index];
 
+    }
+
+    // Picking the event file that's already selected reloads it (LoadFile
+    // on its own skips a file that's already loaded).
+    private void ReloadSelected(int index)
+    {
+        OnFileSelected(index);
+        lastFilename = null;
+        LoadFile();
     }
 
     void DestroyGameObjects(GameObject[][] objectsArray)
