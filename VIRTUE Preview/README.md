@@ -1,6 +1,6 @@
 # VIRTUE Preview
 
-A very small command-line version of VIRTUE Lite. It reads VIRTUE model, event and tour JSON files and saves an image of each tour scene, drawn the way VIRTUE Lite draws it. You don't need Unity or a VIRTUE build, so it's handy for checking new files or making figures. It needs Python 3 with numpy and matplotlib (Pillow, which matplotlib already installs, writes the raster formats).
+A very small command-line version of VIRTUE. It reads VIRTUE model, event and tour JSON files and saves an image of each tour scene, drawn the way VIRTUE draws it. You don't need Unity or a VIRTUE build, so it's handy for checking new files or making figures. It needs Python 3 with numpy and matplotlib (Pillow, which matplotlib already installs, writes the raster formats).
 
 ```
 python3 virtue_preview.py --tour TOUR.json [options]

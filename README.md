@@ -10,7 +10,7 @@ Note for Windows users: on first launch Windows may show a message stating "Wind
 
 ## Contents
 
-- **ROOT2VIRTUE/** — Python conversion scripts (`ePIC2VIRTUE.py`, `FCS2VIRTUE.py`, `HMS2VIRTUE.py`) that read EDM4eic data products from CERN ROOT files and produce VIRTUE-compatible event JSON files. `RootFiles/` holds example input ROOT files.
+- **Data2VIRTUE/** — Example converters from public ATLAS Open Data to VIRTUE event files: `atlas_jive2virtue.py` (masterclass JiveXML event displays, full tracks, calorimeter and muon hits) and `atlas_ntuple2virtue.py` (13 TeV ROOT ntuples, read with uproot), with example output in `examples/`.
 - **VIRTUE Lite Builds/** — Pre-built VIRTUE Lite executables for Windows, macOS, and Linux.
 - **VIRTUE Preview/** — `virtue_preview.py`, an ultra-lightweight VIRTUE: renders a model, event and tour file to one image per tour scene (or VIRTUE's default view), with VIRTUE's geometry, draw order, orthographic scenes and tour text. Needs only Python 3, numpy and matplotlib.
 - **VIRTUE Scripts/** — Mirrored C# source scripts from each of the four platform Unity projects (Mobile, Lite, Desktop, VR), included for reference and customization.
