@@ -25,8 +25,8 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private string filename = "EIC_ePIC.json";
-    private string lastFilename = "EIC_ePIC.json";
+    private string filename = "BNL/ePIC.json";
+    private string lastFilename = "BNL/ePIC.json";
     private StreamReader source;
     private string fileContents;
     private List<GameObject> nameTagObjects = new List<GameObject>();  // Stores references to name tags
@@ -92,7 +92,7 @@ public class ComponentMaker : MonoBehaviour
         if (RestoreSavedModel())
             return;
 
-        int initialIndex = FileSelection.FindIndex(fileNames, "EIC_ePIC.json");
+        int initialIndex = FileSelection.FindIndex(fileNames, "BNL/ePIC.json");
         if (initialIndex != -1)
         {
             fileDropdown.value = initialIndex;

@@ -224,6 +224,8 @@ public class TourMaker : MonoBehaviour
 
     private IEnumerator LoadTourCoroutine(int token)
     {
+        // The tour aims the camera itself.
+        GyroModeController.ExitIfActive();
         normalMenu.SetActive(false);
 
         // Load model
@@ -330,16 +332,10 @@ public class TourMaker : MonoBehaviour
     // one only plays once the camera is in position.
     private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
     {
-        Vector3 playerPos = new Vector3(
-            scene.camera_settings.position[0],
-            scene.camera_settings.position[1],
-            scene.camera_settings.position[2]
-        );
-        Vector3 focusPos = new Vector3(
-            scene.camera_settings.focus[0],
-            scene.camera_settings.focus[1],
-            scene.camera_settings.focus[2]
-        );
+        // Right-handed file coordinates, like model and event files (pre-3.2.3
+        // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
+        Vector3 playerPos = scene.camera_settings.WorldPosition(currentTour?.header);
+        Vector3 focusPos = scene.camera_settings.WorldFocus(currentTour?.header);
 
         eventLoader?.ClearTourEvent();
 

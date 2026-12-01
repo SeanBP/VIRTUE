@@ -194,6 +194,8 @@ public class PauseMenu : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Escape))
             ErrorMessage.TryDismiss(errorText);
 
+        HandleHudCornerTap();
+
         if (isTransitioning)
             return;
 
@@ -239,6 +241,50 @@ public class PauseMenu : MonoBehaviour
         }
 
 
+    }
+
+    // ---- HUD corner tap ----
+    // A quick tap in the top-left corner (where the HUD text sits) shows or
+    // hides the HUD. Only a short, nearly still single touch counts, so a
+    // camera drag that happens to start there doesn't toggle it. Not in VR
+    // mode, which hides the menus and manages the HUD itself.
+    private const float HudCornerFraction = 0.18f;   // of the screen height
+    private const float HudTapMaxSeconds = 0.35f;
+    private bool hudTapCandidate;
+    private float hudTapStartTime;
+    private Vector2 hudTapStartPos;
+
+    private void HandleHudCornerTap()
+    {
+        if (Input.touchCount != 1)
+        {
+            hudTapCandidate = false;
+            return;
+        }
+        Touch touch = Input.GetTouch(0);
+        float corner = Screen.height * HudCornerFraction;
+        switch (touch.phase)
+        {
+            case TouchPhase.Began:
+                hudTapCandidate = navigationMenu.activeInHierarchy
+                    && touch.position.x <= corner
+                    && touch.position.y >= Screen.height - corner;
+                hudTapStartTime = Time.unscaledTime;
+                hudTapStartPos = touch.position;
+                break;
+            case TouchPhase.Moved:
+                if ((touch.position - hudTapStartPos).magnitude > Screen.height * 0.03f)
+                    hudTapCandidate = false;
+                break;
+            case TouchPhase.Ended:
+                if (hudTapCandidate && Time.unscaledTime - hudTapStartTime <= HudTapMaxSeconds)
+                    ToggleHUD();
+                hudTapCandidate = false;
+                break;
+            case TouchPhase.Canceled:
+                hudTapCandidate = false;
+                break;
+        }
     }
 
     public void Manual()

@@ -65,8 +65,8 @@ public class EventLoader : MonoBehaviour
     private Vector3 bFieldDirection = Vector3.forward;
     private float[] trackerGeometry;
 
-    public string filename = "NCDIS_Q2=100_Pythia8.json";
-    private string lastFilename = "NCDIS_Q2=100_Pythia8.json";
+    public string filename = "BNL/ePIC Events.json";
+    private string lastFilename = "BNL/ePIC Events.json";
     private string targetVersion = "3.2.3";
     // 3.2.0 event files remain compatible: the only change since then is the
     // header field rename (experiment -> title), which this parser already

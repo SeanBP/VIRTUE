@@ -301,8 +301,10 @@ public class TourMaker : MonoBehaviour
     // and the new one only plays once they've arrived.
     private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
     {
-        Vector3 headTarget = ToVector(scene.camera_settings.position, new Vector3(10f, 0f, 0f));
-        Vector3 focus = ToVector(scene.camera_settings.focus, Vector3.zero);
+        // Right-handed file coordinates, like model and event files (pre-3.2.3
+        // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
+        Vector3 headTarget = scene.camera_settings.WorldPosition(currentTour?.header);
+        Vector3 focus = scene.camera_settings.WorldFocus(currentTour?.header);
 
         eventLoader?.ClearTourEvent();
 
@@ -317,12 +319,6 @@ public class TourMaker : MonoBehaviour
         eventLoader?.AnimateEvent(scene.event_settings);
     }
 
-    private static Vector3 ToVector(float[] values, Vector3 fallback)
-    {
-        if (values == null || values.Length < 3)
-            return fallback;
-        return new Vector3(values[0], values[1], values[2]);
-    }
 
     // These work mid-transition too: each one retargets the scene change in
     // progress, so pressing Next twice heads straight for the scene after
