@@ -81,6 +81,33 @@ public class PauseMenu : MonoBehaviour
 #if UNITY_STANDALONE_OSX
         if (manualButton != null) manualButton.SetActive(false);
 #endif
+
+        RestoreSettings();
+    }
+
+    // ---- Saved settings ----
+    // The HUD, mute and every menu slider (volume, sensitivity, movement and
+    // circling speeds...) are remembered between launches. The explode
+    // slider is left to ComponentMaker, since loading a model resets it.
+    private const string HudKey = "hud.active";
+    private const string MutedKey = "audio.muted";
+
+    private void RestoreSettings()
+    {
+        if (!SavedSettings.GetBool(HudKey, true) && HUDActive)
+            ToggleHUD();
+
+        SavedSettings.TrackSliders(gameObject, componentMaker != null ? componentMaker.explodeSlider : null);
+
+        // After the volume slider, so muting remembers its volume.
+        if (SavedSettings.GetBool(MutedKey, false) && !isMuted)
+            ToggleMute();
+
+        SavedSettings.Register(this, () =>
+        {
+            SavedSettings.SetBool(HudKey, HUDActive);
+            SavedSettings.SetBool(MutedKey, isMuted);
+        });
     }
 
     private void InitializeMenuPositions()
@@ -240,7 +267,8 @@ public class PauseMenu : MonoBehaviour
     {
         if (tourMaker == null)
         {
-            Reset();
+            // Reloads without forgetting the saved settings (unlike Reset).
+            SavedSettings.ReloadScene();
             return;
         }
 
@@ -332,7 +360,8 @@ public class PauseMenu : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
     }
 
-    public void Reset() => SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+    // Forgets the saved settings and starts over with the defaults.
+    public void Reset() => SavedSettings.ClearAndReloadScene();
 
     public void MainMenu() => OpenMenu(mainMenu);
     public void EventMenu() => OpenMenu(eventMenu);

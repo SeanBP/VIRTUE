@@ -66,10 +66,20 @@ public class TourMaker : MonoBehaviour
         }
 
         LoadTourFilesIntoDropdown();
+        SavedSettings.Register(this, SaveSettings);
 
         tourMenu.SetActive(false);
         tourText.SetActive(false);
         inTour = true;
+    }
+
+    private const string TourKey = "tour.selected";
+
+    private void SaveSettings()
+    {
+        int index = tourDropdown.value;
+        if (index >= 0 && index < tourDropdown.options.Count)
+            SavedSettings.SetString(TourKey, tourDropdown.options[index].text);
     }
 
     private void LoadTourFilesIntoDropdown()
@@ -95,6 +105,9 @@ public class TourMaker : MonoBehaviour
 
         List<string> displayNames = new List<string>();
         int defaultIndex = -1;
+        // The tour selected last time, if any, else the ePIC tour.
+        string defaultName = SavedSettings.GetString(TourKey, "ePIC_Tour");
+        bool defaultFound = false;
 
         foreach (string relative in files)
         {
@@ -103,7 +116,12 @@ public class TourMaker : MonoBehaviour
             tourFiles.Add(FileListing.FullPath(path, relative));
             displayNames.Add(name);
 
-            if (name == "ePIC_Tour")
+            if (name == defaultName)
+            {
+                defaultIndex = displayNames.Count - 1;
+                defaultFound = true;
+            }
+            else if (name == "ePIC_Tour" && !defaultFound)
             {
                 defaultIndex = displayNames.Count - 1;
             }
@@ -183,6 +201,8 @@ public class TourMaker : MonoBehaviour
 
         TourActive = true;
         currentTour = tour;
+        // The tour's camera, model and events aren't the user's settings.
+        SavedSettings.Suspended = true;
 
         if (activeTourLoadCoroutine != null)
         {
@@ -231,6 +251,8 @@ public class TourMaker : MonoBehaviour
         cameraController?.RestoreTourReturnState();
         componentMaker.RestoreTourReturnState();
         eventLoader.RestoreTourReturnState();
+
+        SavedSettings.Suspended = false;
     }
 
     // Reads and validates the tour at tourFiles[index]. Shows an error and
@@ -347,12 +369,26 @@ public class TourMaker : MonoBehaviour
 
         // Model fade and text change straight away.
         componentMaker?.ActivateComponents(scene.model_settings);
-        titleText.text = scene.text.title;
-        bodyText.text = scene.text.body;
+        ShowSceneText(scene.text);
 
         if (sceneTransitionCoroutine != null)
             StopCoroutine(sceneTransitionCoroutine);
         sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+    }
+
+    // Fills in the scene's title and body. A scene with neither has its text
+    // box hidden altogether -- tourText holds both text boxes and the
+    // translucent panel behind them.
+    private void ShowSceneText(TourText text)
+    {
+        string title = text != null && text.title != null ? text.title : "";
+        string body = text != null && text.body != null ? text.body : "";
+
+        titleText.text = title;
+        bodyText.text = body;
+
+        bool hasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
+        tourText.SetActive(hasText);
     }
 
     // Moves (or teleports) the camera to the scene, then starts its event:
@@ -374,6 +410,10 @@ public class TourMaker : MonoBehaviour
 
         eventLoader?.ClearTourEvent();
 
+        // Every move is made in perspective; an orthographic scene switches
+        // over once the camera has arrived.
+        cameraController?.SetTourProjection(false, 0f);
+
         if (teleport)
         {
             playerController?.TeleportPlayerTo(playerPos);
@@ -392,6 +432,9 @@ public class TourMaker : MonoBehaviour
                 (playerController == null || !playerController.isMoving) &&
                 (cameraController == null || !cameraController.isMoving));
         }
+
+        if (scene.camera_settings.IsOrthographic)
+            cameraController?.SetTourProjection(true, scene.camera_settings.OrthographicSize(playerPos, focusPos));
 
         sceneTransitionCoroutine = null;
         eventLoader?.AnimateEvent(scene.event_settings);

@@ -67,6 +67,27 @@ public class PauseMenu : MonoBehaviour
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         eventLoader = FindAnyObjectByType<EventLoader>();
         tourMaker = FindAnyObjectByType<TourMaker>();
+
+        StartCoroutine(RestoreSettings());
+    }
+
+    // ---- Saved settings ----
+    // The HUD and the menu sliders (volume, movement speed) are remembered
+    // between launches. The explode slider is left to ComponentMaker, since
+    // loading a model resets it.
+    private const string HudKey = "hud.active";
+
+    private IEnumerator RestoreSettings()
+    {
+        // One frame first: VerticalMovement.Start sets the speed slider to
+        // its default, which the saved value then replaces.
+        yield return null;
+
+        if (!SavedSettings.GetBool(HudKey, true) && HUDActive)
+            ToggleHUD();
+
+        SavedSettings.TrackSliders(navigationMenu, componentMaker != null ? componentMaker.explodeSlider : null);
+        SavedSettings.Register(this, () => SavedSettings.SetBool(HudKey, HUDActive));
     }
 
     private ComponentMaker componentMaker;
@@ -248,13 +269,19 @@ public class PauseMenu : MonoBehaviour
 
 
 
+    // The settings menu's Reset forgets the saved settings and starts over
+    // with the defaults. The tour menu's Quit Tour is wired here too: during
+    // a tour this just reloads the scene, which brings back the settings
+    // saved before the tour started.
     public void Reset()
     {
-        // Get the current active scene
-        Scene currentScene = SceneManager.GetActiveScene();
+        if (tourMaker != null && tourMaker.TourActive)
+        {
+            SavedSettings.ReloadScene();
+            return;
+        }
 
-        // Reload the current scene
-        SceneManager.LoadScene(currentScene.name);
+        SavedSettings.ClearAndReloadScene();
     }
 
     public void MainMenu()

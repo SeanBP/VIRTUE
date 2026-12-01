@@ -4,6 +4,8 @@ using UnityEngine;
 using UnityEngine.UI; // For Unity's UI Text class
 using UnityEngine.EventSystems;
 using System.Collections.Specialized;
+using VirtueCore.Tours;
+using VirtueCore.Shared;
 
 public class PlayerController : MonoBehaviour
 {
@@ -18,7 +20,7 @@ public class PlayerController : MonoBehaviour
     private float omega = 0.2f;
     private float currentAngle = 0f;
 
-    private float distance = 8f;
+    private float distance = 14f;
 
     private int viewNum = 0;
 
@@ -29,7 +31,6 @@ public class PlayerController : MonoBehaviour
     private float theta = Mathf.PI / 2f;
     private bool isPinching = false;
     private Vector3 focusPosition;
-    private int activeCoroutines = 0;
     private bool inTour = false;
     public float targetMoveDuration = 1.0f;
     public bool isMoving = false;
@@ -43,56 +44,253 @@ public class PlayerController : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         DefaultPosition = new Vector3(distance, 0f, 0f);
+
+        SavedSettings.Register(this, SaveSettings);
+        StartCoroutine(RestoreSettings());
+    }
+
+    // ---- Saved settings ----
+    // The camera's view (orbiting, Front/Side/Top, or circling), its
+    // distance, orbit angles and an ortho view's pan are remembered between
+    // launches.
+    private const string ViewKey = "camera.view";
+    private const string DistanceKey = "camera.distance";
+    private const string ThetaKey = "camera.theta";
+    private const string AngleKey = "camera.angle";
+    private const string PanKey = "camera.pan";
+
+    // Until the saved camera is back, so the default isn't recorded over it.
+    private bool restoringSettings = true;
+
+    private void SaveSettings()
+    {
+        // Disabled while VR mode drives the camera; viewNum 5 is a tour move.
+        if (restoringSettings || !enabled || inTour || viewNum > 4) return;
+
+        SavedSettings.SetInt(ViewKey, viewNum);
+        SavedSettings.SetFloat(DistanceKey, distance);
+        SavedSettings.SetFloat(ThetaKey, theta);
+        SavedSettings.SetFloat(AngleKey, currentAngle);
+        SavedSettings.SetVector3(PanKey, mainCamera.transform.localPosition);
+    }
+
+    private IEnumerator RestoreSettings()
+    {
+        yield return null;
+
+        if (SavedSettings.Has(ViewKey))
+            ApplySavedSettings();
+
+        restoringSettings = false;
+    }
+
+    // Puts the camera back the way the matching menu buttons would.
+    private void ApplySavedSettings()
+    {
+        int view = SavedSettings.GetInt(ViewKey, 0);
+        if (view < 0 || view > 4) view = 0;
+
+        if (view == 4) Looping();
+        else if (view == 1) FrontView();
+        else if (view == 2) SideView();
+        else if (view == 3) TopView();
+
+        distance = Mathf.Max(SavedSettings.GetFloat(DistanceKey, distance), 0.2f);
+        theta = Mathf.Clamp(SavedSettings.GetFloat(ThetaKey, theta), 0.001f, Mathf.PI - 0.001f);
+        currentAngle = SavedSettings.GetFloat(AngleKey, currentAngle);
+
+        // An ortho view's pan is the camera's offset from the player.
+        if (orthoView && SavedSettings.TryGetVector3(PanKey, out Vector3 pan))
+            mainCamera.transform.localPosition = pan;
+    }
+
+    // A tour scene's projection: orthographic (with the given size) once the
+    // camera has arrived at a scene that asks for it, perspective otherwise.
+    // Leaving the tour puts back the user's own projection.
+    public void SetTourProjection(bool orthographic, float size)
+    {
+        mainCamera.orthographic = orthographic;
+        if (orthographic)
+            mainCamera.orthographicSize = size;
+    }
+
+    // ---- Returning from a tour ----
+    // A tour flies the camera to each scene (and switches off normal touch
+    // orbiting), so where the user was and how they were viewing is saved
+    // when the tour starts and put back when it ends.
+    private struct TourReturnState
+    {
+        public Vector3 position;
+        public Quaternion rotation;
+        public Vector3 cameraPosition;
+        public int viewNum;
+        public bool orthoView;
+        public bool orthographic;
+        public bool controllerEnabled;
+        public float distance;
+        public float theta;
+        public float currentAngle;
+        public Vector3 focusPosition;
+    }
+
+    private TourReturnState? tourReturnState;
+
+    public void CaptureTourReturnState()
+    {
+        tourReturnState = new TourReturnState
+        {
+            position = player.transform.position,
+            rotation = player.transform.rotation,
+            cameraPosition = mainCamera.transform.position,
+            viewNum = viewNum,
+            orthoView = orthoView,
+            orthographic = mainCamera.orthographic,
+            controllerEnabled = controller != null && controller.enabled,
+            distance = distance,
+            theta = theta,
+            currentAngle = currentAngle,
+            focusPosition = focusPosition
+        };
+    }
+
+    public void RestoreTourReturnState()
+    {
+        // The only coroutines here are the tour's camera moves.
+        StopAllCoroutines();
+        moveCoroutine = null;
+        focusCoroutine = null;
+        playerMoving = false;
+        focusMoving = false;
+        isMoving = false;
+        inTour = false;
+
+        if (!tourReturnState.HasValue)
+            return;
+
+        TourReturnState state = tourReturnState.Value;
+        tourReturnState = null;
+
+        player.transform.position = state.position;
+        player.transform.rotation = state.rotation;
+        mainCamera.transform.position = state.cameraPosition;
+        viewNum = state.viewNum;
+        orthoView = state.orthoView;
+        mainCamera.orthographic = state.orthographic;
+        distance = state.distance;
+        theta = state.theta;
+        currentAngle = state.currentAngle;
+        focusPosition = state.focusPosition;
+        if (controller != null) controller.enabled = state.controllerEnabled;
+    }
+
+    public Vector3 FocusPosition => focusPosition;
+
+    // isMoving is true while either the position or the focus/rotation is
+    // still in transit.
+    private bool playerMoving = false;
+    private bool focusMoving = false;
+    private Coroutine moveCoroutine;
+    private Coroutine focusCoroutine;
+
+    private void UpdateMoving()
+    {
+        isMoving = playerMoving || focusMoving;
+    }
+
+    // Puts the camera into tour mode: normal touch orbiting off, perspective.
+    private void EnterTourMode()
+    {
+        inTour = true;
+        viewNum = 5;
+        if (controller != null) controller.enabled = false;
+        mainCamera.orthographic = false;
+        orthoView = false;
     }
 
     public void MoveTargetTo(Vector3 worldPosition)
     {
-        if (!inTour)
-        {
-            mainCamera.orthographic = false;
-        }
-
-        StartCoroutine(SmoothMoveFocus(worldPosition));
+        MoveTargetTo(worldPosition, targetMoveDuration, player.transform.position);
     }
 
-    private IEnumerator SmoothMoveFocus(Vector3 destination)
+    // Moves the focus to worldPosition over `duration` seconds, while the
+    // camera (on its way to endCameraPosition) turns smoothly to face it.
+    // The rotation is driven directly rather than by re-aiming at the focus
+    // every frame, which swung the view sharply whenever the camera passed
+    // near the focus point. A newer call (skipping to another tour scene
+    // mid-flight) replaces this one and sets off from where the view is.
+    public void MoveTargetTo(Vector3 worldPosition, float duration, Vector3 endCameraPosition)
     {
-        isMoving = true;
-        yield return new WaitUntil(() => activeCoroutines == 0);
-        activeCoroutines++;
+        EnterTourMode();
+        if (focusCoroutine != null) StopCoroutine(focusCoroutine);
+        focusCoroutine = StartCoroutine(SmoothMoveFocus(worldPosition, duration, endCameraPosition));
+    }
+
+    // Points the camera straight at worldPosition from cameraPosition with
+    // no transition (the first scene of a tour).
+    public void SnapTargetTo(Vector3 worldPosition, Vector3 cameraPosition)
+    {
+        if (focusCoroutine != null) { StopCoroutine(focusCoroutine); focusCoroutine = null; }
+        EnterTourMode();
+
+        focusPosition = worldPosition;
+        player.transform.rotation = TourMotion.LookRotation(cameraPosition, worldPosition, player.transform.rotation);
+        focusMoving = false;
+        UpdateMoving();
+    }
+
+    private IEnumerator SmoothMoveFocus(Vector3 destination, float duration, Vector3 endCameraPosition)
+    {
+        focusMoving = true;
+        UpdateMoving();
 
         Vector3 startPos = focusPosition;
-        float elapsed = 0f;
+        Quaternion startRotation = player.transform.rotation;
+        Quaternion endRotation = TourMotion.LookRotation(endCameraPosition, destination, startRotation);
 
-        while (elapsed < targetMoveDuration)
+        float elapsed = 0f;
+        while (elapsed < duration)
         {
             elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(elapsed / targetMoveDuration);
+            float eased = TourMotion.Ease(duration > 0f ? elapsed / duration : 1f);
 
-            focusPosition = Vector3.Lerp(startPos, destination, t);
-            player.transform.LookAt(focusPosition);
-            inTour = true;
+            focusPosition = Vector3.Lerp(startPos, destination, eased);
+            player.transform.rotation = Quaternion.Slerp(startRotation, endRotation, eased);
             yield return null;
         }
 
         focusPosition = destination;
-        activeCoroutines--;
-        isMoving = false;
+        player.transform.rotation = endRotation;
+        focusMoving = false;
+        focusCoroutine = null;
+        UpdateMoving();
     }
 
+    // Flies the player to targetPosition. A newer call (the user skipping to
+    // another tour scene mid-flight) replaces this one and sets off from
+    // wherever the player has got to.
     public void MovePlayerTo(Vector3 targetPosition, float duration = 1.0f)
     {
-        StartCoroutine(MovePlayerToCoroutine(targetPosition, duration));
+        EnterTourMode();
+        if (moveCoroutine != null) StopCoroutine(moveCoroutine);
+        moveCoroutine = StartCoroutine(MovePlayerToCoroutine(targetPosition, duration));
+    }
+
+    // Puts the player straight at targetPosition with no flight (the first
+    // scene of a tour), in the same tour mode MovePlayerTo uses.
+    public void TeleportPlayerTo(Vector3 targetPosition)
+    {
+        if (moveCoroutine != null) { StopCoroutine(moveCoroutine); moveCoroutine = null; }
+        EnterTourMode();
+
+        player.transform.position = targetPosition;
+        playerMoving = false;
+        UpdateMoving();
     }
 
     private IEnumerator MovePlayerToCoroutine(Vector3 targetPosition, float duration)
     {
-        inTour = true;
-        isMoving = true;
-        viewNum = 5;
-        // Disable normal movement
-        controller.enabled = false;
-        int previousView = viewNum;
+        playerMoving = true;
+        UpdateMoving();
 
         Vector3 startPosition = player.transform.position;
         float elapsed = 0f;
@@ -102,8 +300,9 @@ public class PlayerController : MonoBehaviour
             elapsed += Time.deltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
 
-            // Smooth interpolation
-            player.transform.position = Vector3.Lerp(startPosition, targetPosition, t);
+            // Eased (not linear), matching the focus/rotation transition, so
+            // the move starts and stops gently.
+            player.transform.position = Vector3.Lerp(startPosition, targetPosition, TourMotion.Ease(t));
 
             yield return null;
         }
@@ -111,7 +310,9 @@ public class PlayerController : MonoBehaviour
         // Snap to final position
         player.transform.position = targetPosition;
 
-        isMoving = false;
+        playerMoving = false;
+        moveCoroutine = null;
+        UpdateMoving();
     }
 
     // Update is called once per frame
@@ -216,20 +417,13 @@ public class PlayerController : MonoBehaviour
                 float dx = -delta.x * unitsPerPixelX;
                 float dy = -delta.y * unitsPerPixelY;
 
-                Vector3 move = Vector3.zero;
-
-                switch (viewNum)
-                {
-                    case 1: // Front view (looking down -X)
-                        move = new Vector3(0f, dy, dx); // Y-Z
-                        break;
-                    case 2: // Side view (looking down +Z)
-                        move = new Vector3(dx, dy, 0f); // X-Y
-                        break;
-                    case 3: // Top view (looking down -Y)
-                        move = new Vector3(dy, 0f, dx); // X-Z
-                        break;
-                }
+                // Pan along the camera's own screen axes, so a horizontal
+                // swipe always moves the view horizontally on screen. Fixed
+                // world axes per view got the top view wrong: looking
+                // straight down, which world axis ends up screen-right
+                // depends on how LookAt resolves the orientation.
+                Transform cam = mainCamera.transform;
+                Vector3 move = cam.right * dx + cam.up * dy;
 
                 mainCamera.transform.position += move;
  
@@ -295,7 +489,7 @@ public class PlayerController : MonoBehaviour
         viewNum = 0;
         theta = Mathf.PI / 2f;
         currentAngle = 0f;
-        distance = 8f;
+        distance = 14f;
         player.transform.position = new Vector3(distance, 0f, 0f);
         mainCamera.transform.position = new Vector3(distance, 0f, 0f);
     }
@@ -308,7 +502,7 @@ public class PlayerController : MonoBehaviour
         orthoView = false;
         theta = Mathf.PI / 2f;
         currentAngle = 0f;
-        distance = 8f;
+        distance = 14f;
         player.transform.position = new Vector3(distance, 0f, 0f);
         mainCamera.transform.position = new Vector3(distance, 0f, 0f);
     }

@@ -26,8 +26,8 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private string filename = "EIC_ePIC";
-    private string lastFilename = "EIC_ePIC";
+    private string filename = "ePIC";
+    private string lastFilename = "ePIC";
     private StreamReader source;
     private string fileContents;
     private List<GameObject> nameTagObjects = new List<GameObject>();  // Stores references to name tags
@@ -45,6 +45,8 @@ public class ComponentMaker : MonoBehaviour
     private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2" };
     private List<string> fileNames = new List<string>();
     private List<string> displayNames = new List<string>();
+    [Tooltip("Folder the scene's own 3D models (the ePIC menagerie) are listed under in the model dropdown.")]
+    [SerializeField] private string sceneModelFolder = "BNL";
     public TMP_Dropdown fileDropdown;
     public Slider explodeSlider;
     private float lastSliderValue = 1;
@@ -93,7 +95,13 @@ public class ComponentMaker : MonoBehaviour
         }
         figures.SetActive(false);
         LoadFilesIntoDropdown();
-        int initialIndex = fileNames.IndexOf("EIC_ePIC");
+        DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        SavedSettings.Register(this, SaveSettings);
+
+        if (RestoreSavedModel())
+            return;
+
+        int initialIndex = fileNames.IndexOf("ePIC");
         if (initialIndex != -1)
         {
             fileDropdown.value = initialIndex;
@@ -106,26 +114,187 @@ public class ComponentMaker : MonoBehaviour
         BuildSimModel();
     }
 
+    // ---- Saved settings ----
+    // The model last loaded (or none) and how it was shown are remembered
+    // between launches. The saved model's own header.event_file isn't
+    // chased on startup: EventLoader restores the event file that was
+    // loaded last time instead.
+    private const string ModelFileKey = "model.file";
+    private const string ExplodeKey = "model.explode";
+    private const string WireKey = "model.wireframe";
+    private const string TagsKey = "model.nameTags";
+    private const string HiddenKey = "model.hidden";
+    private const string FiguresKey = "model.figures";
+
+    // True from startup until the saved model's settings are back, so the
+    // defaults in between aren't recorded over them.
+    private bool restoringSettings = false;
+
+    private void SaveSettings()
+    {
+        if (restoringSettings || loadingModel) return;
+
+        SavedSettings.SetString(ModelFileKey, lastFilename ?? "");
+        SavedSettings.SetFloat(ExplodeKey, explodeSlider.value);
+        SavedSettings.SetBool(WireKey, wireOn);
+        SavedSettings.SetBool(TagsKey, tagsActive);
+        SavedSettings.SetBool(HiddenKey, menagerieActive);
+        SavedSettings.SetBool(FiguresKey, figures.activeSelf);
+    }
+
+    // Loads the model saved last time, if there is one and it still exists.
+    // Returns false to fall back to the default model.
+    private bool RestoreSavedModel()
+    {
+        if (!SavedSettings.TryGetString(ModelFileKey, out string saved))
+            return false;
+
+        if (string.IsNullOrEmpty(saved))
+        {
+            ClearModel();
+            StartCoroutine(RestoreModelSettingsAfterLoad());
+            return true;
+        }
+
+        string resolved = ResolveFileReference(saved);
+        if (FileSelection.FindExact(fileNames, resolved) < 0 && FileSelection.FindExact(hiddenFileNames, resolved) < 0)
+            return false;
+
+        filename = resolved;
+        lastFilename = resolved;
+        ShowCurrentSelection();
+        restoringSettings = true;
+        BuildSimModel(chaseCompanion: false);
+        StartCoroutine(RestoreModelSettingsAfterLoad());
+        return true;
+    }
+
+    private IEnumerator RestoreModelSettingsAfterLoad()
+    {
+        restoringSettings = true;
+
+        // One frame first, so every Start has run.
+        yield return null;
+        while (loadingModel)
+            yield return null;
+
+        if (!string.IsNullOrEmpty(lastFilename))
+        {
+            explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
+            if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
+            if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
+            if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
+        }
+        if (SavedSettings.GetBool(FiguresKey, false) != figures.activeSelf)
+            ToggleFigures();
+
+        restoringSettings = false;
+    }
+
+    // ---- Returning from a tour ----
+    // A tour swaps in its own model and fades components/lines, so the
+    // model the user had (and how they had it set up) is saved when the tour
+    // starts and rebuilt when it ends, instead of reloading the whole scene.
+    private struct TourReturnState
+    {
+        public string loadedFile;   // "" if no model was loaded
+        public float explode;
+        public bool wireOn;
+        public bool tagsActive;
+        public bool modelHidden;
+        public bool figuresActive;
+    }
+
+    private TourReturnState? tourReturnState;
+    private Coroutine tourLoadCoroutine;
+
+    public void CaptureTourReturnState()
+    {
+        tourReturnState = new TourReturnState
+        {
+            // lastFilename is the model actually built (null once a missing
+            // companion has emptied it); filename may only be a selection.
+            loadedFile = lastFilename ?? "",
+            explode = explodeSlider.value,
+            wireOn = wireOn,
+            tagsActive = tagsActive,
+            modelHidden = menagerieActive,
+            figuresActive = figures.activeSelf
+        };
+    }
+
+    public void RestoreTourReturnState()
+    {
+        if (tourLoadCoroutine != null) { StopCoroutine(tourLoadCoroutine); tourLoadCoroutine = null; }
+        if (activateComponentsCoroutine != null) { StopCoroutine(activateComponentsCoroutine); activateComponentsCoroutine = null; }
+
+        if (!tourReturnState.HasValue)
+            return;
+
+        TourReturnState state = tourReturnState.Value;
+        tourReturnState = null;
+        StartCoroutine(RestoreTourReturnStateCoroutine(state));
+    }
+
+    private IEnumerator RestoreTourReturnStateCoroutine(TourReturnState state)
+    {
+        if (string.IsNullOrEmpty(state.loadedFile))
+        {
+            ClearModel();
+        }
+        else
+        {
+            // Rebuilt even when the tour used this same file, since the tour
+            // faded its components and lines.
+            filename = state.loadedFile;
+            lastFilename = null;
+            ShowCurrentSelection();
+            LoadFile(chaseCompanion: false);
+
+            while (loadingModel)
+                yield return null;
+
+            // A rebuild starts with every toggle off and explode at 1, so
+            // put back whatever the user had.
+            explodeSlider.value = state.explode;
+            if (state.wireOn) ToggleLines();
+            if (state.tagsActive) ToggleTags();
+            if (state.modelHidden) ToggleMenagerie();
+        }
+
+        if (state.figuresActive != figures.activeSelf)
+            ToggleFigures();
+    }
+
+    // The list entry a tour's model reference points to -- a bare name or a
+    // path with a folder and/or extension ("BNL/EIC Tour Model.json") --
+    // including hidden files. Unchanged if nothing matches.
+    private string ResolveFileReference(string reference)
+    {
+        int index = FileSelection.FindIndex(fileNames, reference);
+        if (index >= 0) return fileNames[index];
+
+        index = FileSelection.FindIndex(hiddenFileNames, reference);
+        if (index >= 0) return hiddenFileNames[index];
+
+        return reference;
+    }
+
     public void LoadTourFile(string newFilename)
     {
-        StartCoroutine(LoadTourFileCoroutine(newFilename));
+        if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
+        tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
     }
 
     private IEnumerator LoadTourFileCoroutine(string newFilename)
     {
         // Set filename and start loading the model. A tour manages its own
         // model/event pairing explicitly (per-scene), so don't chase this
-        // model's header.event_file.
-        filename = newFilename;
-
-        int index = fileNames.FindIndex(f =>
-        string.Equals(f, Path.GetFileNameWithoutExtension(newFilename),
-        StringComparison.OrdinalIgnoreCase));
-
-        if (index >= 0)
-        {
-            fileDropdown.value = index;
-        }
+        // model's header.event_file. The dropdown is updated without firing
+        // its onValueChanged, which would start a second, companion-chasing
+        // load.
+        filename = ResolveFileReference(newFilename);
+        ShowCurrentSelection();
 
         LoadFile(chaseCompanion: false);  // This should set loadingModel = true internally
 
@@ -136,6 +305,10 @@ public class ComponentMaker : MonoBehaviour
         modelTextCache = detectorText.text;
         detectorText.text = "";
 
+
+        // Alphas are written directly below, so the fade cache's recorded
+        // values no longer hold; the next fade rebuilds it.
+        componentFadeCache = null;
 
         // Immediately hide all components by setting their alpha to 0
         for (int i = 0; i < detectorParts.Count; i++)
@@ -521,7 +694,7 @@ public class ComponentMaker : MonoBehaviour
     {
         int index = FileSelection.FindExact(fileNames, filename);
         if (index < 0 && FileSelection.FindExact(hiddenFileNames, filename) >= 0)
-            FileSelection.ShowUnlisted(fileDropdown, filename);
+            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Models", filename));
         else
             FileSelection.ShowSelection(fileDropdown, index);
     }
@@ -541,7 +714,13 @@ public class ComponentMaker : MonoBehaviour
     private void ClearMissingModel(string missingFilename)
     {
         UnityEngine.Debug.LogWarning($"Model file \"{missingFilename}\" not found -- leaving the model empty.");
+        ClearModel();
+    }
 
+    // Empties the scene of the current model and its title text, leaving
+    // nothing loaded and the dropdown blank.
+    private void ClearModel()
+    {
         // Also invalidates any FBX load still in flight (modelLoadToken).
         ResetModelState();
         loadingModel = false;
@@ -565,6 +744,9 @@ public class ComponentMaker : MonoBehaviour
 
     public void ResetModelState()
     {
+        // The parts are about to be destroyed; stop culling them.
+        Culler.Clear();
+
         loadingModel = true;
         // See modelLoadToken's declaration -- invalidates any FBX load
         // still in flight from a previous selection.
@@ -606,6 +788,21 @@ public class ComponentMaker : MonoBehaviour
 
         GameObject[] components = detectorObjects.ToArray();
 
+        // FindObjectsOfType above only returns active objects, so a model
+        // hidden with Hide Model (or an FBX still waiting for its materials)
+        // would be left in memory. Destroy everything this model owns, active
+        // or not; never the scene's own models under "Models".
+        foreach (GameObject part in detectorParts)
+        {
+            if (part != null && part.transform.root.name != "Models")
+                Destroy(part);
+        }
+        if (jsonModelRoot != null)
+        {
+            Destroy(jsonModelRoot);
+            jsonModelRoot = null;
+        }
+
         // Clear and destroy any detector components
         detectorParts = new List<GameObject>();
         lineObjects = new List<GameObject>();
@@ -629,6 +826,23 @@ public class ComponentMaker : MonoBehaviour
         AssetCleanup.UnloadUnusedSoon(this);
     }
 
+    // The container the current JSON model's parts were moved under.
+    private GameObject jsonModelRoot;
+
+    private PartCuller partCuller;
+    private PartCuller Culler
+    {
+        get
+        {
+            if (partCuller == null)
+            {
+                partCuller = GetComponent<PartCuller>();
+                if (partCuller == null) partCuller = gameObject.AddComponent<PartCuller>();
+            }
+            return partCuller;
+        }
+    }
+
     public void BuildSimModel(bool chaseCompanion = true)
     {
         ResetModelState();  // Call the new method to reset everything
@@ -649,7 +863,8 @@ public class ComponentMaker : MonoBehaviour
         {
             // Load JSON file
             TextAsset[] files = Resources.LoadAll<TextAsset>("Models");
-            string filename = displayNames[selectedIndex];
+            // fileNames, not displayNames: labels can include a folder.
+            string filename = fileNames[selectedIndex];
 
             TextAsset jsonFile = files.FirstOrDefault(f => f.name == filename);
             if (jsonFile != null)
@@ -662,7 +877,9 @@ public class ComponentMaker : MonoBehaviour
             GameObject modelsParent = GameObject.Find("Models");
             if (modelsParent != null)
             {
-                Transform selectedObject = modelsParent.transform.GetChild(objectIndexes.IndexOf(selectedIndex));
+                // By name: scene models are sorted in among the JSON files,
+                // so their list positions no longer follow child order.
+                Transform selectedObject = modelsParent.transform.Find(fileNames[selectedIndex]);
                 if (selectedObject != null)
                 {
                     selectedObject.gameObject.SetActive(true);
@@ -745,6 +962,7 @@ public class ComponentMaker : MonoBehaviour
                     }
                 }
                 GameObject root = new GameObject("Loaded JSON Model");
+                jsonModelRoot = root;
 
                 foreach (GameObject part in detectorParts)
                 {
@@ -752,6 +970,11 @@ public class ComponentMaker : MonoBehaviour
                 }
 
                 activeModel = root;
+
+                // Large models (whole collider rings) are too much to draw
+                // in full on a phone: parts out of view or only a pixel or
+                // so across are skipped (see PartCuller).
+                Culler.SetParts(detectorParts);
             }
             else
             {
@@ -800,16 +1023,22 @@ public class ComponentMaker : MonoBehaviour
         objectIndexes.Clear();
         hiddenFileNames.Clear();
 
-        // Add child object names from "3DModels"
+        // Every model -- JSON files and the scene's own 3D models (children
+        // of "Models", the ePIC menagerie) -- labelled with its folder
+        // ("CERN/ATLAS"; scene models go under sceneModelFolder) and ordered
+        // like the desktop editions list files. fileNames keep the bare names
+        // (Resources names, GameObject names), which everything else looks
+        // models up by.
+        List<(string name, string label, bool sceneModel)> listed = new List<(string, string, bool)>();
+
         GameObject modelsParent = GameObject.Find("Models");
         if (modelsParent != null)
         {
             foreach (Transform child in modelsParent.transform)
             {
                 string childName = child.gameObject.name;
-                fileNames.Add(childName);
-                displayNames.Add(childName);
-                objectIndexes.Add(displayNames.Count - 1); // Track 3D object index
+                string label = string.IsNullOrEmpty(sceneModelFolder) ? childName : sceneModelFolder + "/" + childName;
+                listed.Add((childName, label, true));
             }
         }
         else
@@ -817,7 +1046,6 @@ public class ComponentMaker : MonoBehaviour
             UnityEngine.Debug.LogWarning("Models GameObject not found in the scene.");
         }
 
-        // Add JSON file names
         foreach (TextAsset file in files)
         {
             string fileName = file.name;
@@ -828,9 +1056,17 @@ public class ComponentMaker : MonoBehaviour
                 continue;
             }
 
-            fileNames.Add(fileName);
-            displayNames.Add(fileName);
-            jsonFileIndexes.Add(displayNames.Count - 1); // Track JSON file index
+            listed.Add((fileName, ResourceFolders.DisplayName("Models", fileName), false));
+        }
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+
+        foreach (var (name, label, sceneModel) in listed)
+        {
+            fileNames.Add(name);
+            displayNames.Add(label);
+            // Track which entries are scene models and which JSON files
+            if (sceneModel) objectIndexes.Add(displayNames.Count - 1);
+            else jsonFileIndexes.Add(displayNames.Count - 1);
         }
 
 
@@ -846,6 +1082,15 @@ public class ComponentMaker : MonoBehaviour
 
         filename = fileNames[index];
 
+    }
+
+    // Picking the model that's already selected reloads it (LoadFile
+    // on its own skips a file that's already loaded).
+    private void ReloadSelected(int index)
+    {
+        OnFileSelected(index);
+        lastFilename = null;
+        LoadFile();
     }
 
     public void ToggleLines()

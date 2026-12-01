@@ -5,6 +5,7 @@ using UnityEngine.XR;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit;
 using static System.Net.Mime.MediaTypeNames;
+using VirtueCore.Shared;
 public class VerticalMovement : MonoBehaviour
 {
     public GameObject player;
@@ -32,6 +33,43 @@ public class VerticalMovement : MonoBehaviour
 
         controller = GetComponent<CharacterController>();
         XRSettings.eyeTextureResolutionScale = 2f;
+
+        StartCoroutine(RestoreSettings());
+    }
+
+    // ---- Saved settings ----
+    // Where the rig was, which way it faced, and snap/smooth turning are
+    // remembered between launches. (The headset itself is tracked.)
+    private const string PositionKey = "rig.position";
+    private const string RotationKey = "rig.rotation";
+    private const string SmoothTurnKey = "rig.smoothTurn";
+
+    private IEnumerator RestoreSettings()
+    {
+        yield return null;
+
+        if (SavedSettings.GetBool(SmoothTurnKey, false) != isSmoothTurning)
+            ToggleTurnMode();
+
+        if (SavedSettings.TryGetVector3(PositionKey, out Vector3 position))
+        {
+            // The CharacterController would snap a directly-moved transform back.
+            bool wasEnabled = controller != null && controller.enabled;
+            if (controller != null) controller.enabled = false;
+            player.transform.position = position;
+            if (SavedSettings.TryGetQuaternion(RotationKey, out Quaternion rotation))
+                player.transform.rotation = rotation;
+            if (controller != null) controller.enabled = wasEnabled;
+        }
+
+        SavedSettings.Register(this, () =>
+        {
+            // A tour moving the rig has locomotion off.
+            if (!locomotionEnabled) return;
+            SavedSettings.SetVector3(PositionKey, player.transform.position);
+            SavedSettings.SetQuaternion(RotationKey, player.transform.rotation);
+            SavedSettings.SetBool(SmoothTurnKey, isSmoothTurning);
+        });
     }
 
     // Update is called once per frame

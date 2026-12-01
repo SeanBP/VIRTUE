@@ -170,6 +170,17 @@ public class CameraController : MonoBehaviour
 
     private Coroutine focusCoroutine;
 
+    // A tour scene's projection: orthographic (with the given size) once the
+    // camera has arrived at a scene that asks for it, perspective otherwise.
+    // Leaving the tour puts back the user's own projection.
+    public void SetTourProjection(bool orthographic, float size)
+    {
+        if (mainCamera == null) return;
+        mainCamera.orthographic = orthographic;
+        if (orthographic)
+            mainCamera.orthographicSize = size;
+    }
+
     private IEnumerator SmoothMoveFocus(Vector3 destination, float duration, Vector3 endCameraPosition)
     {
         isMoving = true;
@@ -283,7 +294,8 @@ public class CameraController : MonoBehaviour
         else
             transform.LookAt(focusPosition);
 
-        if (orthoView)
+        // A tour sizes its own orthographic scenes (SetTourProjection).
+        if (orthoView && !inTour)
         {
             mainCamera.orthographicSize = distance / 3f;
         }

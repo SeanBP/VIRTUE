@@ -63,8 +63,8 @@ public class EventLoader : MonoBehaviour
     private Vector3 bFieldDirection = Vector3.forward;
     private float[] trackerGeometry;
 
-    private string filename = "NCDIS_Q2=100_Pythia8";
-    private string lastFilename = "NCDIS_Q2=100_Pythia8";
+    private string filename = "ePIC Events";
+    private string lastFilename = "ePIC Events";
     private string targetVersion = "3.2.3";
     // 3.2.0 event files remain compatible: the only change since then is the
     // header field rename (experiment -> title), which this parser already
@@ -112,11 +112,26 @@ public class EventLoader : MonoBehaviour
     private ComponentMaker componentMaker;
 
     // Start is called before the first frame update
+    // The file list is built here rather than in Start, because Awake runs
+    // for every script before any Start: ComponentMaker's Start can load
+    // the default model, whose header.event_file then asks for an event
+    // file by name. If that came before this list existed, the file wasn't
+    // found, the event was emptied (clearing filename), and Start below
+    // fell back to the first listed file instead of the default.
+    void Awake()
+    {
+        LoadFilesIntoDropdown();
+    }
+
     void Start()
     {
         componentMaker = FindAnyObjectByType<ComponentMaker>();
+        DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        SavedSettings.Register(this, SaveSettings);
 
-        LoadFilesIntoDropdown();
+        if (RestoreSavedEvent())
+            return;
+
         int initialIndex = fileNames.IndexOf(filename);
         if (initialIndex != -1)
         {
@@ -138,9 +153,178 @@ public class EventLoader : MonoBehaviour
         StartCoroutine(LoadJSONFile());
 
     }
+
+    // ---- Saved settings ----
+    // The event file last loaded (or none), the event being shown and how
+    // (looping, played once, shown whole, or cleared) are remembered
+    // between launches. A file opened from the phone's storage isn't (it
+    // may not be there next time); the one before it stays remembered. The
+    // saved file's own header.model_file isn't chased on startup:
+    // ComponentMaker restores the model that was loaded last time instead.
+    private const string EventFileKey = "event.file";
+    private const string IndexKey = "event.index";
+    private const string PlaybackKey = "event.playback";
+
+    private const string PlaybackLoop = "loop";
+    private const string PlaybackAnimate = "animate";
+    private const string PlaybackShown = "shown";
+    private const string PlaybackCleared = "cleared";
+
+    // Whether the current event is on screen when not animating (Load Hits
+    // shows it whole; Clear Hits empties it).
+    private bool eventShown = false;
+
+    // Set from startup until the saved event is back.
+    private bool restoringSettings = false;
+
+    private string CurrentPlayback()
+    {
+        if (looping) return PlaybackLoop;
+        if (animating) return PlaybackAnimate;
+        return eventShown ? PlaybackShown : PlaybackCleared;
+    }
+
+    private void SaveSettings()
+    {
+        if (restoringSettings || loadingEvent || inTour) return;
+        // "" is a file opened from storage (null is no event at all).
+        if (lastFilename == "") return;
+
+        SavedSettings.SetString(EventFileKey, lastFilename ?? "");
+        SavedSettings.SetInt(IndexKey, iEvt);
+        SavedSettings.SetString(PlaybackKey, CurrentPlayback());
+    }
+
+    // Loads the event file saved last time, if there is one and it still
+    // exists. Returns false to fall back to the default event file.
+    private bool RestoreSavedEvent()
+    {
+        if (!SavedSettings.TryGetString(EventFileKey, out string saved))
+            return false;
+
+        if (string.IsNullOrEmpty(saved))
+        {
+            ShowEmptyEvent();
+            FileSelection.ShowSelection(fileDropdown, -1);
+            return true;
+        }
+
+        int listed = FileSelection.FindExact(fileNames, saved);
+        if (listed < 0 && FileSelection.FindExact(hiddenFileNames, saved) < 0)
+            return false;
+
+        filename = saved;
+        lastFilename = saved;
+        if (listed >= 0)
+            FileSelection.ShowSelection(fileDropdown, listed);
+        else
+            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
+        restoringSettings = true;
+        activeLoadCoroutine = StartCoroutine(LoadJSONFile(chaseCompanion: false));
+        return true;
+    }
+
+    // Called by LoadJSONFile once the restored file has loaded, in place of
+    // the usual auto-play: the saved event and playback come back.
+    private void RestoreSavedPlayback()
+    {
+        restoringSettings = false;
+
+        int count = hitObjects != null ? hitObjects.Length : 1;
+        iEvt = Mathf.Clamp(SavedSettings.GetInt(IndexKey, 0), 0, Mathf.Max(0, count - 1));
+        SetHUD();
+
+        switch (SavedSettings.GetString(PlaybackKey, PlaybackLoop))
+        {
+            case PlaybackAnimate: AnimateHits(); break;
+            case PlaybackShown: LoadHits(); break;
+            case PlaybackCleared: break;
+            default: LoopAnimation(); break;
+        }
+    }
+
+    // ---- Returning from a tour ----
+    // A tour loads its own event file and drives playback directly, so the
+    // event file the user had is saved when the tour starts and reloaded
+    // when it ends, instead of reloading the scene.
+    private struct TourReturnState
+    {
+        public string loadedFile;   // "" if no event file was loaded
+        public bool autoAnimate;
+    }
+
+    private TourReturnState? tourReturnState;
+    private Coroutine tourLoadCoroutine;
+    private Coroutine animateEventCoroutine;
+
+    public void CaptureTourReturnState()
+    {
+        tourReturnState = new TourReturnState
+        {
+            // lastFilename is the file actually loaded (null once a missing
+            // companion has emptied the event).
+            loadedFile = lastFilename ?? "",
+            autoAnimate = autoAnimate
+        };
+    }
+
+    public void RestoreTourReturnState()
+    {
+        if (tourLoadCoroutine != null) { StopCoroutine(tourLoadCoroutine); tourLoadCoroutine = null; }
+        if (animateEventCoroutine != null) { StopCoroutine(animateEventCoroutine); animateEventCoroutine = null; }
+        loadingTour = false;
+        inTour = false;
+
+        if (!tourReturnState.HasValue)
+            return;
+
+        TourReturnState state = tourReturnState.Value;
+        tourReturnState = null;
+        autoAnimate = state.autoAnimate;
+
+        if (string.IsNullOrEmpty(state.loadedFile))
+        {
+            CancelAndClearCurrentLoad();
+            ShowEmptyEvent();
+            FileSelection.ShowSelection(fileDropdown, -1);
+            return;
+        }
+
+        // Reloaded even when the tour used this same file, since the tour
+        // replaced its playback and HUD.
+        filename = state.loadedFile;
+        lastFilename = null;
+        int listed = FileSelection.FindExact(fileNames, filename);
+        if (listed >= 0)
+            FileSelection.ShowSelection(fileDropdown, listed);
+        else
+            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
+        LoadFile(chaseCompanion: false);
+    }
+
+    // Starts a tour scene's event. Replaces any scene event that hasn't
+    // started yet, so skipping through scenes only ever plays the one the
+    // user lands on.
     public void AnimateEvent(EventSettings settings)
     {
-        StartCoroutine(AnimateEventCoroutine(settings));
+        if (animateEventCoroutine != null) StopCoroutine(animateEventCoroutine);
+        animateEventCoroutine = StartCoroutine(AnimateEventCoroutine(settings));
+    }
+
+    // Clears the current tour scene's event (and cancels one that hasn't
+    // started yet) -- used when the camera leaves for another scene, whose
+    // event only starts once the camera has arrived.
+    public void ClearTourEvent()
+    {
+        if (animateEventCoroutine != null) StopCoroutine(animateEventCoroutine);
+        animateEventCoroutine = StartCoroutine(ClearTourEventCoroutine());
+    }
+
+    private IEnumerator ClearTourEventCoroutine()
+    {
+        yield return new WaitUntil(() => activeCoroutines == 0);
+        StartClearHits();
+        animateEventCoroutine = null;
     }
 
     private IEnumerator AnimateEventCoroutine(EventSettings settings)
@@ -167,6 +351,8 @@ public class EventLoader : MonoBehaviour
             looping = false;
             animating = false;
         }
+
+        animateEventCoroutine = null;
     }
 
 
@@ -185,7 +371,8 @@ public class EventLoader : MonoBehaviour
 
     public void LoadTourFile(string newFilename)
     {
-        StartCoroutine(LoadTourFileCoroutine(newFilename));
+        if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
+        tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
     }
 
     private IEnumerator LoadTourFileCoroutine(string newFilename)
@@ -345,6 +532,8 @@ public class EventLoader : MonoBehaviour
     private void CancelAndClearCurrentLoad()
     {
         eventGeneration++;
+        // A restore that's replaced doesn't apply to whatever comes next.
+        restoringSettings = false;
 
         if (activeLoadCoroutine != null)
         {
@@ -439,7 +628,7 @@ public class EventLoader : MonoBehaviour
         if (listed >= 0)
             FileSelection.ShowSelection(fileDropdown, listed);
         else
-            FileSelection.ShowUnlisted(fileDropdown, filename);
+            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
         LoadFile(chaseCompanion: false);
     }
 
@@ -450,6 +639,8 @@ public class EventLoader : MonoBehaviour
     // event's objects (CancelAndClearCurrentLoad).
     private void ShowEmptyEvent()
     {
+        // Nothing is loaded, so there's no saved playback left to restore.
+        restoringSettings = false;
         InitializeEventArrays(1);
         hasEventContent = false;
         timeText.text = "";
@@ -615,6 +806,7 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
         loadingEvent = false;
         activeLoadCoroutine = null;
+        eventShown = false;
 
         SetHUD();
         LoopAnimation();
@@ -763,9 +955,13 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
         loadingEvent = false;
         activeLoadCoroutine = null;
+        eventShown = false;
 
         SetHUD();
-        LoopAnimation();
+        if (restoringSettings)
+            RestoreSavedPlayback();
+        else
+            LoopAnimation();
     }
 
     private void ParseHeader(EventDataWrapper eventDataWrapper, bool chaseCompanion = true)
@@ -968,7 +1164,7 @@ public class EventLoader : MonoBehaviour
                 speed = 0.001f * 5f / totScale;
 
             }
-            if (speed < 0 || speed > 100)
+            if (speed < 0 || speed > 1000)
             {
                 if (!inTour && speedField != null)
                     speed = 0.001f * 5f / totScale;
@@ -1210,6 +1406,7 @@ public class EventLoader : MonoBehaviour
         timeText.text = "0 ns";
         animating = false;
         looping = false;
+        eventShown = true;
 
         for (int i = 0; i < hitObjects[iEvt].Length; i++)
         {
@@ -1245,6 +1442,7 @@ public class EventLoader : MonoBehaviour
             start_time = Time.time;
             animating = false;
             looping = false;
+            eventShown = false;
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 
@@ -1288,6 +1486,10 @@ public class EventLoader : MonoBehaviour
         displayNames.Clear();
         hiddenFileNames.Clear();
 
+        // Labelled with their subfolder ("CERN/ATLAS Events") and ordered
+        // like the desktop editions list them. fileNames keep the bare
+        // Resources names, which everything else looks files up by.
+        List<(string name, string label)> listed = new List<(string, string)>();
         foreach (TextAsset file in files)
         {
             string fileName = file.name; // Name without extension
@@ -1298,8 +1500,14 @@ public class EventLoader : MonoBehaviour
                 continue;
             }
 
-            fileNames.Add(fileName);
-            displayNames.Add(fileName);
+            listed.Add((fileName, ResourceFolders.DisplayName("Events", fileName)));
+        }
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+
+        foreach (var (name, label) in listed)
+        {
+            fileNames.Add(name);
+            displayNames.Add(label);
         }
 
         fileDropdown.AddOptions(displayNames);
@@ -1312,6 +1520,15 @@ public class EventLoader : MonoBehaviour
 
         filename = fileNames[index];
 
+    }
+
+    // Picking the event file that's already selected reloads it (LoadFile
+    // on its own skips a file that's already loaded).
+    private void ReloadSelected(int index)
+    {
+        OnFileSelected(index);
+        lastFilename = null;
+        LoadFile();
     }
 
     void DestroyGameObjects(List<GameObject>[] gameObjectsList)

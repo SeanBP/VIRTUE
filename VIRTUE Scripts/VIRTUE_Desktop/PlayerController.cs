@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI; // For Unity's UI Text class
 using VirtueCore.Tours;
+using VirtueCore.Shared;
 
 public class PlayerController : MonoBehaviour
 {
@@ -56,6 +57,110 @@ public class PlayerController : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         cameraController = FindAnyObjectByType<CameraController>();
+
+        SavedSettings.Register(this, SaveSettings);
+        StartCoroutine(RestoreSettings());
+    }
+
+    // ---- Saved settings ----
+    // Where the camera was, which way it was looking, and its mode (free,
+    // with or without gravity; Front/Side/Top view, with their zoom, pan
+    // and flip; or circling) are remembered between launches.
+    private const string ViewKey = "camera.view";
+    private const string PositionKey = "camera.position";
+    private const string RotationKey = "camera.rotation";
+    private const string PitchKey = "camera.pitch";
+    private const string GravityKey = "camera.gravity";
+    private const string DistanceKey = "camera.viewDistance";
+    private const string PanHorizontalKey = "camera.panHorizontal";
+    private const string PanVerticalKey = "camera.panVertical";
+    private const string FlippedKey = "camera.viewFlipped";
+    private const string AngleKey = "camera.circleAngle";
+
+    // Until the saved camera is back, so the default isn't recorded over it.
+    private bool restoringSettings = true;
+
+    private void SaveSettings()
+    {
+        // viewNum 5 is a tour's camera move.
+        if (restoringSettings || isMoving || viewNum > 4) return;
+
+        SavedSettings.SetInt(ViewKey, viewNum);
+        SavedSettings.SetVector3(PositionKey, player.transform.position);
+        SavedSettings.SetQuaternion(RotationKey, player.transform.rotation);
+        if (cameraController != null && cameraController.pivot != null)
+            SavedSettings.SetQuaternion(PitchKey, cameraController.pivot.localRotation);
+        SavedSettings.SetBool(GravityKey, applyGravity);
+        SavedSettings.SetFloat(DistanceKey, distance);
+        SavedSettings.SetFloat(PanHorizontalKey, panHorizontal);
+        SavedSettings.SetFloat(PanVerticalKey, panVertical);
+        SavedSettings.SetBool(FlippedKey, viewFlipped);
+        SavedSettings.SetFloat(AngleKey, currentAngle);
+    }
+
+    private IEnumerator RestoreSettings()
+    {
+        // One frame first, so CameraController.Start has set up its pivot.
+        yield return null;
+
+        if (SavedSettings.Has(ViewKey))
+            ApplySavedSettings();
+
+        restoringSettings = false;
+    }
+
+    // Puts the camera back the way the matching menu buttons would.
+    private void ApplySavedSettings()
+    {
+        int view = SavedSettings.GetInt(ViewKey, 0);
+        if (view < 0 || view > 4) view = 0;
+
+        controller.enabled = false;
+        if (SavedSettings.TryGetVector3(PositionKey, out Vector3 position))
+            player.transform.position = position;
+        if (SavedSettings.TryGetQuaternion(RotationKey, out Quaternion rotation))
+            player.transform.rotation = rotation;
+        if (cameraController != null && cameraController.pivot != null &&
+            SavedSettings.TryGetQuaternion(PitchKey, out Quaternion pitch))
+            cameraController.pivot.localRotation = pitch;
+
+        distance = SavedSettings.GetFloat(DistanceKey, distance);
+        if (Mathf.Abs(distance) < 0.2f) distance = 0.2f;
+        cameraController?.ChangeDist(distance.ToString());
+
+        switch (view)
+        {
+            case 1:
+            case 2:
+            case 3:
+                cameraController?.SwitchToOrthographic();
+                if (view == 1) FrontView();
+                else if (view == 2) SideView();
+                else TopView();
+                panHorizontal = SavedSettings.GetFloat(PanHorizontalKey, 0f);
+                panVertical = SavedSettings.GetFloat(PanVerticalKey, 0f);
+                if (SavedSettings.GetBool(FlippedKey, false)) FlipView();
+                break;
+
+            case 4:
+                cameraController?.Looping();
+                FindAnyObjectByType<ComponentMaker>()?.OffColliders();
+                Looping();
+                currentAngle = SavedSettings.GetFloat(AngleKey, 0f);
+                break;
+
+            default:
+                if (SavedSettings.GetBool(GravityKey, false) && !applyGravity)
+                {
+                    applyGravity = true;
+                    platform.SetActive(true);
+                    gravText.text = "Disable Gravity";
+                }
+                break;
+        }
+
+        verticalVelocity = Vector3.zero;
+        controller.enabled = true;
     }
 
     // ---- Returning from a tour ----

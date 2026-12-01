@@ -62,6 +62,12 @@ public class PauseMenu : MonoBehaviour
 
     void Start()
     {
+        // Explicit frame rate, with Optimized Frame Pacing (Swappy) off in
+        // Player Settings: Swappy was seen holding every frame for ~340 ms
+        // (under 3 fps) with the CPU and GPU nearly idle. Without a target,
+        // Android would otherwise run at Unity's 30 fps default.
+        UnityEngine.Application.targetFrameRate = 60;
+
         AudioSource.GetComponent<AudioSource>().volume = 0.05f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
@@ -73,6 +79,31 @@ public class PauseMenu : MonoBehaviour
         GameIsPaused = false;
 
         ErrorMessage.EnableClickToDismiss(errorText);
+
+        RestoreSettings();
+    }
+
+    // ---- Saved settings ----
+    // The HUD and the menu sliders (volume) are remembered between launches.
+    // The explode slider is left to ComponentMaker, since loading a model
+    // resets it.
+    private const string HudKey = "hud.active";
+
+    private void RestoreSettings()
+    {
+        if (!SavedSettings.GetBool(HudKey, true) && HUDActive)
+            SetHUDActive(false);
+
+        ComponentMaker componentMaker = FindAnyObjectByType<ComponentMaker>();
+        SavedSettings.TrackSliders(gameObject, componentMaker != null ? componentMaker.explodeSlider : null);
+
+        SavedSettings.Register(this, () =>
+        {
+            // VR mode hides the menus and turns the HUD off for its own
+            // sake; that isn't the user's HUD setting.
+            if (navigationMenu.activeInHierarchy)
+                SavedSettings.SetBool(HudKey, HUDActive);
+        });
     }
 
     private void InitializeMenuPositions()
@@ -275,13 +306,24 @@ public class PauseMenu : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
     }
 
-    public void Reset()
-    {
-        // Get the current active scene
-        Scene currentScene = SceneManager.GetActiveScene();
+    // Forgets the saved settings and starts over with the defaults.
+    public void Reset() => SavedSettings.ClearAndReloadScene();
 
-        // Reload the current scene
-        SceneManager.LoadScene(currentScene.name);
+    // Wired to the tour menu's Quit Tour button. Returns to the normal menu
+    // and the view the user had before the tour, without reloading the
+    // scene (which used to reset everything, volume and HUD included).
+    public void ExitTour()
+    {
+        TourMaker tourMaker = FindAnyObjectByType<TourMaker>();
+        if (tourMaker == null || !tourMaker.TourActive)
+        {
+            // Reloads without forgetting the saved settings (unlike Reset).
+            SavedSettings.ReloadScene();
+            return;
+        }
+
+        DropdownUtil.CloseOpenDropdowns();
+        tourMaker.ExitTour();
     }
 
     public void MainMenu()

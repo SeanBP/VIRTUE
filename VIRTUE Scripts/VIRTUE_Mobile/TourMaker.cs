@@ -14,6 +14,8 @@ public class TourMaker : MonoBehaviour
     public GameObject tourMenu;
     public Text titleText;
     public Text bodyText;
+    [Tooltip("The translucent panel behind the tour text; hidden with it when a scene has no text.")]
+    public GameObject textPanel;
     public Text errorText;
 
     private List<TextAsset> tourFiles = new List<TextAsset>();
@@ -28,6 +30,20 @@ public class TourMaker : MonoBehaviour
     private EventLoader eventLoader;
 
     [SerializeField] private PlayerController playerController;
+
+    [Header("Scene Transitions")]
+    // Every scene change takes at least minMoveSeconds; longer moves (and
+    // bigger turns) take longer, levelling off toward maxMoveSeconds so
+    // even a move across a whole accelerator never drags on.
+    [SerializeField] private float minMoveSeconds = 1f;
+    [SerializeField] private float maxMoveSeconds = 5f;
+    // Metres of travel at which a move uses ~63% of the extra time between
+    // min and max; smaller values reach the maximum sooner.
+    [SerializeField] private float moveDistanceScale = 30f;
+
+    // Whether a tour is currently running (set by StartTour, cleared by
+    // ExitTour).
+    public bool TourActive { get; private set; }
 
     // Tracks the currently-running tour-loading coroutine, so selecting a
     // new tour while one is still loading aborts it via StopCoroutine
@@ -52,7 +68,17 @@ public class TourMaker : MonoBehaviour
         }
 
         LoadTourFilesIntoDropdown();
+        SavedSettings.Register(this, SaveSettings);
         tourMenu.SetActive(false);
+    }
+
+    private const string TourKey = "tour.selected";
+
+    private void SaveSettings()
+    {
+        int index = tourDropdown.value;
+        if (index >= 0 && index < tourDropdown.options.Count)
+            SavedSettings.SetString(TourKey, tourDropdown.options[index].text);
     }
 
     private void LoadTourFilesIntoDropdown()
@@ -74,12 +100,34 @@ public class TourMaker : MonoBehaviour
         List<string> displayNames = new List<string>();
         int defaultIndex = -1;
 
+        // Tours whose header has "hidden": true are left out of the list,
+        // the same as hidden model and event files. The rest are labelled
+        // with any subfolder and ordered like the desktop editions list them.
+        List<(TextAsset file, string label)> listed = new List<(TextAsset, string)>();
         foreach (TextAsset file in files)
         {
-            tourFiles.Add(file);
-            displayNames.Add(file.name);
+            if (FileHeaderFlags.IsHiddenJson(file.text))
+                continue;
 
-            if (string.Equals(file.name, "ePIC_Tour",
+            listed.Add((file, ResourceFolders.DisplayName("Tours", file.name)));
+        }
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+
+        // The tour selected last time, if any, else the EIC tour.
+        string savedTour = SavedSettings.GetString(TourKey, null);
+        bool savedFound = false;
+
+        foreach (var (file, label) in listed)
+        {
+            tourFiles.Add(file);
+            displayNames.Add(label);
+
+            if (savedTour != null && label == savedTour)
+            {
+                defaultIndex = displayNames.Count - 1;
+                savedFound = true;
+            }
+            else if (!savedFound && string.Equals(file.name, "EIC Tour",
                               System.StringComparison.OrdinalIgnoreCase))
             {
                 defaultIndex = displayNames.Count - 1;
@@ -115,6 +163,19 @@ public class TourMaker : MonoBehaviour
         TourFile tour = ReadTour(tourFiles[index]);
         if (tour == null)
             return;
+
+        // Remember what the user had, so ExitTour can put it back. Skipped
+        // if a tour is already running, so its saved state (from before that
+        // tour) isn't overwritten with tour state.
+        if (!TourActive)
+        {
+            componentMaker.CaptureTourReturnState();
+            eventLoader.CaptureTourReturnState();
+            playerController?.CaptureTourReturnState();
+        }
+        TourActive = true;
+        // The tour's camera, model and events aren't the user's settings.
+        SavedSettings.Suspended = true;
 
         currentTour = tour;
 
@@ -199,85 +260,194 @@ public class TourMaker : MonoBehaviour
 
         currentSceneIndex = 0;
         activeTourLoadCoroutine = null;
-        ShowScene(currentSceneIndex);
+
+        // The first scene appears in place -- there's nothing meaningful to
+        // fly from yet.
+        ShowScene(currentSceneIndex, teleport: true);
     }
 
-    private void ShowScene(int sceneIndex)
+    // Leaves the tour and puts the user back where they were before it
+    // started -- same model and event file, camera position and view mode,
+    // menus -- without reloading the scene, so everything the tour didn't
+    // touch (volume, HUD...) is simply left as is.
+    public void ExitTour()
+    {
+        if (!TourActive)
+            return;
+
+        // Stop the tour's own loading and any scene transition in progress
+        // before restoring, so nothing from the tour lands afterwards.
+        if (activeTourLoadCoroutine != null)
+        {
+            StopCoroutine(activeTourLoadCoroutine);
+            activeTourLoadCoroutine = null;
+        }
+        tourLoadToken++;
+        if (sceneTransitionCoroutine != null)
+        {
+            StopCoroutine(sceneTransitionCoroutine);
+            sceneTransitionCoroutine = null;
+        }
+
+        TourActive = false;
+        currentTour = null;
+        currentSceneIndex = 0;
+
+        tourMenu.SetActive(false);
+        ShowSceneText(null);
+        normalMenu.SetActive(true);
+
+        playerController?.RestoreTourReturnState();
+        componentMaker.RestoreTourReturnState();
+        eventLoader.RestoreTourReturnState();
+
+        SavedSettings.Suspended = false;
+    }
+
+    // The scene change in progress (camera moving, event waiting for it).
+    // A new Next/Previous/Restart/Replay replaces it, redirecting the camera
+    // from wherever it has got to.
+    private Coroutine sceneTransitionCoroutine;
+
+    private void ShowScene(int sceneIndex, bool teleport = false)
     {
         if (currentTour == null || sceneIndex < 0 || sceneIndex >= currentTour.scenes.Count)
             return;
 
         TourScene scene = currentTour.scenes[sceneIndex];
 
-        // Model
+        // Model fade and text change straight away.
         componentMaker?.ActivateComponents(scene.model_settings);
+        ShowSceneText(scene.text);
 
-        // Event
-        eventLoader?.AnimateEvent(scene.event_settings);
+        if (sceneTransitionCoroutine != null)
+            StopCoroutine(sceneTransitionCoroutine);
+        sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+    }
 
-        // Player position
+    // Moves (or teleports) the camera to the scene, then starts its event:
+    // the previous scene's event is cleared as the camera leaves, and the new
+    // one only plays once the camera is in position.
+    private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
+    {
         Vector3 playerPos = new Vector3(
             scene.camera_settings.position[0],
             scene.camera_settings.position[1],
             scene.camera_settings.position[2]
         );
-        playerController?.MovePlayerTo(playerPos);
-
-        // Camera focus
         Vector3 focusPos = new Vector3(
             scene.camera_settings.focus[0],
             scene.camera_settings.focus[1],
             scene.camera_settings.focus[2]
         );
-        playerController?.MoveTargetTo(focusPos);
 
-        // UI text
-        if (titleText != null) titleText.text = scene.text.title;
-        if (bodyText != null) bodyText.text = scene.text.body;
+        eventLoader?.ClearTourEvent();
+
+        // Every move is made in perspective; an orthographic scene switches
+        // over once the camera has arrived.
+        playerController?.SetTourProjection(false, 0f);
+
+        if (teleport)
+        {
+            playerController?.TeleportPlayerTo(playerPos);
+            playerController?.SnapTargetTo(focusPos, playerPos);
+        }
+        else
+        {
+            // One duration for both, so the camera arrives and finishes
+            // turning at the same moment.
+            float duration = TransitionDuration(playerPos, focusPos);
+            playerController?.MovePlayerTo(playerPos, duration);
+            playerController?.MoveTargetTo(focusPos, duration, playerPos);
+
+            yield return null;
+            yield return new WaitUntil(() => playerController == null || !playerController.isMoving);
+        }
+
+        if (scene.camera_settings.IsOrthographic)
+            playerController?.SetTourProjection(true, scene.camera_settings.OrthographicSize(playerPos, focusPos));
+
+        sceneTransitionCoroutine = null;
+        eventLoader?.AnimateEvent(scene.event_settings);
     }
 
+    // How long the move to a scene's camera position/focus should take:
+    // based on how far the camera and its focus travel and how far the view
+    // turns (see TourMotion.Duration).
+    private float TransitionDuration(Vector3 endPosition, Vector3 endFocus)
+    {
+        if (playerController == null)
+            return minMoveSeconds;
+
+        Transform player = playerController.player.transform;
+        float travel = Mathf.Max(
+            Vector3.Distance(player.position, endPosition),
+            Vector3.Distance(playerController.FocusPosition, endFocus));
+
+        Vector3 endDirection = endFocus - endPosition;
+        float turn = endDirection.sqrMagnitude > 1e-8f
+            ? Vector3.Angle(player.forward, endDirection)
+            : 0f;
+
+        return TourMotion.Duration(travel, turn, minMoveSeconds, maxMoveSeconds, moveDistanceScale);
+    }
+
+    // Fills in the scene's title and body. A scene with neither has its text
+    // hidden altogether: the title and body boxes (each text's parent, which
+    // carries its translucent background) and the panel behind them
+    // (textPanel).
+    private void ShowSceneText(TourText text)
+    {
+        string title = text != null && text.title != null ? text.title : "";
+        string body = text != null && text.body != null ? text.body : "";
+
+        if (titleText != null) titleText.text = title;
+        if (bodyText != null) bodyText.text = body;
+
+        bool hasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
+        SetTextBoxActive(titleText, hasText);
+        SetTextBoxActive(bodyText, hasText);
+        if (textPanel != null) textPanel.SetActive(hasText);
+    }
+
+    private static void SetTextBoxActive(Text text, bool active)
+    {
+        if (text == null) return;
+        Transform box = text.transform.parent != null ? text.transform.parent : text.transform;
+        box.gameObject.SetActive(active);
+    }
+
+    // These work mid-transition too: each one retargets the scene change in
+    // progress, so pressing Next twice skips straight to the scene after
+    // next, with the camera turning toward it from wherever it is.
     public void ReplayScene()
     {
-        if (!playerController.isMoving)
-        {
-            ShowScene(currentSceneIndex);
-        }
+        if (currentTour == null) return;
+        ShowScene(currentSceneIndex);
     }
 
     public void RestartTour()
     {
-        if (!playerController.isMoving)
-        {
-            currentSceneIndex = 0;
-            ShowScene(currentSceneIndex);
-        }
+        if (currentTour == null) return;
+        currentSceneIndex = 0;
+        ShowScene(currentSceneIndex);
     }
 
     public void NextScene()
     {
-        if (!playerController.isMoving)
-        {
-            if (currentTour == null) return;
+        if (currentTour == null) return;
+        if (currentSceneIndex >= currentTour.scenes.Count - 1) return;
 
-            currentSceneIndex++;
-            if (currentSceneIndex >= currentTour.scenes.Count)
-                currentSceneIndex = currentTour.scenes.Count - 1;
-
-            ShowScene(currentSceneIndex);
-        }
+        currentSceneIndex++;
+        ShowScene(currentSceneIndex);
     }
 
     public void PreviousScene()
     {
-        if (!playerController.isMoving)
-        {
-            if (currentTour == null) return;
+        if (currentTour == null) return;
+        if (currentSceneIndex <= 0) return;
 
-            currentSceneIndex--;
-            if (currentSceneIndex < 0)
-                currentSceneIndex = 0;
-
-            ShowScene(currentSceneIndex);
-        }
+        currentSceneIndex--;
+        ShowScene(currentSceneIndex);
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using static System.Net.Mime.MediaTypeNames;
+using VirtueCore.Shared;
 
 #pragma warning disable 0618
 
@@ -30,6 +31,32 @@ public class GridMaker : MonoBehaviour
 
         SetGridActive(oneMeterGrid, false);
         SetGridActive(fiveMeterGrid, false);
+
+        RestoreSettings();
+    }
+
+    // ---- Saved settings ----
+    // Which grid is shown and whether it's drawn in full are remembered
+    // between launches.
+    private const string OneKey = "grid.oneMeter";
+    private const string FiveKey = "grid.fiveMeter";
+    private const string FullKey = "grid.full";
+
+    private void RestoreSettings()
+    {
+        if (SavedSettings.GetBool(FullKey, false) && toggleGrid)
+            RenderAll();
+        if (SavedSettings.GetBool(FiveKey, false))
+            FiveMGrid();
+        else if (SavedSettings.GetBool(OneKey, false))
+            OneMGrid();
+
+        VirtueCore.Shared.SavedSettings.Register(this, () =>
+        {
+            SavedSettings.SetBool(OneKey, isOneMeterGridActive);
+            SavedSettings.SetBool(FiveKey, isFiveMeterGridActive);
+            SavedSettings.SetBool(FullKey, !toggleGrid);
+        });
     }
 
     public void DeactivateGrids()

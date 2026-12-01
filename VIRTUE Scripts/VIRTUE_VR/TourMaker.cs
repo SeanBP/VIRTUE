@@ -15,6 +15,8 @@ public class TourMaker : MonoBehaviour
     public GameObject tourMenu;   // Tour controls
     public Text titleText;
     public Text bodyText;
+    [Tooltip("The translucent panel behind the tour text; hidden with it when a scene has no text.")]
+    public GameObject textPanel;
     public Text errorText; // for printing errors
 
     private List<string> tourFiles = new List<string>();
@@ -53,8 +55,31 @@ public class TourMaker : MonoBehaviour
 
         LoadTourFilesIntoDropdown();
 
+        // The tour selected last time, if it's still there.
+        string savedTour = SavedSettings.GetString(TourKey, null);
+        int savedIndex = savedTour == null ? -1 : tourDropdown.options.FindIndex(o => o.text == savedTour);
+        if (savedIndex >= 0)
+        {
+            tourDropdown.SetValueWithoutNotify(savedIndex);
+            tourDropdown.RefreshShownValue();
+        }
+        SavedSettings.Register(this, SaveSettings);
+
         tourMenu.SetActive(false);
     }
+
+    private const string TourKey = "tour.selected";
+
+    private void SaveSettings()
+    {
+        int index = tourDropdown.value;
+        if (index >= 0 && index < tourDropdown.options.Count)
+            SavedSettings.SetString(TourKey, tourDropdown.options[index].text);
+    }
+
+    // True while a tour is running. Its Quit button reloads the scene
+    // (PauseMenu.Reset), which then keeps the saved settings.
+    public bool TourActive => currentTour != null;
 
     private void LoadTourFilesIntoDropdown()
     {
@@ -116,6 +141,9 @@ public class TourMaker : MonoBehaviour
             return;
 
         currentTour = tour;
+        // The tour's rig position, model and events aren't the user's
+        // settings; nothing is recorded until the tour is quit.
+        SavedSettings.Suspended = true;
 
         // An event file still loading is dropped now rather than waited for.
         eventLoader.CancelLoadForTour();
@@ -244,12 +272,28 @@ public class TourMaker : MonoBehaviour
 
         // Model fade and text change straight away.
         componentMaker?.ActivateComponents(scene.model_settings);
-        titleText.text = scene.text.title;
-        bodyText.text = scene.text.body;
+        ShowSceneText(scene.text);
 
         if (sceneTransitionCoroutine != null)
             StopCoroutine(sceneTransitionCoroutine);
         sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+    }
+
+    // Fills in the scene's title and body. A scene with neither has its text
+    // box hidden altogether: both text objects and the translucent panel
+    // behind them (textPanel).
+    private void ShowSceneText(TourText text)
+    {
+        string title = text != null && text.title != null ? text.title : "";
+        string body = text != null && text.body != null ? text.body : "";
+
+        titleText.text = title;
+        bodyText.text = body;
+
+        bool hasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
+        titleText.gameObject.SetActive(hasText);
+        bodyText.gameObject.SetActive(hasText);
+        if (textPanel != null) textPanel.SetActive(hasText);
     }
 
     // Moves (or teleports) the user to the scene's camera position, then

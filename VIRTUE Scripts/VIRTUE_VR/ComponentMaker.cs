@@ -86,6 +86,12 @@ public class ComponentMaker : MonoBehaviour
 
         figures.SetActive(false);
         LoadFilesIntoDropdown();
+        DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        SavedSettings.Register(this, SaveSettings);
+
+        if (RestoreSavedModel())
+            return;
+
         int initialIndex = FileSelection.FindIndex(fileNames, "EIC_ePIC.json");
         if (initialIndex != -1)
         {
@@ -97,6 +103,70 @@ public class ComponentMaker : MonoBehaviour
             filename = fileNames[0];
         }
         buildSimModel();
+    }
+
+    // ---- Saved settings ----
+    // The model last loaded and how it was shown are remembered between
+    // launches. The saved model's own header.event_file isn't chased on
+    // startup: EventLoader restores the event file that was loaded last
+    // time instead.
+    private const string ModelFileKey = "model.file";
+    private const string ExplodeKey = "model.explode";
+    private const string WireKey = "model.wireframe";
+    private const string TagsKey = "model.nameTags";
+    private const string HiddenKey = "model.hidden";
+    private const string FiguresKey = "model.figures";
+
+    // True from startup until the saved model's settings are back, so the
+    // defaults in between aren't recorded over them.
+    private bool restoringSettings = false;
+
+    private void SaveSettings()
+    {
+        if (restoringSettings || loadingModel || string.IsNullOrEmpty(lastFilename)) return;
+
+        SavedSettings.SetString(ModelFileKey, lastFilename);
+        SavedSettings.SetFloat(ExplodeKey, explodeSlider.value);
+        SavedSettings.SetBool(WireKey, wireOn);
+        SavedSettings.SetBool(TagsKey, tagsActive);
+        SavedSettings.SetBool(HiddenKey, menagerieActive);
+        SavedSettings.SetBool(FiguresKey, figures.activeSelf);
+    }
+
+    // Loads the model saved last time, if there is one and it still exists.
+    // Returns false to fall back to the default model.
+    private bool RestoreSavedModel()
+    {
+        if (!SavedSettings.TryGetString(ModelFileKey, out string saved) || string.IsNullOrEmpty(saved))
+            return false;
+
+        string resolved = ResolveFileReference(saved);
+        if (FileSelection.FindExact(fileNames, resolved) < 0 && FileSelection.FindExact(hiddenFileNames, resolved) < 0)
+            return false;
+
+        filename = resolved;
+        lastFilename = resolved;
+        ShowCurrentSelection();
+        restoringSettings = true;
+        buildSimModel(chaseCompanion: false);
+        StartCoroutine(RestoreModelSettingsAfterLoad());
+        return true;
+    }
+
+    private IEnumerator RestoreModelSettingsAfterLoad()
+    {
+        // One frame first, so every Start has run.
+        yield return null;
+        while (loadingModel)
+            yield return null;
+
+        explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
+        if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
+        if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
+        if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
+        if (SavedSettings.GetBool(FiguresKey, false) != figures.activeSelf) ToggleFigures();
+
+        restoringSettings = false;
     }
 
     public void LoadTourFile(string newFilename)
@@ -119,6 +189,10 @@ public class ComponentMaker : MonoBehaviour
         modelTextCache = detectorText.text;
         detectorText.text = "";
 
+
+        // Alphas are written directly below, so the fade cache's recorded
+        // values no longer hold; the next fade rebuilds it.
+        componentFadeCache = null;
 
         // Immediately hide all components by setting their alpha to 0
         for (int i = 0; i < detectorParts.Count; i++)
@@ -797,6 +871,15 @@ public class ComponentMaker : MonoBehaviour
 
         filename = fileNames[index];
 
+    }
+
+    // Picking the model that's already selected reloads it (LoadFile
+    // on its own skips a file that's already loaded).
+    private void ReloadSelected(int index)
+    {
+        OnFileSelected(index);
+        lastFilename = null;
+        LoadFile();
     }
 
     public void ToggleLines()
