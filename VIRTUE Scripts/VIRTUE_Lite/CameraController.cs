@@ -25,6 +25,8 @@ public class CameraController : MonoBehaviour
     private bool orthoView = false;
 
     private float sensitivity = 1f;
+    [SerializeField] private float gamepadTurnDegreesPerSecond = 90f;
+    [SerializeField] private float gamepadTiltDegreesPerSecond = 45f;
     private float distance = 14f;
 
     private bool inTour = false;
@@ -253,6 +255,11 @@ public class CameraController : MonoBehaviour
         }
         float horizontal = Input.GetAxis("Mouse X") * rotateSpeed * sensitivity;
         float vertical = Input.GetAxis("Mouse Y") * rotateSpeed * sensitivity;
+        // Gamepad, as the VR edition's right thumbstick: left/right turns (up/down
+        // moves vertically, in PlayerController). The d-pad's up/down tilts the
+        // view, which the VR edition leaves to the headset.
+        horizontal += Input.GetAxis("Gamepad Right X") * gamepadTurnDegreesPerSecond * Time.deltaTime;
+        vertical += Input.GetAxis("Gamepad Dpad Y") * gamepadTiltDegreesPerSecond * Time.deltaTime;
         if (!isPaused && !looping && !inTour)
         {
             pivot.Rotate(-vertical, 0, 0);

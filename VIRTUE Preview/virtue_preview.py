@@ -674,31 +674,86 @@ def strip_rich(s):
     return re.sub(r"</?(b|i|color|size|material|quad)(=[^>]*)?>", "", s or "")
 
 
-def draw_text_box(ax, W, H, title, body, pt_per_px):
-    """the tour text box, as the Lite UI lays it out (bottom left)."""
+def draw_text_in_rect(ax, text, rect, fs, bold, pt_per_px, color="white"):
+    """Unity Text, upper-left aligned and wrapped in rect (x0, y0, x1, y1, pixels); overflow is cut."""
+    rx0, ry0, rx1, ry1 = rect
+    lh = fs * LINE_SPACING
+    for i, line in enumerate(wrap(text, rx1 - rx0, fs, bold)):
+        if ry1 - (i + 1) * lh < ry0 - 0.5:             # vertical overflow: truncate
+            break
+        ax.text(rx0, ry1 - i * lh - 0.92 * fs, line, color=color,
+                fontproperties=FONT_BOLD if bold else FONT, fontsize=fs * pt_per_px, va="baseline",
+                ha="left", zorder=21)
+
+
+def draw_text_box(ax, W, H, title, body, pt_per_px, ui="lite"):
+    """the tour text box, as the Lite UI lays it out (bottom left), or Mobile's tour menu (see below)."""
     title, body = strip_rich(title), strip_rich(body)
+    if ui == "mobile":
+        draw_mobile_tour_menu(ax, W, H, title, body, pt_per_px)
+        return
     if not title.strip() and not body.strip():
         return
-    k = min(W / 800.0, H / 600.0)              # CanvasScaler: 800 x 600 reference, "shrink"
+    # CanvasScaler: 800 x 600 reference, "Shrink" -- scaled by the larger of the two ratios, so the canvas is
+    # never larger than the reference (at 16:9 it is 800 x 450 units)
+    k = max(W / 800.0, H / 600.0)
     x0, y0, x1, y1 = [v * k for v in PANEL_RECT]
     ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=PANEL_RGBA, edgecolor="none", zorder=20))
-    for text, (rx0, ry0, rx1, ry1), size, bold in ((title, TITLE_RECT, TITLE_SIZE, True),
-                                                   (body, BODY_RECT, BODY_SIZE, False)):
-        fs = size * k                           # pixels
-        lh = fs * LINE_SPACING
-        top = ry1 * k
-        for i, line in enumerate(wrap(text, (rx1 - rx0) * k, fs, bold)):
-            if top - (i + 1) * lh < ry0 * k - 0.5:   # vertical overflow: truncate
-                break
-            ax.text(rx0 * k, top - i * lh - 0.92 * fs, line, color="white",
-                    fontproperties=FONT_BOLD if bold else FONT, fontsize=fs * pt_per_px, va="baseline",
-                    ha="left", zorder=21)
+    for text, rect, size, bold in ((title, TITLE_RECT, TITLE_SIZE, True), (body, BODY_RECT, BODY_SIZE, False)):
+        draw_text_in_rect(ax, text, [v * k for v in rect], size * k, bold, pt_per_px)
+
+
+# VIRTUE Mobile's tour menu (Canvas/NavigationContainer/Tour Menu), shown while a tour runs with the menu up.
+# Rectangles are in the Tour Menu's own units; the Canvas is "Shrink" with a 360 x 800 reference, and
+# NavigationContainer (scale 0.1, anchored bottom right at (-180, 108.25)) holds Tour Menu (scale 4, centred at
+# (0, -492.5) in the container), so a point (x, y) of the menu is at canvas (Wc - 180 + 0.4 x, 59 + 0.4 y).
+M_REF = (360.0, 800.0)
+M_TEXT_PANEL = (-446.0, -142.5, 134.0, 22.5)
+M_TITLE_RECT = (-438.8, -15.7, 113.2, 17.7)
+M_BODY_RECT = (-438.8, -145.0, 113.2, -7.0)
+M_FONT = 19.2                                   # font size 16 in a rect scaled 1.2
+M_BUTTON_PANEL = (289.0, -145.0, 450.0, 70.0)
+M_BUTTON_RGBA = (0.498, 0.498, 0.498, 1.0)
+M_BUTTONS = [("Next Scene", 40.0), ("Previous Scene", 0.0), ("Replay Scene", -40.0), ("Restart Tour", -80.0),
+             ("Quit Tour", -120.0)]            # centre y; each 150 x 40 at centre x 370
+M_LOGO = (271.85, 47.5, 437.75, 142.5)
+
+
+def draw_mobile_tour_menu(ax, W, H, title, body, pt_per_px):
+    s = max(W / M_REF[0], H / M_REF[1])          # "Shrink"
+    Wc = W / s
+
+    def px(x, y):
+        return (Wc - 180.0 + 0.4 * x) * s, (59.0 + 0.4 * y) * s
+
+    def rect(r):
+        (x0, y0), (x1, y1) = px(r[0], r[1]), px(r[2], r[3])
+        return x0, y0, x1, y1
+
+    def box(r, rgba, z=20):
+        x0, y0, x1, y1 = rect(r)
+        ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=rgba, edgecolor="none", zorder=z))
+
+    fs = M_FONT * 0.4 * s
+    if title.strip() or body.strip():
+        box(M_TEXT_PANEL, PANEL_RGBA)
+        draw_text_in_rect(ax, title, rect(M_TITLE_RECT), fs, True, pt_per_px)
+        draw_text_in_rect(ax, body, rect(M_BODY_RECT), fs, False, pt_per_px)
+    box(M_BUTTON_PANEL, M_BUTTON_RGBA)
+    for label, cy in M_BUTTONS:
+        box((295.0, cy - 20.0, 445.0, cy + 20.0), (1, 1, 1, 1), z=21)
+        x, y = px(370.0, cy)
+        ax.text(x, y, label, color=(0.196, 0.196, 0.196), fontproperties=FONT, fontsize=14 * 0.4 * s * pt_per_px,
+                ha="center", va="center", zorder=22)
+    x0, y0, x1, y1 = rect(M_LOGO)                 # the VIRTUE logo, drawn as its word mark
+    ax.text((x0 + x1) / 2, (y0 + y1) / 2, "VIRTUE", color="white", fontproperties=FONT,
+            fontsize=(y1 - y0) * 0.3 * pt_per_px, ha="center", va="center", zorder=22)
 
 
 # ----------------------------------------------------------------------------------------------------------
 # One frame
 # ----------------------------------------------------------------------------------------------------------
-def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title, body, ssaa):
+def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title, body, ssaa, ui="lite"):
     vector = fmt in VECTOR_FORMATS
     ss = 1 if vector else max(1, ssaa)
     dpi = 100
@@ -769,7 +824,8 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
             ax.add_collection(PolyCollection(polys, facecolors=np.vstack([o[2] for o in objs]), edgecolors="none",
                                              linewidths=0, antialiased=True, zorder=4))
 
-    draw_text_box(ax, W, H, title, body, pt_per_px)
+    if ui != "none":
+        draw_text_box(ax, W, H, title, body, pt_per_px, ui)
 
     if vector:
         fig.savefig(path, format=fmt, facecolor="black")
@@ -867,6 +923,9 @@ def main():
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
     ap.add_argument("--no-text", action="store_true", help="leave out the tour text box")
+    ap.add_argument("--ui", default="lite", choices=["lite", "mobile"],
+                    help="tour overlay: lite (text box at the bottom left, default) or mobile (the tour menu with "
+                         "its text panel, buttons and logo, as on a phone with the menu up)")
     ap.add_argument("--ssaa", type=int, default=2, help="supersampling factor for raster images (default 2)")
     a = ap.parse_args()
 
@@ -917,13 +976,21 @@ def main():
 
     scenes = tour.get("scenes") or []
     wanted = set(parse_scenes(a.scenes, len(scenes)))
+    # tour cameras are right-handed file coordinates like the model and events (x mirrored into Unity's world),
+    # except in tours before 3.2.3, which gave them in Unity's own coordinates (TourHeader.UsesUnityCoordinates)
+    unity_coords = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2")
+
+    def tour_point(v, default):
+        if not isinstance(v, list) or len(v) < 3:
+            return np.array(default, float)
+        return np.array(v[:3], float) if unity_coords else to_unity(v[:3], 1.0)
     # the camera's orientation carries over from scene to scene (it matters only when looking straight down)
     rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
     cache = {}
     for k, sc in enumerate(scenes):
         cs = sc.get("camera_settings") or {}
-        pos = np.array(cs.get("position", [10.0, 0.0, 0.0]), float)
-        foc = np.array(cs.get("focus", [0.0, 0.0, 0.0]), float)
+        pos = tour_point(cs.get("position"), [10.0, 0.0, 0.0])          # Unity world coordinates from here on
+        foc = tour_point(cs.get("focus"), [0.0, 0.0, 0.0])
         rot = tour_look(pos, foc, rot)
         if k not in wanted:
             continue
@@ -939,9 +1006,10 @@ def main():
         if evi not in cache:
             cache = {evi: event_scene(evi)}
         text = sc.get("text") or {}
-        title, body = ("", "") if a.no_text else (text.get("title", ""), text.get("body", ""))
+        title, body = text.get("title", ""), text.get("body", "")
         path = os.path.join(a.out, f"scene_{k:02d}_{slug(text.get('title', ''))}".rstrip("_") + f".{ext}")
-        render(path, fmt, W, H, cam, parts, vis, lines_on, cache[evi], a.labels, title, body, a.ssaa)
+        render(path, fmt, W, H, cam, parts, vis, lines_on, cache[evi], a.labels, title, body, a.ssaa,
+               "none" if a.no_text else a.ui)
         print(f"wrote {path}" + (" (orthographic)" if ortho else "") + (f" (event {evi})" if cache[evi] else ""))
 
 

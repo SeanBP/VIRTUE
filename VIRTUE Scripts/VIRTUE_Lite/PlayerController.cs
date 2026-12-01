@@ -365,7 +365,12 @@ public class PlayerController : MonoBehaviour
             }
             else
             {
-                moveDirection = (transform.forward * Input.GetAxis("Vertical")) + (transform.right * Input.GetAxis("Horizontal")) + (transform.up * Input.GetAxis("Jump") * 0.5f);
+                // A gamepad works like the VR edition's thumbsticks: the left stick
+                // moves and strafes (the Horizontal/Vertical joystick axes), the
+                // right stick's up/down moves straight up/down (its left/right
+                // turns, in CameraController).
+                moveDirection = (transform.forward * Input.GetAxis("Vertical")) + (transform.right * Input.GetAxis("Horizontal")) +
+                                (transform.up * (Input.GetAxis("Jump") * 0.5f + Input.GetAxis("Gamepad Right Y")));
 
                 if (moveDirection.magnitude > 1)
                 {

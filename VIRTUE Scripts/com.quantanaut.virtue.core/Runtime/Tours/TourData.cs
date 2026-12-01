@@ -8,6 +8,13 @@ namespace VirtueCore.Tours
         public string model_file;
         public string events_file;
         public string version;
+
+        // Tours before 3.2.3 gave camera positions in Unity's own (left-handed)
+        // world coordinates; from 3.2.3 they are right-handed file coordinates
+        // like model and event files (x mirrored into Unity's world). Older
+        // tours are still read as they were written.
+        public bool UsesUnityCoordinates =>
+            version == "3.2.0" || version == "3.2.1" || version == "3.2.2";
     }
 
     [System.Serializable]
@@ -20,8 +27,26 @@ namespace VirtueCore.Tours
     [System.Serializable]
     public class CameraSettings
     {
-        public float[] position = new float[3] { 10f, 0f, 0f };
-        public float[] focus = new float[3] { 0f, 0f, 0f };
+        // In file coordinates: right-handed, the same frame as the model and
+        // event files (pre-3.2.3 tours: Unity's world coordinates, see
+        // TourHeader.UsesUnityCoordinates). Read them through WorldPosition /
+        // WorldFocus. Missing: VIRTUE's default view, from Unity (10, 0, 0)
+        // toward the origin.
+        public float[] position;
+        public float[] focus;
+
+        public static readonly UnityEngine.Vector3 DefaultWorldPosition = new UnityEngine.Vector3(10f, 0f, 0f);
+
+        public UnityEngine.Vector3 WorldPosition(TourHeader header) => ToWorld(position, DefaultWorldPosition, header);
+        public UnityEngine.Vector3 WorldFocus(TourHeader header) => ToWorld(focus, UnityEngine.Vector3.zero, header);
+
+        private static UnityEngine.Vector3 ToWorld(float[] v, UnityEngine.Vector3 fallback, TourHeader header)
+        {
+            if (v == null || v.Length < 3)
+                return fallback;
+            bool unityCoordinates = header != null && header.UsesUnityCoordinates;
+            return new UnityEngine.Vector3(unityCoordinates ? v[0] : -v[0], v[1], v[2]);
+        }
 
         // Optional: "orthographic" (or "ortho") shows the scene with an
         // orthographic camera, looking from position toward focus, once the
