@@ -19,6 +19,10 @@ using VirtueCore.Shared;
 public class EventLoader : MonoBehaviour
 {
     public UnityEngine.UI.Text timeText;
+    // From the event file header: the HUD clock's unit (display only)
+    // and whether it is shown at all.
+    private string timeUnit = "ns";
+    private bool showTime = true;
     public UnityEngine.UI.Text errorText;
     public UnityEngine.UI.Text EventInfo;
     public UnityEngine.UI.Text Experiment;
@@ -970,6 +974,8 @@ public class EventLoader : MonoBehaviour
 
 
         energy_unit = eventDataWrapper.header.energy_unit;
+        timeUnit = eventDataWrapper.header.time_unit;
+        showTime = eventDataWrapper.header.show_time;
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
         scale = eventDataWrapper.header.scale;
         string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
@@ -1161,7 +1167,7 @@ public class EventLoader : MonoBehaviour
                 speed = 0.001f * 5f / totScale;
 
             }
-            if (speed < 0 || speed > 1000)
+            if (speed < 0 || speed > EventHeaderMath.MaxSpeed)
             {
                 if (!inTour && speedField != null)
                     speed = 0.001f * 5f / totScale;
@@ -1177,7 +1183,7 @@ public class EventLoader : MonoBehaviour
                 timeBeforeCollision = 0.001f * 15f / totScale;
 
             }
-            if (timeBeforeCollision < 0 || timeBeforeCollision > 9999)
+            if (timeBeforeCollision < 0 || timeBeforeCollision > EventHeaderMath.MaxTimeNs)
             {
                 if (!inTour && beforeField != null)
                     timeBeforeCollision = 0.001f * 15f / totScale;
@@ -1193,7 +1199,7 @@ public class EventLoader : MonoBehaviour
                 timeAfterCollision = 0.001f * 60f / totScale;
 
             }
-            if (timeAfterCollision < 5 || timeAfterCollision > 9999)
+            if (timeAfterCollision < 5 || timeAfterCollision > EventHeaderMath.MaxTimeNs)
             {
                 timeAfterCollision = 0.001f * 5f / totScale;
             }
@@ -1215,7 +1221,7 @@ public class EventLoader : MonoBehaviour
                 {
                     float elapsedTime = (Time.time - start_time) * speed / c;
 
-                    timeText.text = hasEventContent ? string.Format("{0:f0}", Math.Round(elapsedTime - timeBeforeCollision)) + " ns" : "";
+                    timeText.text = hasEventContent && showTime ? EventHeaderMath.FormatTime(elapsedTime - timeBeforeCollision, timeUnit) : "";
 
                     if (looping)
                     {
@@ -1376,7 +1382,7 @@ public class EventLoader : MonoBehaviour
 
     public void LoadHits()
     {
-        timeText.text = "0 ns";
+        timeText.text = showTime ? EventHeaderMath.FormatTime(0, timeUnit) : "";
         animating = false;
         looping = false;
         eventShown = true;

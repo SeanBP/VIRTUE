@@ -29,6 +29,12 @@ namespace VirtueCore.Events
         public float time_before = -1f;
         public float time_after = -1f;
         public float speed = -1f;
+        // Optional: the unit the HUD clock is shown in: fs, ps, ns (default),
+        // us/µs, ms, s, min, h, day or yr. Display only -- every time in the
+        // file (time_ns, duration_ns, time_before, ...) is still in ns.
+        public string time_unit = "ns";
+        // Optional: false hides the HUD clock for this file altogether.
+        public bool show_time = true;
         // Optional: true leaves this file out of the event dropdown; it can
         // still be loaded by a model file's header.event_file or a tour.
         // Read by FileHeaderFlags when the list is built.
