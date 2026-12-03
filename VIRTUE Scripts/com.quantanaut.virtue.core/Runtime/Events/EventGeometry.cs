@@ -113,6 +113,22 @@ namespace VirtueCore.Events
             return mesh;
         }
 
+        // A particle's sphere (hidden until EventParticles shows it): size is
+        // its diameter in the file's length unit.
+        public static GameObject CreateParticleSphere(Particle particleData, float totScale, Func<float[], Material> makeMaterial)
+        {
+            GameObject particle = CreateDisplayPrimitive(PrimitiveType.Sphere);
+            particle.name = "Event Particle";
+            float d = particleData.size * totScale;
+            particle.transform.localScale = new Vector3(d, d, d);
+            particle.GetComponent<Renderer>().enabled = false;
+
+            Material particleMaterial = makeMaterial(particleData.color_rgba ?? new float[] { 1f, 1f, 1f, 1f });
+            particleMaterial.renderQueue = RenderOrder.EventQueue;
+            particle.GetComponent<MeshRenderer>().sharedMaterial = particleMaterial;
+            return particle;
+        }
+
         public static (GameObject particle, Vector3 finalPosition, Vector3 direction) CreateParticle(Particle particleData, float totScale, Func<float[], Material> makeMaterial)
         {
             // Create a particle GameObject
@@ -424,6 +440,13 @@ namespace VirtueCore.Events
                     ? JsonTrackObject.width * units * scale
                     : DefaultTrackWidth;
 
+                if (JsonTrackObject.path != null)
+                {
+                    AddPathTrack(JsonTrackObject.path, units, scale, trackSegmentLength, lineWidth, color,
+                        eventTracks, eventTrackTimes);
+                    continue;
+                }
+
                 int q = JsonTrackObject.qOverP < 0 ? -1 : (JsonTrackObject.qOverP > 0 ? 1 : 0);
 
                 float p = 1f;
@@ -583,6 +606,65 @@ namespace VirtueCore.Events
             }
 
             return (eventTracks, eventTrackTimes);
+        }
+
+        // Most segments one path track may be drawn with, so a tiny
+        // segment_ns over a long time_ns can't make millions of objects.
+        private const int MaxPathTrackSegments = 20000;
+
+        // A track with a "path": the line the path traces from time_ns[0] to
+        // time_ns[1], in segments of segmentNs (also split where a new piece
+        // takes over, so corners stay sharp). Each segment appears at its end
+        // time, as a helix track's do. No tracker boundary: the path's own
+        // time range sets where it ends.
+        private static void AddPathTrack(EventPath path, float units, float scale, float segmentNs,
+            float lineWidth, Color color, List<GameObject> eventTracks, List<float> eventTrackTimes)
+        {
+            double span = path.End - path.Start;
+            if (span <= 0) return;
+            double step = segmentNs > 0f ? segmentNs : span / 200.0;
+            if (span / step > MaxPathTrackSegments) step = span / MaxPathTrackSegments;
+
+            var times = new List<double>();
+            for (double t = path.Start; t < path.End; t += step) times.Add(t);
+            foreach (double s in path.PieceStarts)
+                if (s > path.Start && s < path.End) times.Add(s);
+            times.Add(path.End);
+            times.Sort();
+
+            bool havePrev = false;
+            Vector3 prev = Vector3.zero;
+            double prevTime = path.Start;
+            foreach (double t in times)
+            {
+                if (havePrev && t - prevTime < 1e-9) continue;
+                if (!path.TryEvaluate(t, out Vector3 p))
+                {
+                    havePrev = false;   // a gap where the formula gives no number
+                    continue;
+                }
+                Vector3 world = new Vector3(-p.x, p.y, p.z) * units;   // file -> Unity: x mirrored, metres
+                if (havePrev)
+                {
+                    eventTrackTimes.Add((float)t);
+
+                    GameObject segment = new GameObject("Event Track");
+                    LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
+                    lineRenderer.positionCount = 2;
+                    lineRenderer.SetPosition(0, prev * scale);
+                    lineRenderer.SetPosition(1, world * scale);
+                    lineRenderer.startWidth = lineWidth;
+                    lineRenderer.endWidth = lineWidth;
+                    lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
+                    lineRenderer.startColor = color;
+                    lineRenderer.endColor = color;
+                    segment.GetComponent<Renderer>().enabled = false;
+                    eventTracks.Add(segment);
+                }
+                prev = world;
+                prevTime = t;
+                havePrev = true;
+            }
         }
     }
 }

@@ -28,9 +28,7 @@ public class EventLoader : MonoBehaviour
     public GameObject LinColorbar;
     private StreamReader source;
 
-    private List<GameObject> particles = new List<GameObject>();
-    private List<Vector3> finalPositions = new List<Vector3>();
-    private List<Vector3> directions = new List<Vector3>();
+    private EventParticles particles = new EventParticles();
 
     private string[] events;
     private float[][] hitTime;
@@ -65,11 +63,11 @@ public class EventLoader : MonoBehaviour
 
     private string filename = "ePIC Events";
     private string lastFilename = "ePIC Events";
-    private string targetVersion = "3.2.3";
+    private string targetVersion = "3.3.0";
     // 3.2.0 event files remain compatible: the only change since then is the
     // header field rename (experiment -> title), which this parser already
     // accepts via the legacy experiment alias above.
-    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2" };
+    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2", "3.2.3" };
     private float trackSegmentLength = 0.05f;
     public float speed = 5; //speed of light is [speed] m/s
     public InputField speedField;
@@ -555,12 +553,7 @@ public class EventLoader : MonoBehaviour
         DestroyGameObjects(trackObjects);
         DestroyGameObjects(blockObjects);
 
-        foreach (var obj in particles)
-        {
-            if (obj != null)
-                Destroy(obj);
-        }
-        particles.Clear();
+        particles.DestroyAll();
 
         // The destroyed objects' materials and meshes aren't freed with them.
         AssetCleanup.UnloadUnusedSoon(this);
@@ -722,15 +715,11 @@ public class EventLoader : MonoBehaviour
 
             InitializeEventArrays(Math.Max(numEvents, 1));
 
-            if (eventDataWrapper.header.particles != null)
+            try { particles.AddHeader(eventDataWrapper.header.particles, EventGeometry.MakeMaterial); }
+            catch (Exception ex)
             {
-                foreach (Particle particleData in eventDataWrapper.header.particles)
-                {
-                    var (particle, finalPosition, direction) = EventGeometry.CreateParticle(particleData, totScale, MakeMaterial);
-                    particles.Add(particle);
-                    finalPositions.Add(finalPosition);
-                    directions.Add(direction);
-                }
+                errorText.text = "Error loading header particles: " + ex.Message;
+                UnityEngine.Debug.LogError("Error loading header particles: " + ex);
             }
 
             for (int i = 0; i < numEvents; i++)
@@ -779,6 +768,13 @@ public class EventLoader : MonoBehaviour
                 if (eventOk)
                 {
                     try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale); }
+                    catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
+                }
+                yield return null;
+
+                if (eventOk)
+                {
+                    try { particles.AddEvent(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial); }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
@@ -877,15 +873,11 @@ public class EventLoader : MonoBehaviour
 
             InitializeEventArrays(Math.Max(numEvents, 1));
 
-            if (eventDataWrapper.header.particles != null)
+            try { particles.AddHeader(eventDataWrapper.header.particles, EventGeometry.MakeMaterial); }
+            catch (Exception ex)
             {
-                foreach (Particle particleData in eventDataWrapper.header.particles)
-                {
-                    var (particle, finalPosition, direction) = EventGeometry.CreateParticle(particleData, totScale, MakeMaterial);
-                    particles.Add(particle);
-                    finalPositions.Add(finalPosition);
-                    directions.Add(direction);
-                }
+                errorText.text = "Error loading header particles: " + ex.Message;
+                UnityEngine.Debug.LogError("Error loading header particles: " + ex);
             }
             SetHUD();
             for (int i = 0; i < numEvents; i++)
@@ -928,6 +920,13 @@ public class EventLoader : MonoBehaviour
                 if (eventOk)
                 {
                     try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale); }
+                    catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
+                }
+                yield return null;
+
+                if (eventOk)
+                {
+                    try { particles.AddEvent(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial); }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
@@ -1048,7 +1047,7 @@ public class EventLoader : MonoBehaviour
 
     private bool EventsHaveContent()
     {
-        if (particles != null && particles.Count > 0) return true;
+        if (particles != null && particles.Any) return true;
         if (hitObjects == null) return false;
 
         for (int i = 0; i < hitObjects.Length; i++)
@@ -1096,9 +1095,7 @@ public class EventLoader : MonoBehaviour
             infoTexts[i] = "";
         }
 
-        particles = new List<GameObject>();
-        finalPositions = new List<Vector3>();
-        directions = new List<Vector3>();
+        particles.Reset(numEvents, units, scale);
     }
 
     private void ParseEnergyScale(Event_Data eventData, int index)
@@ -1279,31 +1276,7 @@ public class EventLoader : MonoBehaviour
                         }
 
 
-                        for (int i = 0; i < particles.Count; i++)
-                        {
-                            GameObject particle = particles[i];
-
-                            if (elapsedTime < timeBeforeCollision)
-                            {
-                                particle.GetComponent<Renderer>().enabled = true;
-
-                                // Calculate the displacement based on the current timeBeforeCollision
-                                float displacement = timeBeforeCollision * c;
-
-                                // Calculate the initial position dynamically
-                                Vector3 initialPosition = finalPositions[i] - (directions[i] * displacement);
-
-                                // Update the current position
-                                float traveledDisplacement = (elapsedTime * c);
-                                Vector3 currentPosition = initialPosition + (directions[i] * traveledDisplacement);
-
-                                particle.transform.position = currentPosition * scale;
-                            }
-                            else
-                            {
-                                particle.GetComponent<Renderer>().enabled = false;
-                            }
-                        }
+                        particles.Animate(iEvt, elapsedTime - timeBeforeCollision);
                     }
                 }
             }
@@ -1428,10 +1401,7 @@ public class EventLoader : MonoBehaviour
         {
             jetObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
         }
-        for (int i = 0; i < particles.Count; i++)
-        {
-            particles[i].GetComponent<Renderer>().enabled = false;
-        }
+        particles.HideAll();
 
     }
 
@@ -1446,10 +1416,7 @@ public class EventLoader : MonoBehaviour
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 
-            for (int i = 0; i < particles.Count; i++)
-            {
-                particles[i].GetComponent<Renderer>().enabled = false;
-            }
+            particles.HideAll();
             timeText.text = "";
         }
     }
@@ -1462,10 +1429,7 @@ public class EventLoader : MonoBehaviour
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 
-            for (int i = 0; i < particles.Count; i++)
-            {
-                particles[i].GetComponent<Renderer>().enabled = false;
-            }
+            particles.HideAll();
 
         }
     }
@@ -1582,10 +1546,7 @@ public class EventLoader : MonoBehaviour
         int localTrackIndex = 0;
         int localJetIndex = 0;
 
-        for (int i = 0; i < particles.Count; i++)
-        {
-            particles[i].GetComponent<Renderer>().enabled = false;
-        }
+        particles.HideAll();
 
         while (!hitsCleared || !clustersCleared || !tracksCleared || !jetsCleared || !blocksCleared)
         {

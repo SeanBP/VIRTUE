@@ -9,8 +9,8 @@ namespace VirtueCore.Tours
         public string events_file;
         public string version;
 
-        // Tours before 3.2.3 gave camera positions in Unity's own (left-handed)
-        // world coordinates; from 3.2.3 they are right-handed file coordinates
+        // Tours before 3.3.0 gave camera positions in Unity's own (left-handed)
+        // world coordinates; from 3.3.0 they are right-handed file coordinates
         // like model and event files (x mirrored into Unity's world). Older
         // tours are still read as they were written.
         public bool UsesUnityCoordinates =>
@@ -28,7 +28,7 @@ namespace VirtueCore.Tours
     public class CameraSettings
     {
         // In file coordinates: right-handed, the same frame as the model and
-        // event files (pre-3.2.3 tours: Unity's world coordinates, see
+        // event files (pre-3.3.0 tours: Unity's world coordinates, see
         // TourHeader.UsesUnityCoordinates). Read them through WorldPosition /
         // WorldFocus. Missing: VIRTUE's default view, from Unity (10, 0, 0)
         // toward the origin.

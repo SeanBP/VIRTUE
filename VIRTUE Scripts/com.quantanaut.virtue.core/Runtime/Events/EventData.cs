@@ -35,6 +35,13 @@ namespace VirtueCore.Events
         public bool hidden = false;
     }
 
+    // A sphere moving along a path: in the header's "particles" (shown with
+    // every event, e.g. the incoming beams) or in an event's own "particles".
+    // It has "time_ns": [start, end], optional "params" and a "path" (see
+    // EventPath), all read by EventFile.FromJson into `path`.
+    //
+    // Older header particles have no path: ip and angle_rad instead, moving
+    // in a straight line at the speed of light and reaching ip at t = 0.
     [System.Serializable]
     public class Particle
     {
@@ -42,6 +49,7 @@ namespace VirtueCore.Events
         public float[] angle_rad;
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
         public float size = 100f;
+        [System.NonSerialized] public EventPath path;
     }
 
     [System.Serializable]
@@ -79,9 +87,14 @@ namespace VirtueCore.Events
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
     }
 
+    // Either a helix from qOverP, angle_rad, vertex and duration_ns in the
+    // header's B field, or -- when the track has a "path" -- the line traced
+    // by that path over its "time_ns": [start, end] (see EventPath, read by
+    // EventFile.FromJson into `path`).
     [System.Serializable]
     public class Tracks
     {
+        [System.NonSerialized] public EventPath path;
         public float qOverP = 0f;
         public float[] angle_rad;
         public float[] vertex = new float[] { 0f, 0f, 0f };
@@ -137,6 +150,7 @@ namespace VirtueCore.Events
         public List<Hits> hits;
         public List<Clusters> clusters;
         public List<Tracks> tracks;
+        public List<Particle> particles;
         public List<Jets> jets;
         public List<Blocks> blocks;
         public List<Hexahedrons> hexahedrons;

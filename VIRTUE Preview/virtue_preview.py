@@ -368,6 +368,83 @@ def float32_steps(end, step):
     return t[t <= np.float32(end)]
 
 
+# ----------------------------------------------------------------------------------------------------------
+# Paths: particles and path tracks (VirtueCore.Events.EventPath / PathExpression)
+# ----------------------------------------------------------------------------------------------------------
+import ast  # noqa: E402
+
+_PATH_FUNCS = {
+    "sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
+    "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh, "exp": math.exp, "log": math.log, "ln": math.log,
+    "log10": math.log10, "sqrt": math.sqrt, "abs": abs, "floor": math.floor, "ceil": math.ceil,
+    "sign": lambda x: (x > 0) - (x < 0), "atan2": math.atan2, "pow": math.pow, "min": min, "max": max,
+}
+_PATH_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Constant, ast.Load,
+               ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+
+
+def compile_formula(text, names, label):
+    """a path formula (x, y or z) -> f(t). ^ is power; names: params plus c, pi, e."""
+    if isinstance(text, (int, float)):
+        value = float(text)
+        return lambda t: value
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(f"{label}: needs a formula")
+    try:
+        tree = ast.parse(text.replace("^", "**"), mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"{label}: can't read formula {text!r} ({e.msg})")
+    for node in ast.walk(tree):
+        if not isinstance(node, _PATH_NODES):
+            raise ValueError(f"{label}: {type(node).__name__} isn't allowed in {text!r}")
+        if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _PATH_FUNCS):
+            raise ValueError(f"{label}: unknown function in {text!r}")
+        if isinstance(node, ast.Name) and node.id not in _PATH_FUNCS and node.id != "t" and node.id not in names:
+            raise ValueError(f"{label}: unknown name {node.id!r} in {text!r}")
+        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
+            raise ValueError(f"{label}: only numbers are allowed in {text!r}")
+    code = compile(tree, "<path>", "eval")
+    scope = dict(_PATH_FUNCS, **names)
+
+    def f(t):
+        try:
+            return float(eval(code, {"__builtins__": {}}, dict(scope, t=t)))
+        except (ValueError, ZeroDivisionError, OverflowError):
+            return float("nan")
+    return f
+
+
+class EventPath:
+    """an object's time_ns, params and path pieces; position(t) in file coordinates (or None)."""
+
+    def __init__(self, obj, c, label):
+        tr = obj.get("time_ns")
+        if not (isinstance(tr, list) and len(tr) == 2):
+            raise ValueError(f"{label}: a path needs \"time_ns\": [start, end]")
+        self.start, self.end = float(tr[0]), float(tr[1])
+        names = {"pi": math.pi, "e": math.e, "c": c}
+        names.update({k: float(v) for k, v in (obj.get("params") or {}).items()})
+        pieces = obj["path"] if isinstance(obj["path"], list) else [obj["path"]]
+        self.pieces = []
+        for i, p in enumerate(pieces):
+            pl = f"{label}, path piece {i}" if len(pieces) > 1 else label
+            frm = float(p.get("from", self.start)) if i == 0 else float(p["from"])
+            self.pieces.append((min(frm, self.start) if i == 0 else frm,
+                                *(compile_formula(p.get(a), names, f"{pl}, {a}") for a in "xyz")))
+
+    def covers(self, t):
+        return self.start <= t <= self.end
+
+    def position(self, t):
+        k = 0
+        for i, piece in enumerate(self.pieces):
+            if t >= piece[0]:
+                k = i
+        _, fx, fy, fz = self.pieces[k]
+        p = np.array([fx(t), fy(t), fz(t)])
+        return p if np.all(np.isfinite(p)) else None
+
+
 def build_event(header, ev, time=None):
     """the event's objects, as they stand once played to `time` ns after the collision (None: everything)."""
     units = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(str(header.get("length_unit", "mm")).lower(), 1.0)
@@ -423,7 +500,30 @@ def build_event(header, ev, time=None):
     seg = ts.get("segment_ns", 0.05)
     bound = ts.get("tracker_boundary", [1e5, 1e5, 1e5])
     rmax, zmin, zmax = bound[0] * units, bound[1] * units, bound[2] * units
-    for t in ev.get("tracks") or []:
+    c_unit = 0.299792458 / units                                  # path formulas' c: length unit per ns
+    for k, t in enumerate(ev.get("tracks") or []):
+        if "path" in t:                                           # EventGeometry.AddPathTrack
+            path = EventPath(t, c_unit, f"track {k}")
+            width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
+            rgba = t.get("color_rgba", [1, 1, 1, 1])
+            span = path.end - path.start
+            if span <= 0:
+                continue
+            step = seg if seg > 0 else span / 200
+            step = max(step, span / 20000)
+            samples = sorted(set(list(np.arange(path.start, path.end, step)) + [p[0] for p in path.pieces[1:]
+                             if path.start < p[0] < path.end] + [path.end]))
+            prev = None
+            for tt in samples:
+                p = path.position(tt)
+                if p is None:
+                    prev = None
+                    continue
+                w = to_unity(p, tot)
+                if prev is not None and shown(tt):
+                    out.segments.append((prev, w, width, rgba))
+                prev = w
+            continue
         qop = t.get("qOverP", 0.0)
         q = -1 if qop < 0 else (1 if qop > 0 else 0)
         p = escale / (2.998e8 * abs(qop)) if qop != 0 else 1.0
@@ -459,8 +559,26 @@ def build_event(header, ev, time=None):
             if shown(te[k] + t0):
                 out.segments.append((A[k] * scale, E[k] * scale, width, rgba))
 
-    if time is not None and time < 0:                            # incoming beam particles
+    # particles with a path (header ones with every event, and the event's own): shown at --time while it is
+    # inside their time_ns (EventParticles); with no --time (the event fully played) they aren't shown
+    for label, plist in (("header particle", header.get("particles") or []), ("particle", ev.get("particles") or [])):
+        for k, b in enumerate(plist):
+            if "path" not in b:
+                continue
+            path = EventPath(b, c_unit, f"{label} {k}")
+            if time is None or not path.covers(time):
+                continue
+            p = path.position(time)
+            if p is None:
+                continue
+            size = b.get("size", 100.0) * tot
+            out.meshes.append(Mesh(SPHERE_V * size + to_unity(p, tot), SPHERE_T, b.get("color_rgba", [1, 1, 1, 1]),
+                                   True, EVENT_QUEUE))
+
+    if time is not None and time < 0:                            # older incoming beam particles (ip, angle_rad)
         for b in header.get("particles") or []:
+            if "path" in b:
+                continue
             a0, a1 = b["angle_rad"]
             d = np.array([-math.cos(a1) * math.sin(a0), math.sin(a1), math.cos(a1) * math.cos(a0)])
             d /= np.linalg.norm(d)
@@ -918,7 +1036,8 @@ def main():
     ap.add_argument("--scenes", help="tour scenes to render, e.g. 0,3,5-8 (default: all)")
     ap.add_argument("--event", type=int, default=0, help="event shown without a tour (default 0)")
     ap.add_argument("--time", type=float, default=None,
-                    help="show events as they stand this many ns after the collision (default: fully played)")
+                    help="show events as they stand this many ns after the collision, particles included while "
+                         "inside their time_ns (default: fully played, every object and no particles)")
     ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
@@ -977,7 +1096,7 @@ def main():
     scenes = tour.get("scenes") or []
     wanted = set(parse_scenes(a.scenes, len(scenes)))
     # tour cameras are right-handed file coordinates like the model and events (x mirrored into Unity's world),
-    # except in tours before 3.2.3, which gave them in Unity's own coordinates (TourHeader.UsesUnityCoordinates)
+    # except in tours before 3.3.0, which gave them in Unity's own coordinates (TourHeader.UsesUnityCoordinates)
     unity_coords = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2")
 
     def tour_point(v, default):

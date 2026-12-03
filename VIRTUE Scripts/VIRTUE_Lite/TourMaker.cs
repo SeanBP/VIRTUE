@@ -22,10 +22,10 @@ public class TourMaker : MonoBehaviour
     private TourFile currentTour;
     private int currentSceneIndex = 0;
     private bool inTour = false;
-    private string targetVersion = "3.2.3";
+    private string targetVersion = "3.3.0";
     // 3.2.0 tour files remain compatible -- see EventLoader/ComponentMaker's
     // compatibleVersions for why.
-    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2" };
+    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2", "3.2.3" };
     private ComponentMaker componentMaker;
     private EventLoader eventLoader;
     [SerializeField] private CameraController cameraController;
@@ -403,7 +403,7 @@ public class TourMaker : MonoBehaviour
     private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
     {
         // Camera position and focus
-        // Right-handed file coordinates, like model and event files (pre-3.2.3
+        // Right-handed file coordinates, like model and event files (pre-3.3.0
         // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
         Vector3 playerPos = scene.camera_settings.WorldPosition(currentTour?.header);
         Vector3 focusPos = scene.camera_settings.WorldFocus(currentTour?.header);

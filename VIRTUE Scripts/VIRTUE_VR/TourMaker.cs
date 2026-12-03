@@ -22,10 +22,10 @@ public class TourMaker : MonoBehaviour
     private List<string> tourFiles = new List<string>();
     private TourFile currentTour;
     private int currentSceneIndex = 0;
-    private string targetVersion = "3.2.3";
+    private string targetVersion = "3.3.0";
     // 3.2.0 tour files remain compatible -- see EventLoader/ComponentMaker's
     // compatibleVersions for why.
-    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2" };
+    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2", "3.2.3" };
 
     private ComponentMaker componentMaker;
     private EventLoader eventLoader;
@@ -301,7 +301,7 @@ public class TourMaker : MonoBehaviour
     // and the new one only plays once they've arrived.
     private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
     {
-        // Right-handed file coordinates, like model and event files (pre-3.2.3
+        // Right-handed file coordinates, like model and event files (pre-3.3.0
         // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
         Vector3 headTarget = scene.camera_settings.WorldPosition(currentTour?.header);
         Vector3 focus = scene.camera_settings.WorldFocus(currentTour?.header);

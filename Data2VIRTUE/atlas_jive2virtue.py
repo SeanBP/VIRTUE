@@ -461,10 +461,13 @@ def build(ev, label, pt_min, max_tracks):
 
 def header(title):
     return {
-        "version": "3.2.3", "title": title, "energy_unit": "GeV", "color_bar": "Log", "length_unit": "mm",
+        "version": "3.3.0", "title": title, "energy_unit": "GeV", "color_bar": "Log", "length_unit": "mm",
         "model_file": "CERN/ATLAS.json",
-        "particles": [{"angle_rad": [0.0, 0.0], "size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0]},
-                      {"angle_rad": [3.14159, 0.0], "size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0]}],
+        "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)
+            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+             "path": {"x": "0", "y": "0", "z": "c*t"}},
+            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+             "path": {"x": "0", "y": "0", "z": "-c*t"}}],
         # 2 T solenoid; durations stop ID tracks at the TRT (outer radius 1082 mm, |z| 2720 mm).  B along -z in VIRTUE's
         # display convention reproduces the curvature of the measured ATLAS tracks.
         "tracker_settings": {"B_field_T": B_T, "tracker_boundary": BOUNDARY, "segment_ns": SEGMENT_NS,
