@@ -381,8 +381,9 @@ namespace VirtueCore.Recording
             {
                 UnityEngine.UI.Graphic g = ui[i];
                 if (g == null) continue;
-                g.enabled = true;
-                g.canvasRenderer.cull = !uiStartVisible[i];
+                // Shown or hidden by the Graphic itself: CanvasRenderer.cull is
+                // reset whenever the UI rebuilds.
+                g.enabled = uiStartVisible[i];
                 if (uiStartText[i] != null) SetText(g, uiStartText[i]);
             }
 
@@ -442,7 +443,7 @@ namespace VirtueCore.Recording
                 UnityEngine.UI.Graphic g = ui[c.index];
                 if (g == null) return;
                 if (c.kind == Kind.UiText) SetText(g, c.text);
-                else g.canvasRenderer.cull = c.kind == Kind.UiHide;
+                else g.enabled = c.kind == Kind.UiShow;
                 return;
             }
 

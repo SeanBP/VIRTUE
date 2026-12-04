@@ -25,6 +25,9 @@ namespace VirtueCore.Recording
         // the HUD (titles, clock, colour bar; hidden with the HUD) and the
         // tour's text box.
         public List<GameObject> hud = new List<GameObject>();
+        // The logo shown in the menus; L hides or shows it together with the
+        // logo in screenshots and videos.
+        public List<GameObject> menuLogos = new List<GameObject>();
         // Name tag pivots, which turn to face the camera.
         public Func<IList<GameObject>> billboards;
         // True while the scene is still settling (an event being cleared...).
@@ -45,10 +48,10 @@ namespace VirtueCore.Recording
     // afterwards everything is back exactly as it was at Stop.
     //
     // Shortcuts while the panel is open: C starts or stops recording, P
-    // takes a screenshot. L, anywhere (not shown in the panel), turns the
-    // logo off or back on for later screenshots and videos, for images that
-    // mustn't carry it (press releases, figures in papers); it's on by
-    // default and the choice is remembered.
+    // takes a screenshot. L, anywhere (not shown in the panel), hides or shows
+    // the logo in screenshots and videos -- and the menus' logo with it, as
+    // a reminder -- for images that mustn't carry it (press releases,
+    // figures in papers); it's on by default and the choice is remembered.
     [DefaultExecutionOrder(32000)]
     public sealed class RecorderController : MonoBehaviour
     {
@@ -66,8 +69,7 @@ namespace VirtueCore.Recording
         private bool cancelRequested;
         private string lastSavedPath;
 
-        private GameObject canvasObject, panel, overlay, toast;
-        private Text toastText;
+        private GameObject canvasObject, panel, overlay;
         private Button recordButton, screenshotButton, closeButton, showButton, cancelButton;
         private Text recordLabel, statusText, overlayText;
         private readonly Dictionary<Selectable, bool> lockedControls = new Dictionary<Selectable, bool>();
@@ -88,6 +90,7 @@ namespace VirtueCore.Recording
                 () => VirtueCore.Shared.SavedSettings.SetBool(LogoKey, capture.ShowLogo));
             hudLayer = new HudLayer(config.hud);
             capture.Hud = hudLayer;
+            ShowMenuLogos();
             BuildUI();
             panel.SetActive(false);
             overlay.SetActive(false);
@@ -121,23 +124,18 @@ namespace VirtueCore.Recording
             if (Input.GetKeyDown(KeyCode.P) && state == State.Idle) screenshotRequested = true;
         }
 
-        private float toastUntil;
-
+        // The menus' own logo follows the setting, so it's clear at a glance
+        // whether screenshots and videos will carry it.
         private void ToggleLogo()
         {
             capture.ShowLogo = !capture.ShowLogo;
-            string message = capture.ShowLogo ? "Logo on in screenshots and videos"
-                                              : "Logo off in screenshots and videos (L turns it back on)";
-            if (PanelOpen && state == State.Idle)
-            {
-                SetStatus(message, false);
-            }
-            else
-            {
-                toastText.text = message;
-                toast.SetActive(true);
-                toastUntil = Time.unscaledTime + 2.5f;
-            }
+            ShowMenuLogos();
+        }
+
+        private void ShowMenuLogos()
+        {
+            foreach (GameObject logo in config.menuLogos)
+                if (logo != null) logo.SetActive(capture.ShowLogo);
         }
 
         private static bool Typing()
@@ -154,8 +152,6 @@ namespace VirtueCore.Recording
         {
             if (config == null) return;
 
-            if (toast.activeSelf && Time.unscaledTime > toastUntil)
-                toast.SetActive(false);
 
             if (state == State.Recording)
             {
@@ -464,20 +460,6 @@ namespace VirtueCore.Recording
 
             showButton = MakeButton(panel.transform, "Show", new Vector2(117, -15), new Vector2(56, 20), RevealLastSaved);
             showButton.gameObject.SetActive(false);
-
-            // A short notice for the logo shortcut when the panel is closed.
-            toast = MakeRect("Notice", canvasObject.transform, new Vector2(0.5f, 1f), new Vector2(0, -8), new Vector2(330, 24));
-            Image toastBack = toast.AddComponent<Image>();
-            toastBack.color = new Color(0f, 0f, 0f, 0.65f);
-            toastBack.raycastTarget = false;
-            GameObject toastLabel = MakeRect("Text", toast.transform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(320, 22));
-            toastText = toastLabel.AddComponent<Text>();
-            toastText.font = recordLabel.font;
-            toastText.fontSize = 11;
-            toastText.alignment = TextAnchor.MiddleCenter;
-            toastText.color = Color.white;
-            toastText.raycastTarget = false;
-            toast.SetActive(false);
 
             overlay = MakeRect("Rendering", canvasObject.transform, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             RectTransform ort = overlay.GetComponent<RectTransform>();

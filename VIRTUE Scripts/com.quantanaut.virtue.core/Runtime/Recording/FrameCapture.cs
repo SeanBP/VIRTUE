@@ -11,6 +11,10 @@ namespace VirtueCore.Recording
     public sealed class FrameCapture : IDisposable
     {
         public const int Width = 1920, Height = 1080;
+
+        // The logo's height and its margin from the bottom-right corner, as
+        // fractions of the frame height.
+        public const float LogoHeight = 0.065f, LogoMargin = 0.025f;
         private const int Supersample = 2;
 
         private readonly Texture2D logo;
@@ -63,9 +67,9 @@ namespace VirtueCore.Recording
         private void DrawLogo()
         {
             if (logo == null || !ShowLogo) return;
-            float h = Height * 0.10f;
+            float h = Height * LogoHeight;
             float w = h * logo.width / logo.height;
-            float margin = Height * 0.025f;
+            float margin = Height * LogoMargin;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0, Width, Height, 0);
             Graphics.DrawTexture(new Rect(Width - margin - w, Height - margin - h, w, h), logo);
