@@ -190,7 +190,14 @@ namespace VirtueCore.Models
             float fadeStart = Time.time;
             while (true)
             {
-                float s = duration > 0f ? Mathf.Clamp01((Time.time - fadeStart) / duration) : 1f;
+                // A recording being rendered drives these colours itself.
+                if (VirtueCore.Recording.RecordingHooks.Rendering)
+                {
+                    yield return null;
+                    continue;
+                }
+
+                float s =duration > 0f ? Mathf.Clamp01((Time.time - fadeStart) / duration) : 1f;
 
                 foreach (int i in changing)
                     Apply(cache, i, meshStart[i], meshTargets[i], lineStart[i], lineTargets[i], s);
@@ -222,6 +229,7 @@ namespace VirtueCore.Models
                 c.a = a;
                 material.color = c;
                 cache.meshAlpha[i] = a;
+                VirtueCore.Recording.RecordingHooks.NotifyColorChanged(cache.renderers[i]);
             }
 
             LineRenderer[] partLines = cache.lines[i];
@@ -239,6 +247,7 @@ namespace VirtueCore.Models
                 line.startColor = sc;
                 line.endColor = ec;
                 alphas[j] = a;
+                VirtueCore.Recording.RecordingHooks.NotifyColorChanged(line);
             }
         }
 
