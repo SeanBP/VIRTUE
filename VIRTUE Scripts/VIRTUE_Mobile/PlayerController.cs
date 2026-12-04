@@ -302,7 +302,7 @@ public class PlayerController : MonoBehaviour
 
             // Eased (not linear), matching the focus/rotation transition, so
             // the move starts and stops gently.
-            player.transform.position = TourMotion.ArcPosition(startPosition, targetPosition, TourMotion.Ease(t));
+            player.transform.position = Vector3.Lerp(startPosition, targetPosition, TourMotion.Ease(t));
 
             yield return null;
         }

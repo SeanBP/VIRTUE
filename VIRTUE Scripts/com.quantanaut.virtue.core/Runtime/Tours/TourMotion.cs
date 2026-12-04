@@ -38,25 +38,6 @@ namespace VirtueCore.Tours
             return t * t * t * (t * (t * 6f - 15f) + 10f);
         }
 
-        // Where a scene-change move is at eased fraction s (0..1). The path is a
-        // straight line, lifted into a gentle arc on long moves so the camera
-        // does not skim along the machine's beamlines and buildings on the way
-        // (e.g. CEBAF's Hall C -> Hall D, ~800 m along the ground). The lift is
-        // zero for moves within a hall (horizontal travel up to liftStart) and
-        // grows with distance up to maxLift; it rises and falls as sin(pi s),
-        // so the camera leaves and arrives along the scenes' own heights.
-        public static Vector3 ArcPosition(Vector3 start, Vector3 end, float s,
-                                          float liftStart = 60f, float liftPerMetre = 0.08f,
-                                          float maxLift = 60f)
-        {
-            s = Mathf.Clamp01(s);
-            Vector3 p = Vector3.Lerp(start, end, s);
-            Vector3 d = end - start;
-            float horizontal = new Vector2(d.x, d.z).magnitude;
-            float lift = Mathf.Clamp((horizontal - liftStart) * liftPerMetre, 0f, maxLift);
-            return p + Vector3.up * (lift * Mathf.Sin(Mathf.PI * s));
-        }
-
         // Rotation that looks from `from` toward `to`. Unlike
         // Transform.LookAt with a fixed world up, this stays well-defined
         // when looking (nearly) straight up or down -- it then keeps the
