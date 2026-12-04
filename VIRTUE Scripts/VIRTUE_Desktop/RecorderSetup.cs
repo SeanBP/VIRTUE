@@ -81,6 +81,12 @@ public static class RecorderSetup
             config.hud.Add(tourMaker.tourText.transform.parent != null && tourMaker.tourText.transform.parent.GetComponent<Canvas>() == null
                 ? tourMaker.tourText.transform.parent.gameObject : tourMaker.tourText);
 
+        // The menus' logo (the main and tour menus show the VIRTUE logo on
+        // top), which L hides and shows along with the captures' logo.
+        foreach (Image image in Object.FindObjectsByType<Image>(FindObjectsInactive.Include))
+            if (image.sprite != null && (image.sprite.name == "LibraryLogo" || (image.sprite.texture != null && image.sprite.texture.name == "LibraryLogo")))
+                config.menuLogos.Add(image.gameObject);
+
         var recorderObject = new GameObject("Recorder");
         RecorderController recorder = recorderObject.AddComponent<RecorderController>();
         recorder.Configure(config);
