@@ -79,6 +79,10 @@ namespace VirtueCore.Recording
         public bool ObjectsLost { get; private set; }
         public int FrameCount => frames.Count;
         public float Duration => frames.Count > 0 ? frames[frames.Count - 1].time : 0f;
+
+        // Seconds since Begin, on the clock frames are timed by (for marking
+        // other things that change during the recording).
+        public float Elapsed => Recording ? Clock() - startTime : Duration;
         public int RendererCount => renderers != null ? renderers.Length : 0;
 
         // Starts a recording of what `cam` sees. Renderers under `billboards`

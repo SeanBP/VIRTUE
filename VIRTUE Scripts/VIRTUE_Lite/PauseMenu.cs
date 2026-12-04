@@ -210,8 +210,16 @@ public class PauseMenu : MonoBehaviour
                 if (GameIsPaused) Resume();
                 else Pause();
             }
+
+            // In tours, H hides or shows the scene text box and the HUD together.
+            if (Input.GetKeyDown(KeyCode.H) && tourMaker != null)
+            {
+                bool hide = !tourMaker.TextHidden;
+                tourMaker.SetTextHidden(hide);
+                if (HUDActive == hide) ToggleHUD();
+            }
         }
-        
+
         if (Input.GetKeyDown(KeyCode.F)) ToggleFullscreen();
     }
 
