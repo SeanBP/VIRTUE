@@ -54,6 +54,23 @@ public class EventLoader : MonoBehaviour
     private GameObject[][] hitObjects;
     private GameObject[][] clusterObjects;
     private GameObject[][] jetObjects;
+
+    // Parent of every event object (not the particles, which place
+    // themselves through WorldOrigin.ToRender): it sits at -WorldOrigin.Offset,
+    // so a tour far from (0, 0, 0) renders its events steadily.
+    private Transform eventRoot;
+
+    private void AdoptEventObjects(int i)
+    {
+        if (eventRoot == null) eventRoot = WorldOrigin.CreateRoot("Event Objects");
+        foreach (IEnumerable<GameObject> set in new IEnumerable<GameObject>[]
+                 { hitObjects[i], blockObjects[i], clusterObjects[i], jetObjects[i], trackObjects[i] })
+        {
+            if (set == null) continue;
+            foreach (GameObject go in set)
+                WorldOrigin.Adopt(go, eventRoot);
+        }
+    }
     private GameObject[][] blockObjects;
     private List<GameObject>[] trackObjects;
     private List<float>[] trackTime;
@@ -749,6 +766,10 @@ public class EventLoader : MonoBehaviour
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
+
+                // Into the event root, which follows the floating origin
+                // (WorldOrigin): the objects keep their data-space places.
+                AdoptEventObjects(i);
 
                 if (!eventOk) break;
 

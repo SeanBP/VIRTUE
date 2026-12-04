@@ -23,8 +23,13 @@ public class GridMaker : MonoBehaviour
 
     private float renderDistance = 0f;
 
+    // Parent of the grid lines, at the data-space origin: it follows the
+    // floating origin (WorldOrigin), and the lines are in its local space.
+    private Transform gridRoot;
+
     void Start()
     {
+        gridRoot = WorldOrigin.CreateRoot("Grid");
         // Create both grids and set initial states
         oneMeterGrid = CreateGrid(1f, 5);
         fiveMeterGrid = CreateGrid(5f, 15);
@@ -168,7 +173,8 @@ public class GridMaker : MonoBehaviour
 
         lr.startColor = Color.white;
         lr.endColor = Color.white;
-        lr.useWorldSpace = true;
+        lr.useWorldSpace = false;
+        line.transform.SetParent(gridRoot, false);
 
         return line;
     }
@@ -199,6 +205,8 @@ public class GridMaker : MonoBehaviour
 
     private void UpdateGridVisibility(List<GameObject> grid)
     {
+        // The lines' points are data space (the grid root's local space).
+        Vector3 eye = WorldOrigin.ToWorld(lookAhead.position);
         foreach (GameObject line in grid)
         {
             LineRenderer lr = line.GetComponent<LineRenderer>();
@@ -209,18 +217,18 @@ public class GridMaker : MonoBehaviour
 
             if (startPoint.x == -endPoint.x && endPoint.x != 0)
             {
-                withinDistance = Math.Abs(lookAhead.position.y - startPoint.y) <= renderDistance &&
-                                 Math.Abs(lookAhead.position.z - startPoint.z) <= renderDistance;
+                withinDistance = Math.Abs(eye.y - startPoint.y) <= renderDistance &&
+                                 Math.Abs(eye.z - startPoint.z) <= renderDistance;
             }
             else if (startPoint.y == -endPoint.y && endPoint.y != 0)
             {
-                withinDistance = Math.Abs(lookAhead.position.x - startPoint.x) <= renderDistance &&
-                                 Math.Abs(lookAhead.position.z - startPoint.z) <= renderDistance;
+                withinDistance = Math.Abs(eye.x - startPoint.x) <= renderDistance &&
+                                 Math.Abs(eye.z - startPoint.z) <= renderDistance;
             }
             else if (startPoint.z == -endPoint.z && endPoint.z != 0)
             {
-                withinDistance = Math.Abs(lookAhead.position.y - startPoint.y) <= renderDistance &&
-                                 Math.Abs(lookAhead.position.x - startPoint.x) <= renderDistance;
+                withinDistance = Math.Abs(eye.y - startPoint.y) <= renderDistance &&
+                                 Math.Abs(eye.x - startPoint.x) <= renderDistance;
             }
 
             lr.enabled = withinDistance;

@@ -87,6 +87,11 @@ public class ComponentMaker : MonoBehaviour
     {
         eventLoader = FindAnyObjectByType<EventLoader>();
 
+        // The scene's own models follow the floating origin too (WorldOrigin).
+        GameObject sceneModels = GameObject.Find("Models");
+        if (sceneModels != null)
+            WorldOrigin.Register(sceneModels.transform, WorldOrigin.ToWorld(sceneModels.transform.position));
+
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);
@@ -456,6 +461,7 @@ public class ComponentMaker : MonoBehaviour
 
         explodeSlider.value = 1f;
         var myLoadedGameObject = assetLoaderContext.RootGameObject;
+        WorldOrigin.Register(myLoadedGameObject.transform, WorldOrigin.ToWorld(myLoadedGameObject.transform.position));
         TagNthLevelChildren(myLoadedGameObject, "Detector", 2);
         TagNthLevelChildren(myLoadedGameObject, "Detector", 1);
         myLoadedGameObject.SetActive(false);
@@ -835,6 +841,10 @@ public class ComponentMaker : MonoBehaviour
                     {
                         part.transform.SetParent(jsonRoot.transform, true);
                     }
+                    // The parts keep their data-space places as local
+                    // positions; the root follows the floating origin
+                    // (WorldOrigin), at -Offset while a far tour scene shows.
+                    WorldOrigin.Register(jsonRoot.transform, Vector3.zero);
 
                     activeModel = jsonRoot;
                 }
@@ -1049,7 +1059,7 @@ public class ComponentMaker : MonoBehaviour
 
         for (int i = 0; i < detectorParts.Length; i++)
         {
-            Vector3 lastPosition = detectorParts[i].transform.position;
+            Vector3 lastPosition = WorldOrigin.ToWorld(detectorParts[i].transform.position);   // (data space)
             detectorParts[i].transform.localPosition = new Vector3((lastPosition.x / lastSliderValue) * newValue, (lastPosition.y / lastSliderValue) * newValue, (lastPosition.z / lastSliderValue) * newValue);
 
         }

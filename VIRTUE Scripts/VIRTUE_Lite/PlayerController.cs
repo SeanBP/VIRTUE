@@ -57,6 +57,10 @@ public class PlayerController : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         cameraController = FindAnyObjectByType<CameraController>();
+        // The player lives in render space and moves with each floating-origin
+        // recenter (WorldOrigin); positions it is given from files, presets
+        // or saved settings are data space and go through ToRender.
+        WorldOrigin.AddRig(player.transform);
 
         SavedSettings.Register(this, SaveSettings);
         StartCoroutine(RestoreSettings());
@@ -86,7 +90,7 @@ public class PlayerController : MonoBehaviour
         if (restoringSettings || isMoving || viewNum > 4) return;
 
         SavedSettings.SetInt(ViewKey, viewNum);
-        SavedSettings.SetVector3(PositionKey, player.transform.position);
+        SavedSettings.SetVector3(PositionKey, WorldOrigin.ToWorld(player.transform.position));
         SavedSettings.SetQuaternion(RotationKey, player.transform.rotation);
         if (cameraController != null && cameraController.pivot != null)
             SavedSettings.SetQuaternion(PitchKey, cameraController.pivot.localRotation);
@@ -117,7 +121,7 @@ public class PlayerController : MonoBehaviour
 
         controller.enabled = false;
         if (SavedSettings.TryGetVector3(PositionKey, out Vector3 position))
-            player.transform.position = position;
+            player.transform.position = WorldOrigin.ToRender(position);
         if (SavedSettings.TryGetQuaternion(RotationKey, out Quaternion rotation))
             player.transform.rotation = rotation;
         if (cameraController != null && cameraController.pivot != null &&
@@ -189,7 +193,7 @@ public class PlayerController : MonoBehaviour
     {
         tourReturnState = new TourReturnState
         {
-            position = player.transform.position,
+            position = WorldOrigin.ToWorld(player.transform.position),   // (data space)
             rotation = player.transform.rotation,
             viewNum = viewNum,
             looping = looping,
@@ -220,7 +224,7 @@ public class PlayerController : MonoBehaviour
         // The CharacterController has to be off while the transform is set
         // directly, or it can snap the player back (see ResetPosition).
         controller.enabled = false;
-        player.transform.position = state.position;
+        player.transform.position = WorldOrigin.ToRender(state.position);
         player.transform.rotation = state.rotation;
 
         viewNum = state.viewNum;
@@ -358,7 +362,7 @@ public class PlayerController : MonoBehaviour
                 }
 
                 // Teleport if falling below y = -10
-                if (player.transform.position.y < -10)
+                if (WorldOrigin.ToWorld(player.transform.position).y < -10)
                 {
                     ResetPosition();
                 }
@@ -413,11 +417,11 @@ public class PlayerController : MonoBehaviour
             float elevationRad = Mathf.Clamp(height, -15f, 15f) / 15f * maxElevationDeg * Mathf.Deg2Rad;
             float horizontalRadius = radius * Mathf.Cos(elevationRad);
 
-            player.transform.position = new Vector3(
+            player.transform.position = WorldOrigin.ToRender(new Vector3(
                 horizontalRadius * Mathf.Cos(currentAngle),
                 radius * Mathf.Sin(elevationRad),
                 horizontalRadius * Mathf.Sin(currentAngle)
-            );
+            ));
         }
         else
         {
@@ -448,17 +452,17 @@ public class PlayerController : MonoBehaviour
             if (viewNum == 1)
             {
                 // Looking along X toward the origin: screen-right is +Z, screen-up is +Y
-                player.transform.position = new Vector3(axisSign * distance, panVertical, axisSign * panHorizontal);
+                player.transform.position = WorldOrigin.ToRender(new Vector3(axisSign * distance, panVertical, axisSign * panHorizontal));
             }
             if (viewNum == 2)
             {
                 // Looking along Z toward the origin: screen-right is -X, screen-up is +Y
-                player.transform.position = new Vector3(-axisSign * panHorizontal, panVertical, axisSign * distance);
+                player.transform.position = WorldOrigin.ToRender(new Vector3(-axisSign * panHorizontal, panVertical, axisSign * distance));
             }
             if (viewNum == 3)
             {
                 // Looking down Y toward the origin: screen-right is +X, screen-up is +Z
-                player.transform.position = new Vector3(axisSign * panHorizontal, axisSign * distance, panVertical);
+                player.transform.position = WorldOrigin.ToRender(new Vector3(axisSign * panHorizontal, axisSign * distance, panVertical));
             }
         }
 
@@ -577,10 +581,10 @@ public class PlayerController : MonoBehaviour
             StopLooping();
         }
         controller.enabled = false; // Temporarily disable the controller
-        player.transform.position = new Vector3(10, 0, 0); // Teleport the player
+        player.transform.position = WorldOrigin.ToRender(new Vector3(10, 0, 0)); // Teleport the player
                                                            // Calculate direction to the origin
          
-        Vector3 directionToOrigin = Vector3.zero - player.transform.position;
+        Vector3 directionToOrigin = WorldOrigin.ToRender(Vector3.zero) - player.transform.position;
 
         // Set the player's rotation to face the origin 
         if (directionToOrigin != Vector3.zero)
@@ -641,7 +645,7 @@ public class PlayerController : MonoBehaviour
         panHorizontal = 0f;
         panVertical = 0f;
         viewFlipped = false;
-        player.transform.position = new Vector3(distance, 0f, 0f);
+        player.transform.position = WorldOrigin.ToRender(new Vector3(distance, 0f, 0f));
         if (looping)
         {
             StopLooping();
@@ -659,7 +663,7 @@ public class PlayerController : MonoBehaviour
         panHorizontal = 0f;
         panVertical = 0f;
         viewFlipped = false;
-        player.transform.position = new Vector3(0f, 0f, distance);
+        player.transform.position = WorldOrigin.ToRender(new Vector3(0f, 0f, distance));
         if (looping)
         {
             StopLooping();
@@ -677,7 +681,7 @@ public class PlayerController : MonoBehaviour
         panHorizontal = 0f;
         panVertical = 0f;
         viewFlipped = false;
-        player.transform.position = new Vector3(0f, distance, 0f);
+        player.transform.position = WorldOrigin.ToRender(new Vector3(0f, distance, 0f));
         if (looping)
         {
             StopLooping();

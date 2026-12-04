@@ -139,8 +139,9 @@ namespace VirtueCore.Events
                     world = item.ip + item.direction * (t * lightSpeed);
                 }
 
+                // (world is data space; the sphere lives in render space, see WorldOrigin)
                 if (visible)
-                    item.gameObject.transform.position = world * scale;
+                    item.gameObject.transform.position = VirtueCore.Shared.WorldOrigin.ToRender(world * scale);
                 if (item.renderer.enabled != visible)
                     item.renderer.enabled = visible;
             }

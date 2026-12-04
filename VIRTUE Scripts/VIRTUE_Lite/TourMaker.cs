@@ -253,6 +253,9 @@ public class TourMaker : MonoBehaviour
         bodyText.text = "";
         normalMenu.SetActive(true);
 
+        // Back to the plain origin, which the free camera's views assume.
+        WorldOrigin.Recenter(Vector3.zero);
+
         playerController?.RestoreTourReturnState();
         cameraController?.RestoreTourReturnState();
         componentMaker.RestoreTourReturnState();
@@ -407,6 +410,15 @@ public class TourMaker : MonoBehaviour
         // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
         Vector3 playerPos = scene.camera_settings.WorldPosition(currentTour?.header);
         Vector3 focusPos = scene.camera_settings.WorldFocus(currentTour?.header);
+
+        // Floating origin: a scene far from (0, 0, 0) (the LHC tour's
+        // miniature and CMS, ~8 km out) would jitter as the camera moves, as
+        // floats there only resolve ~1 mm. Move the origin next to it first
+        // (the camera rig moves along, so nothing jumps), then fly there in
+        // render space. See WorldOrigin.
+        WorldOrigin.RecenterNear(focusPos);
+        playerPos = WorldOrigin.ToRender(playerPos);
+        focusPos = WorldOrigin.ToRender(focusPos);
 
         eventLoader?.ClearTourEvent();
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using VirtueCore.Tours;
+using VirtueCore.Shared;
 
 public class CameraController : MonoBehaviour
 {
@@ -223,6 +224,21 @@ public class CameraController : MonoBehaviour
         pivot.transform.position = target.transform.position;
         pivot.transform.parent = target.transform;
 
+        // The camera rig lives in render space and moves with each floating-
+        // origin recenter (WorldOrigin), as does the focus point.
+        WorldOrigin.AddRig(target);
+        WorldOrigin.AddRig(transform);
+        WorldOrigin.Shifted += OnOriginShifted;
+    }
+
+    private void OnDestroy()
+    {
+        WorldOrigin.Shifted -= OnOriginShifted;
+    }
+
+    private void OnOriginShifted(Vector3 delta)
+    {
+        focusPosition -= delta;
     }
 
     // Update is called once per frame
@@ -294,7 +310,7 @@ public class CameraController : MonoBehaviour
         }
         if (looping == true)
         {
-            target.transform.position = new Vector3(0f, 0f, 0f);
+            target.transform.position = WorldOrigin.ToRender(Vector3.zero);
             toTarget = target.position - transform.position;
         }
         // Aim along the offset itself rather than LookAt(target): the camera
@@ -351,7 +367,7 @@ public class CameraController : MonoBehaviour
         orthoView = false;
         looping = false;
 
-        target.transform.position = new Vector3(0f, 0f, 0f);
+        target.transform.position = WorldOrigin.ToRender(Vector3.zero);
         // Reset pivot rotation
         pivot.localRotation = Quaternion.identity;
 
