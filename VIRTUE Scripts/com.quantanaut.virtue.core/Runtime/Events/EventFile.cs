@@ -37,8 +37,10 @@ namespace VirtueCore.Events
 
             if (hasPaths)
             {
+                // Path formulas' c: the file's length unit per its time unit.
                 string unit = (wrapper.header?.length_unit ?? "mm").ToLowerInvariant();
-                double c = SpeedOfLightMPerNs / EventHeaderMath.LengthUnitToScale(unit);
+                double c = EventHeaderMath.SpeedOfLightMPerUnit(EventHeaderMath.NsPerTimeUnit(wrapper.header))
+                           / EventHeaderMath.LengthUnitToScale(unit);
 
                 if (wrapper.header?.particles != null &&
                     root.TryGetValue("header", out object headerValue) &&

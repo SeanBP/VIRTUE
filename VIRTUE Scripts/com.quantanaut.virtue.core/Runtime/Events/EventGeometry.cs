@@ -410,7 +410,8 @@ namespace VirtueCore.Events
             float trackSegmentLength,
             float headerBField,
             Vector3 bFieldDirection,
-            double eScale)
+            double eScale,
+            double nsPerTimeUnit = 1.0)   // the file's time_unit: duration_ns and trackSegmentLength are in it
         {
             tracks ??= new List<Tracks>();
             int trackSize = tracks.Count;
@@ -473,7 +474,14 @@ namespace VirtueCore.Events
                 float startTime = JsonTrackObject.duration_ns[0];
                 float endTime = JsonTrackObject.duration_ns[1];
 
-                float c = 0.299792f;  // m/ns
+                float c = (float)EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit);  // m per time unit
+
+                // Segment duration, shared by both branches below: the file's
+                // segment length, stretched if the track would otherwise need
+                // more than MaxTrackSegments pieces.
+                double step = trackSegmentLength > 0f ? trackSegmentLength : (endTime > 0f ? endTime / 200.0 : 1.0);
+                if (endTime / step > MaxTrackSegments) step = endTime / (double)MaxTrackSegments;
+                float seg = (float)step;
 
                 Vector3 momentum = new Vector3(px, py, pz);
                 float P = momentum.magnitude;
@@ -486,8 +494,9 @@ namespace VirtueCore.Events
                     float vy = direction.y * c;
                     float vz = direction.z * c;
 
-                    for (float t = 0; t <= endTime; t += trackSegmentLength)
+                    for (int i = 0; i <= MaxTrackSegments && i * step <= endTime; i++)
                     {
+                        float t = (float)(i * step);
                         Vector3 startPosition = new Vector3(
                             vx * t + xo,
                             vy * t + yo,
@@ -495,9 +504,9 @@ namespace VirtueCore.Events
                         );
 
                         Vector3 endPosition = new Vector3(
-                            vx * (t + trackSegmentLength) + xo,
-                            vy * (t + trackSegmentLength) + yo,
-                            vz * (t + trackSegmentLength) + zo
+                            vx * (t + seg) + xo,
+                            vy * (t + seg) + yo,
+                            vz * (t + seg) + zo
                         );
 
                         float posR = Mathf.Sqrt(endPosition.x * endPosition.x + endPosition.y * endPosition.y);
@@ -507,7 +516,7 @@ namespace VirtueCore.Events
                             break;
                         }
 
-                        eventTrackTimes.Add(t + trackSegmentLength + startTime);
+                        eventTrackTimes.Add(t + seg + startTime);
 
                         GameObject segment = new GameObject();
                         LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
@@ -572,10 +581,11 @@ namespace VirtueCore.Events
                         return vertexPos + e1Coeff * e1 + e2Coeff * e2 + vPar * ht * bFieldEffective;
                     }
 
-                    for (float t = 0; t <= endTime; t += trackSegmentLength)
+                    for (int i = 0; i <= MaxTrackSegments && i * step <= endTime; i++)
                     {
+                        float t = (float)(i * step);
                         Vector3 startPosition = HelixPosition(t);
-                        Vector3 endPosition = HelixPosition(t + trackSegmentLength);
+                        Vector3 endPosition = HelixPosition(t + seg);
 
                         float posR = Mathf.Sqrt(endPosition.x * endPosition.x + endPosition.y * endPosition.y);
 
@@ -584,7 +594,7 @@ namespace VirtueCore.Events
                             break;
                         }
 
-                        eventTrackTimes.Add(t + trackSegmentLength + startTime);
+                        eventTrackTimes.Add(t + seg + startTime);
 
                         GameObject segment = new GameObject();
                         LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
@@ -608,9 +618,10 @@ namespace VirtueCore.Events
             return (eventTracks, eventTrackTimes);
         }
 
-        // Most segments one path track may be drawn with, so a tiny
-        // segment_ns over a long time_ns can't make millions of objects.
-        private const int MaxPathTrackSegments = 20000;
+        // Most segments one track (helix, straight or path) may be drawn
+        // with, so a tiny segment time over a long track can't make millions
+        // of objects; the segments are lengthened instead.
+        private const int MaxTrackSegments = 20000;
 
         // A track with a "path": the line the path traces from time_ns[0] to
         // time_ns[1], in segments of segmentNs (also split where a new piece
@@ -623,7 +634,7 @@ namespace VirtueCore.Events
             double span = path.End - path.Start;
             if (span <= 0) return;
             double step = segmentNs > 0f ? segmentNs : span / 200.0;
-            if (span / step > MaxPathTrackSegments) step = span / MaxPathTrackSegments;
+            if (span / step > MaxTrackSegments) step = span / MaxTrackSegments;
 
             var times = new List<double>();
             for (double t = path.Start; t < path.End; t += step) times.Add(t);

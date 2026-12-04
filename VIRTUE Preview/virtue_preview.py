@@ -37,8 +37,8 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
   * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
     out like the Lite UI (800x600 reference canvas, scaled to fit), text wrapped and cut off where VIRTUE
     cuts it. A scene with no title and no body shows no box.
-  * Events are drawn as they stand once fully played (everything shown, beam particles gone); --time NS
-    shows the event at that time after the collision instead (negative times show the incoming beams).
+  * Events are drawn as they stand once fully played (everything shown, beam particles gone); --time T
+    shows the event at that time after the collision instead (in the event file's time_unit) (negative times show the incoming beams).
 """
 import argparse
 import json
@@ -391,13 +391,35 @@ class EventScene:
         self.segments = []   # (start, end, width, rgba)
 
 
-def float32_steps(end, step):
-    """the times `for (float t = 0; t <= end; t += step)` visits."""
-    if step <= 0:
-        return np.zeros(1)
-    n = int(end / step) + 3
-    t = np.concatenate([[0.0], np.cumsum(np.full(n, step, np.float32), dtype=np.float32)]).astype(float)
-    return t[t <= np.float32(end)]
+MAX_TRACK_SEGMENTS = 20000      # EventGeometry.MaxTrackSegments
+TIME_UNIT_NS = {"fs": 1e-6, "ps": 1e-3, "": 1.0, "ns": 1.0, "us": 1e3, "µs": 1e3, "μs": 1e3, "ms": 1e6, "s": 1e9,
+                "min": 60e9, "h": 3600e9, "d": 86400e9, "day": 86400e9, "y": 365.25 * 86400e9,
+                "yr": 365.25 * 86400e9}
+
+
+def ns_per_time_unit(header):
+    """the header's time_unit in ns: every time in an event file (and --time) is in that unit."""
+    return TIME_UNIT_NS.get(str(header.get("time_unit", "ns")).strip(), 1.0)
+
+
+def segment_time(header):
+    """EventHeaderMath.SegmentTime: tracker_settings.segment_time, else segment_ns (both in the file's time unit)."""
+    ts = header.get("tracker_settings") or {}
+    st = ts.get("segment_time", -1.0)
+    return st if st > 0 else ts.get("segment_ns", 0.05)
+
+
+def track_steps(end, seg):
+    """start and end times of a helix/straight track's segments, as EventGeometry.CreateTrackObjects counts them."""
+    step = seg if seg > 0 else (end / 200 if end > 0 else 1.0)
+    if end / step > MAX_TRACK_SEGMENTS:
+        step = end / MAX_TRACK_SEGMENTS
+    n = min(MAX_TRACK_SEGMENTS, int(end / step) + 1) if end >= 0 else 0
+    i = np.arange(n + 1, dtype=float)
+    i = i[i * step <= end][:MAX_TRACK_SEGMENTS + 1]
+    ts = (i * step).astype(np.float32)
+    te = (ts + np.float32(step)).astype(np.float32)
+    return ts.astype(float), te.astype(float)
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -478,7 +500,8 @@ class EventPath:
 
 
 def build_event(header, ev, time=None):
-    """the event's objects, as they stand once played to `time` ns after the collision (None: everything)."""
+    """the event's objects, as they stand once played to `time` (in the file's time_unit) after the collision
+    (None: everything)."""
     units = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(str(header.get("length_unit", "mm")).lower(), 1.0)
     scale = header.get("scale", 1.0)
     tot = units * scale
@@ -529,10 +552,11 @@ def build_event(header, ev, time=None):
     B = ts.get("B_field_T", 0.0)
     bdir = np.array(ts.get("B_field_direction", [0.0, 0.0, 1.0]), float)
     bdir = bdir / np.linalg.norm(bdir) if np.linalg.norm(bdir) > 0 else np.array([0.0, 0.0, 1.0])
-    seg = ts.get("segment_ns", 0.05)
+    seg = segment_time(header)
+    c_light = C_LIGHT * ns_per_time_unit(header)                  # m per time unit
     bound = ts.get("tracker_boundary", [1e5, 1e5, 1e5])
     rmax, zmin, zmax = bound[0] * units, bound[1] * units, bound[2] * units
-    c_unit = 0.299792458 / units                                  # path formulas' c: length unit per ns
+    c_unit = 0.299792458 * ns_per_time_unit(header) / units      # path formulas' c: length unit per time unit
     for k, t in enumerate(ev.get("tracks") or []):
         if "path" in t:                                           # EventGeometry.AddPathTrack
             path = EventPath(t, c_unit, f"track {k}")
@@ -542,7 +566,7 @@ def build_event(header, ev, time=None):
             if span <= 0:
                 continue
             step = seg if seg > 0 else span / 200
-            step = max(step, span / 20000)
+            step = max(step, span / MAX_TRACK_SEGMENTS)
             samples = sorted(set(list(np.arange(path.start, path.end, step)) + [p[0] for p in path.pieces[1:]
                              if path.start < p[0] < path.end] + [path.end]))
             prev = None
@@ -564,10 +588,9 @@ def build_event(header, ev, time=None):
         P = np.linalg.norm(mom)
         v0 = to_unity(t.get("vertex", [0, 0, 0]), units)
         t0, t1 = t.get("duration_ns", [0.0, 100.0])
-        ts_ = float32_steps(t1, seg)
-        te = (ts_.astype(np.float32) + np.float32(seg)).astype(float)
+        ts_, te = track_steps(t1, seg)
         if q == 0 or B == 0 or P == 0:
-            v = mom / P * C_LIGHT if P > 0 else np.zeros(3)
+            v = mom / P * c_light if P > 0 else np.zeros(3)
             pos = lambda tt: v0 + np.outer(tt, v)  # noqa: E731
         else:
             e1 = np.cross([0.0, 1.0, 0.0], bdir)
@@ -575,8 +598,8 @@ def build_event(header, ev, time=None):
                 e1 = np.cross([1.0, 0.0, 0.0], bdir)
             e1 /= np.linalg.norm(e1)
             e2 = np.cross(bdir, e1)
-            w = (q * B / P) * C_LIGHT
-            vpar, a0, b0 = (C_LIGHT * (mom @ x) / P for x in (bdir, e1, e2))
+            w = (q * B / P) * c_light
+            vpar, a0, b0 = (c_light * (mom @ x) / P for x in (bdir, e1, e2))
 
             def pos(tt, w=w, vpar=vpar, a0=a0, b0=b0, e1=e1, e2=e2):
                 sw, cw = np.sin(w * tt), np.cos(w * tt)
@@ -614,7 +637,7 @@ def build_event(header, ev, time=None):
             a0, a1 = b["angle_rad"]
             d = np.array([-math.cos(a1) * math.sin(a0), math.sin(a1), math.cos(a1) * math.cos(a0)])
             d /= np.linalg.norm(d)
-            centre = (to_unity(b.get("ip", [0, 0, 0]), tot) + d * time * C_LIGHT) * scale
+            centre = (to_unity(b.get("ip", [0, 0, 0]), tot) + d * time * C_LIGHT * ns_per_time_unit(header)) * scale
             size = b.get("size", 100.0) * tot
             out.meshes.append(Mesh(SPHERE_V * size + centre, SPHERE_T, b.get("color_rgba", [1, 1, 1, 1]), True,
                                    EVENT_QUEUE))
@@ -1068,7 +1091,7 @@ def main():
     ap.add_argument("--scenes", help="tour scenes to render, e.g. 0,3,5-8 (default: all)")
     ap.add_argument("--event", type=int, default=0, help="event shown without a tour (default 0)")
     ap.add_argument("--time", type=float, default=None,
-                    help="show events as they stand this many ns after the collision, particles included while "
+                    help="show events as they stand this long after the collision, in the event file's time_unit (ns by default), particles included while "
                          "inside their time_ns (default: fully played, every object and no particles)")
     ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
     ap.add_argument("--wireframe", action="store_true",

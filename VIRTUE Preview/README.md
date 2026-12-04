@@ -20,7 +20,7 @@ Options
 - `--width 1920`: image width in pixels
 - `--scenes 0,3,5-8`: render only these tour scenes
 - `--event N`: the event shown when there is no tour (default 0)
-- `--time NS`: show events as they stand NS ns after the collision (negative: before it). Only objects whose time has come are drawn, tracks only as far as they have grown, and particles (header and per-event) only while NS is inside their `time_ns`, at their path's position. Without `--time` the event is shown fully played, like VIRTUE's "Load Event": every hit, block, cluster, jet and whole track, and no particles, since they only exist for their own finite time.
+- `--time T`: show events as they stand T after the collision (negative: before it), in the event file's `time_unit` (ns unless its header says otherwise). Only objects whose time has come are drawn, tracks only as far as they have grown, and particles (header and per-event) only while T is inside their `time_ns`, at their path's position. Without `--time` the event is shown fully played, like VIRTUE's "Load Event": every hit, block, cluster, jet and whole track, and no particles, since they only exist for their own finite time.
 - `--labels`: name tags (VIRTUE's *Show Nametags*)
 - `--wireframe`: outlines of every part, used when there is no tour (VIRTUE's *Show Wireframe*)
 - `--no-text`: leave out the tour text box

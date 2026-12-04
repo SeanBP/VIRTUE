@@ -24,13 +24,12 @@ namespace VirtueCore.Events
             public Vector3 direction;
         }
 
-        private const float SpeedOfLightMPerNs = 0.299792458f;
-
         private readonly List<Item> header = new List<Item>();
         private List<Item>[] perEvent = new List<Item>[0];
         private int shownEvent = -1;
         private float units = 1f;   // metres per file length unit
         private float scale = 1f;   // display scale
+        private float lightSpeed = 0.299792458f;   // metres per file time unit
 
         public bool Any
         {
@@ -44,8 +43,10 @@ namespace VirtueCore.Events
         }
 
         // Clears everything and makes room for numEvents events' particles.
-        public void Reset(int numEvents, float units, float scale)
+        // nsPerTimeUnit: the file's time_unit in ns (times are in that unit).
+        public void Reset(int numEvents, float units, float scale, double nsPerTimeUnit = 1.0)
         {
+            lightSpeed = (float)EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit);
             DestroyAll();
             perEvent = new List<Item>[Math.Max(numEvents, 0)];
             for (int i = 0; i < perEvent.Length; i++)
@@ -102,7 +103,7 @@ namespace VirtueCore.Events
         }
 
         // Shows the header's and event eventIndex's particles at event time t
-        // (ns after the collision; negative before it).
+        // (in the file's time unit after the collision; negative before it).
         public void Animate(int eventIndex, float t)
         {
             if (shownEvent != eventIndex)
@@ -135,7 +136,7 @@ namespace VirtueCore.Events
                 else
                 {
                     visible = t < 0f;
-                    world = item.ip + item.direction * (t * SpeedOfLightMPerNs);
+                    world = item.ip + item.direction * (t * lightSpeed);
                 }
 
                 if (visible)

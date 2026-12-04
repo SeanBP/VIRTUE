@@ -29,9 +29,11 @@ namespace VirtueCore.Events
         public float time_before = -1f;
         public float time_after = -1f;
         public float speed = -1f;
-        // Optional: the unit the HUD clock is shown in: fs, ps, ns (default),
-        // us/µs, ms, s, min, h, day or yr. Display only -- every time in the
-        // file (time_ns, duration_ns, time_before, ...) is still in ns.
+        // Optional: the unit of every time in this file -- time_ns,
+        // duration_ns, path "from" times and formula t, segment_time /
+        // segment_ns, time_before and time_after (the "_ns" names are kept
+        // for older files) -- and of the HUD clock: fs, ps, ns (default),
+        // us/µs, ms, s, min, h, day or yr.
         public string time_unit = "ns";
         // Optional: false hides the HUD clock for this file altogether.
         public bool show_time = true;
@@ -63,6 +65,11 @@ namespace VirtueCore.Events
     {
         public float B_field_T = 0f;
         public float[] tracker_boundary = new float[] { 100000f, 100000f, 100000f };
+        // Time each drawn track segment covers, for helix/straight tracks
+        // and path tracks alike, in the header's time_unit. segment_time
+        // takes precedence; segment_ns is the older name for it. Read it
+        // through EventHeaderMath.SegmentTime.
+        public float segment_time = -1f;
         public float segment_ns = 0.05f;
         public float[] B_field_direction = new float[] { 0f, 0f, 1f };
     }

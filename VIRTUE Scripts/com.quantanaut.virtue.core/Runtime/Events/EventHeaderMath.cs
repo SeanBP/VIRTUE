@@ -31,15 +31,19 @@ namespace VirtueCore.Events
             };
         }
 
-        // Upper limit for time_before / time_after (ns) and speed. Events
-        // used to be capped at 9999 ns; this is only a guard against
-        // nonsense input (about 3000 years), not a real limit.
-        public const float MaxTimeNs = 1e20f;
+        // Upper limit for time_before / time_after (in the file's time unit)
+        // and speed. Events used to be capped at 9999 ns; this is only a
+        // guard against nonsense input, not a real limit.
+        public const float MaxTime = 1e20f;
         public const float MaxSpeed = 1e20f;
 
-        // Nanoseconds per unit of the header's time_unit, which only sets how
-        // the HUD clock is shown: every time in the file stays in ns.
-        // Returns false for an unknown unit.
+        // An event file's times -- every time_ns, duration_ns, path "from"
+        // and formula t, segment_time/segment_ns, time_before, time_after,
+        // and a tour scene's time_before -- are all in its header's
+        // time_unit (ns by default). VIRTUE works in that unit throughout;
+        // only the speed of light needs converting (see SpeedOfLightMPerUnit).
+
+        // Nanoseconds per time unit. Returns false (and 1) for an unknown unit.
         public static bool TryTimeUnitToNs(string unit, out double nsPerUnit)
         {
             switch ((unit ?? "").Trim())
@@ -63,22 +67,45 @@ namespace VirtueCore.Events
             }
         }
 
-        // The HUD clock text for t ns after the collision. ns keeps the old
-        // whole-number display; other units show up to 3 significant
-        // decimals so short events in large units don't sit at "0".
-        public static string FormatTime(double tNs, string unit)
+        public static double NsPerTimeUnit(Header header)
         {
-            if (!TryTimeUnitToNs(unit, out double nsPerUnit)) unit = "ns";
-            string label = string.IsNullOrWhiteSpace(unit) ? "ns" : unit.Trim();
-            if (label == "us") label = "µs";
-            double v = tNs / nsPerUnit;
-            if (nsPerUnit == 1.0)
-                return Math.Round(v).ToString("f0", System.Globalization.CultureInfo.InvariantCulture) + " " + label;
-            double a = Math.Abs(v);
-            string fmt = a >= 100 ? "f0" : a >= 10 ? "f1" : a >= 1 ? "f2" : "0.###";
-            return v.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture) + " " + label;
+            TryTimeUnitToNs(header?.time_unit, out double nsPerUnit);
+            return nsPerUnit;
         }
 
+        // The unit as shown in the UI: "ns" for a missing or unknown one,
+        // "µs" for us.
+        public static string TimeUnitLabel(string unit)
+        {
+            string u = (unit ?? "").Trim();
+            if (u.Length == 0 || !TryTimeUnitToNs(u, out _)) return "ns";
+            return u == "us" || u == "μs" ? "µs" : u;
+        }
+
+        // Speed of light in metres per time unit.
+        public static double SpeedOfLightMPerUnit(double nsPerUnit) => 0.299792458 * nsPerUnit;
+
+        // The HUD clock text for t (in the file's time unit) after the
+        // collision. ns keeps the old whole-number display; other units show
+        // up to 3 decimals so short events in large units don't sit at "0".
+        public static string FormatTime(double t, string unit)
+        {
+            string label = TimeUnitLabel(unit);
+            if (label == "ns")
+                return Math.Round(t).ToString("f0", System.Globalization.CultureInfo.InvariantCulture) + " ns";
+            double a = Math.Abs(t);
+            string fmt = a >= 100 ? "f0" : a >= 10 ? "f1" : a >= 1 ? "f2" : "0.###";
+            return t.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture) + " " + label;
+        }
+
+        // The track segment duration, in the file's time unit:
+        // tracker_settings.segment_time when set (> 0), else segment_ns.
+        public static float SegmentTime(Header header)
+        {
+            TrackerSettings ts = header?.tracker_settings;
+            if (ts == null) return 0.05f;
+            return ts.segment_time > 0f ? ts.segment_time : ts.segment_ns;
+        }
         public static Vector3 NormalizeBField(float[] direction)
         {
             Vector3 bDir = new Vector3(direction[0], direction[1], direction[2]);

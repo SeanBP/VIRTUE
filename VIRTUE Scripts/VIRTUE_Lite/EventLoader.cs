@@ -25,6 +25,9 @@ public class EventLoader : MonoBehaviour
     // and whether it is shown at all.
     private string timeUnit = "ns";
     private bool showTime = true;
+    // ns per unit of that time_unit; every time in the event file (and a
+    // tour scene's time_before) is in it, and so is the event clock here.
+    private double nsPerTimeUnit = 1.0;
     public UnityEngine.UI.Text errorText;
     public UnityEngine.UI.Text EventInfo;
     public UnityEngine.UI.Text Experiment;
@@ -735,7 +738,7 @@ public class EventLoader : MonoBehaviour
 
                 if (eventOk)
                 {
-                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale); }
+                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
@@ -795,13 +798,15 @@ public class EventLoader : MonoBehaviour
         energy_unit = eventDataWrapper.header.energy_unit;
         timeUnit = eventDataWrapper.header.time_unit;
         showTime = eventDataWrapper.header.show_time;
+        nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
+        UpdateTimeUnitLabels();
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
         scale = eventDataWrapper.header.scale;
         string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
         units = EventHeaderMath.LengthUnitToScale(unit);
         totScale = scale * units;
         trackerGeometry = eventDataWrapper.header.tracker_settings.tracker_boundary;
-        trackSegmentLength = eventDataWrapper.header.tracker_settings.segment_ns;
+        trackSegmentLength = EventHeaderMath.SegmentTime(eventDataWrapper.header);
         bFieldDirection = EventHeaderMath.NormalizeBField(eventDataWrapper.header.tracker_settings.B_field_direction);
         eScale = EventHeaderMath.EnergyUnitToScale(energy_unit.ToLowerInvariant());
 
@@ -835,6 +840,16 @@ public class EventLoader : MonoBehaviour
     // header. Any value the file doesn't set (negative) clears its field, so
     // Update()'s per-frame reparse falls through to its own default instead
     // of keeping whatever the previously loaded file set.
+    // The time before/after fields' placeholders name the file's time unit.
+    private void UpdateTimeUnitLabels()
+    {
+        string label = EventHeaderMath.TimeUnitLabel(timeUnit);
+        if (beforeField != null && beforeField.placeholder is UnityEngine.UI.Text before)
+            before.text = "[" + label + "] Before";
+        if (afterField != null && afterField.placeholder is UnityEngine.UI.Text after)
+            after.text = "[" + label + "] After";
+    }
+
     private void ApplyTimingSettings(float timeBefore, float timeAfter, float newSpeed)
     {
         beforeField.text = timeBefore >= 0f ? timeBefore.ToString() : "";
@@ -903,7 +918,7 @@ public class EventLoader : MonoBehaviour
             infoTexts[i] = "";
         }
 
-        particles.Reset(numEvents, units, scale);
+        particles.Reset(numEvents, units, scale, nsPerTimeUnit);
     }
 
     private void ParseEnergyScale(Event_Data eventData, int index)
@@ -981,7 +996,7 @@ public class EventLoader : MonoBehaviour
                 timeBeforeCollision = 0.001f * 15f / totScale;
 
             }
-            if (timeBeforeCollision < 0 || timeBeforeCollision > EventHeaderMath.MaxTimeNs)
+            if (timeBeforeCollision < 0 || timeBeforeCollision > EventHeaderMath.MaxTime)
             {
                 if (!inTour)
                     timeBeforeCollision = 0.001f * 15f / totScale;
@@ -996,7 +1011,7 @@ public class EventLoader : MonoBehaviour
                 timeAfterCollision = 0.001f * 60f / totScale;
 
             }
-            if (timeAfterCollision < 5 || timeAfterCollision > EventHeaderMath.MaxTimeNs)
+            if (timeAfterCollision < 5 || timeAfterCollision > EventHeaderMath.MaxTime)
             {
                 timeAfterCollision = 0.001f * 5f / totScale;
             }

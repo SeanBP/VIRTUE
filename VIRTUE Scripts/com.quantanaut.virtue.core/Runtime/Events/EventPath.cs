@@ -8,18 +8,20 @@ namespace VirtueCore.Events
     // The motion of an event particle, or the line of a path track, as
     // written in an event file:
     //
-    //   "time_ns": [-10, 0],                 // shown from start to end (ns)
+    //   "time_ns": [-10, 0],                 // shown from start to end
     //   "params": { "R": 1500, "w": 0.3 },   // optional named constants
     //   "path": [                            // one piece, or a list of pieces
     //     { "x": "0", "y": "0", "z": "c*t" },
     //     { "from": 0, "x": "R*(1 - cos(w*t))", "y": "R*sin(w*t)", "z": "0.5*c*t" }
     //   ]
     //
-    // x, y, z are formulas of the event time t in ns (see PathExpression), in
+    // x, y, z are formulas of the event time t (see PathExpression), in
     // the file's length unit and the same right-handed coordinates as hits
     // and blocks. Each piece takes over at its "from" time and runs until the
     // next piece's; the first piece starts at time_ns[0] (its "from" may be
-    // left out). c is the speed of light in the file's length unit per ns.
+    // left out). All times are in the file's time_unit (ns by default; the
+    // "_ns" name is kept for older files), and c is the speed of light in
+    // the file's length unit per time unit.
     public sealed class EventPath
     {
         public double Start { get; }
@@ -68,7 +70,7 @@ namespace VirtueCore.Events
 
         // Reads time_ns, params and path from a particle's or track's JSON
         // object (as parsed by MiniJson). c is the speed of light in the
-        // file's length unit per ns. label names the object in error messages
+        // file's length unit per time unit. label names the object in error messages
         // ("event 3, track 12"). Returns null when the object has no "path".
         public static EventPath FromJson(Dictionary<string, object> obj, double c, string label)
         {
@@ -115,7 +117,7 @@ namespace VirtueCore.Events
                 if (piece.TryGetValue("from", out object fromValue))
                 {
                     if (!(fromValue is double f))
-                        throw new FormatException(pieceLabel + ": \"from\" must be a time in ns");
+                        throw new FormatException(pieceLabel + ": \"from\" must be a time (a number)");
                     from[i] = f;
                 }
                 else if (i == 0)
