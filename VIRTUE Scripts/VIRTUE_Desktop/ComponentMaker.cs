@@ -36,6 +36,9 @@ public class ComponentMaker : MonoBehaviour
     private PartLookup partLookup;
     private List<GameObject> lineObjects = new List<GameObject>();
     private List<GameObject> pivots = new List<GameObject>();
+    // The name tags' pivots, which turn to face the camera (the recorder
+    // turns them itself while it renders a recording).
+    public List<GameObject> NameTagPivots => pivots;
     private bool tagsActive = false;
     private float scale = 1.0f;
     private float lineThickness = 0.01f;
