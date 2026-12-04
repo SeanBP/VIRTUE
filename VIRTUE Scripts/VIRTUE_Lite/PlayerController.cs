@@ -287,8 +287,9 @@ public class PlayerController : MonoBehaviour
             float t = Mathf.Clamp01(elapsed / duration);
 
             // Eased (not linear), matching CameraController's focus/rotation
-            // transition, so the move starts and stops gently.
-            player.transform.position = Vector3.Lerp(startPosition, targetPosition, TourMotion.Ease(t));
+            // transition, so the move starts and stops gently; long moves arc
+            // upward (TourMotion.ArcPosition) to clear the beamlines.
+            player.transform.position = TourMotion.ArcPosition(startPosition, targetPosition, TourMotion.Ease(t));
 
             yield return null;
         }
