@@ -15,6 +15,11 @@ namespace VirtueCore.Models
         public static ComponentListWrapper FromJson(string json)
         {
             ComponentListWrapper wrapper = JsonUtility.FromJson<ComponentListWrapper>(json);
+            if (wrapper?.components != null)
+            {
+                for (int i = 0; i < wrapper.components.Length; i++)
+                    if (wrapper.components[i] != null) wrapper.components[i].listPosition = i;
+            }
             if (wrapper?.components == null || json.IndexOf("\"vertices\"", StringComparison.Ordinal) < 0)
                 return wrapper;
 

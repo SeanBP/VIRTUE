@@ -28,6 +28,9 @@ namespace VirtueCore.Models
         // Components that were skipped, one message each, worded for the
         // person who wrote the model file.
         public List<string> Warnings;
+        // Sources[i] is the file entry DetectorParts[i] was built from (for
+        // PartLookup).
+        public List<Components> Sources;
     }
 
     // Pure geometry generation for model/detector components: every method
@@ -750,7 +753,8 @@ namespace VirtueCore.Models
                 LineObjects = new List<GameObject>(),
                 NameTagObjects = new List<GameObject>(),
                 Pivots = new List<GameObject>(),
-                Warnings = new List<string>()
+                Warnings = new List<string>(),
+                Sources = new List<Components>()
             };
 
             int detCount = 0;
@@ -789,7 +793,7 @@ namespace VirtueCore.Models
                         sortedComponents.Count - index,
                         scale, lineThickness, collidersOn);
 
-                    AppendPiece(result, piece);
+                    AppendPiece(result, piece, data);
                     detCount++;
                 }
                 else if (typeLower.Contains("t"))
@@ -824,7 +828,7 @@ namespace VirtueCore.Models
                         sortedComponents.Count - index,
                         scale, lineThickness, collidersOn);
 
-                    AppendPiece(result, piece);
+                    AppendPiece(result, piece, data);
                     detCount++;
                 }
                 else if (typeLower.Contains("b"))
@@ -839,7 +843,7 @@ namespace VirtueCore.Models
                         true,
                         scale, lineThickness, collidersOn);
 
-                    AppendPiece(result, piece);
+                    AppendPiece(result, piece, data);
                     detCount++;
                 }
                 else if (typeLower.Contains("s"))
@@ -853,7 +857,7 @@ namespace VirtueCore.Models
                         sortedComponents.Count - index,
                         scale, lineThickness, collidersOn);
 
-                    AppendPiece(result, piece);
+                    AppendPiece(result, piece, data);
                     detCount++;
                 }
             }
@@ -861,9 +865,10 @@ namespace VirtueCore.Models
             return result;
         }
 
-        private static void AppendPiece(ComponentsBuildResult result, PieceResult piece)
+        private static void AppendPiece(ComponentsBuildResult result, PieceResult piece, Components source)
         {
             result.DetectorParts.Add(piece.Piece);
+            result.Sources.Add(source);
             result.LineObjects.AddRange(piece.Lines);
             if (piece.NameTag.HasValue)
             {

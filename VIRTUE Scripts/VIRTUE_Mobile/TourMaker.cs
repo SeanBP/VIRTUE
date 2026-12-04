@@ -194,7 +194,7 @@ public class TourMaker : MonoBehaviour
         TourFile tour;
         try
         {
-            tour = JsonUtility.FromJson<TourFile>(jsonAsset.text);
+            tour = TourFile.FromJson(jsonAsset.text);
         }
         catch (System.Exception e)
         {

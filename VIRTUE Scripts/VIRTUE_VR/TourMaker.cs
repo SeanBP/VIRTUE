@@ -175,7 +175,7 @@ public class TourMaker : MonoBehaviour
         TourFile tour;
         try
         {
-            tour = JsonUtility.FromJson<TourFile>(File.ReadAllText(path));
+            tour = TourFile.FromJson(File.ReadAllText(path));
         }
         catch (System.Exception e)
         {

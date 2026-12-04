@@ -153,7 +153,7 @@ def tour_look(cam_pos, focus, reference):
 # ----------------------------------------------------------------------------------------------------------
 class Mesh:
     """one renderer: world vertices, triangles (drawn in this order, back faces culled), colour, queue."""
-    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name")
+    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group")
 
     def __init__(self, V, T, rgba, lit, queue, name=""):
         self.V = np.asarray(V, float).reshape(-1, 3)
@@ -165,6 +165,8 @@ class Mesh:
         self.lines = []      # world polylines shown when the part's lines are active
         self.tag = None      # (text pivot, text below pivot?, nearest vertex) for the name tag
         self.name = name
+        self.file_pos = -1   # position in the model file's "components" list (detector parts)
+        self.group = ""      # the part's group label, if any
 
 
 def both_windings(quads):
@@ -302,14 +304,43 @@ def name_tag(local_V, R, pos, queue, euler, name):
     return pivot, from_bottom, near
 
 
+def resolve_parts(refs, parts, legacy_numbers, scene):
+    """indices into parts for a scene's "components" / "lines_active": numbers are positions in the model
+    file's "components" list, strings are group labels (every part carrying that group, any case)."""
+    if refs is None:
+        return set()
+    if not isinstance(refs, list):
+        refs = [refs]
+    by_pos = {p.file_pos: i for i, p in enumerate(parts)}
+    out = set()
+    for r in refs:
+        if isinstance(r, bool):
+            continue
+        if isinstance(r, (int, float)):
+            n = int(round(r))
+            if legacy_numbers:
+                if 0 <= n < len(parts):
+                    out.add(n)
+            elif n in by_pos:
+                out.add(by_pos[n])
+        elif isinstance(r, str) and r.strip():
+            label = r.strip().lower()
+            hits = {i for i, p in enumerate(parts) if p.group.lower() == label}
+            if not hits:
+                print(f"  warning: scene {scene} names group {r.strip()!r}, which no part has")
+            out |= hits
+    return out
+
+
 def build_model(model):
-    """the model's parts in VIRTUE's order (the tour's component numbers index this list)."""
+    """the model's parts in VIRTUE's render order; each keeps its position in the file's "components" list
+    (file_pos, what a tour's numbers mean) and its group label."""
     h = model.get("header", {})
     s = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(h.get("length_unit", "m"), 1.0) * h.get("scale", 1.0)
-    comps = sorted(model.get("components", []), key=lambda c: c.get("index", -1) if c.get("index", -1) != -1
-                   else sys.maxsize)
+    comps = sorted(enumerate(model.get("components", [])),
+                   key=lambda pc: pc[1].get("index", -1) if pc[1].get("index", -1) != -1 else sys.maxsize)
     count, built, parts = len(comps), 0, []
-    for c in comps:
+    for file_pos, c in comps:
         typ = str(c.get("type", "")).lower()
         idx = c.get("index", -1)
         queue = count - (built if idx == -1 else idx)
@@ -342,6 +373,7 @@ def build_model(model):
             continue
         part = Mesh((R @ LV.T).T + pos if len(LV) else LV, T, rgba, lit, rq, name)
         part.lines = [(R @ l.T).T + pos for l in lines]
+        part.file_pos, part.group = file_pos, str(c.get("group", "") or "").strip()
         if name and len(tag_V):
             part.tag = name_tag(tag_V, R, pos, queue, euler, name)
         parts.append(part)
@@ -1098,6 +1130,8 @@ def main():
     # tour cameras are right-handed file coordinates like the model and events (x mirrored into Unity's world),
     # except in tours before 3.3.0, which gave them in Unity's own coordinates (TourHeader.UsesUnityCoordinates)
     unity_coords = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2")
+    # before 3.3.0 a part number was its place after sorting by render index, not its place in the file
+    legacy_numbers = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2", "3.2.3")
 
     def tour_point(v, default):
         if not isinstance(v, list) or len(v) < 3:
@@ -1119,8 +1153,8 @@ def main():
         if ms.get("all_components"):
             vis = list(range(len(parts)))
         else:
-            vis = sorted({i for i in ms.get("components") or [] if 0 <= i < len(parts)})
-        lines_on = set(ms.get("lines_active") or [])
+            vis = sorted(resolve_parts(ms.get("components"), parts, legacy_numbers, k))
+        lines_on = resolve_parts(ms.get("lines_active"), parts, legacy_numbers, k)
         evi = (sc.get("event_settings") or {}).get("index", -1)
         if evi not in cache:
             cache = {evi: event_scene(evi)}

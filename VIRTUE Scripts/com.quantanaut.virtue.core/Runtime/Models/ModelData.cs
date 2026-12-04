@@ -34,8 +34,16 @@ namespace VirtueCore.Models
     public class Components
     {
         public string type;
+        // Render order only (lower draws later, i.e. on top). Parts may share
+        // a value. Tours don't use it: see listPosition and group.
         public int index = -1;
         public string name = "";
+        // Optional label a tour can use to show or outline every part that
+        // carries it, instead of listing the parts by number. Never shown.
+        public string group = "";
+        // This entry's position in the file's "components" list, from 0 --
+        // what a tour's numbers refer to. Set by ModelFile.FromJson.
+        [System.NonSerialized] public int listPosition = -1;
         public int sides;
         public float[] position = new float[] { 0f, 0f, 0f };
         public Radii radii;
@@ -54,6 +62,73 @@ namespace VirtueCore.Models
         // JsonUtility can't read nested arrays, so this is filled in by
         // ModelFile.FromJson rather than by JsonUtility itself.
         [System.NonSerialized] public float[][] vertices;
+    }
+
+    // Turns a tour scene's part references into built parts (indices into the
+    // ComponentMaker's detectorParts). A number is the part's position in
+    // the model file's "components" list, from 0; a string is a group label
+    // and stands for every part carrying it (case-insensitive). Tours older
+    // than 3.3.0 (legacyNumbering) meant the part's place after sorting by
+    // render index, which is simply its detectorParts index.
+    public sealed class PartLookup
+    {
+        private readonly int[] byListPosition;
+        private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>> byGroup =
+            new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>>(System.StringComparer.OrdinalIgnoreCase);
+        private readonly int partCount;
+
+        public PartLookup(System.Collections.Generic.IList<Components> builtSources, int componentCount)
+        {
+            partCount = builtSources.Count;
+            byListPosition = new int[System.Math.Max(componentCount, 0)];
+            for (int i = 0; i < byListPosition.Length; i++) byListPosition[i] = -1;
+
+            for (int part = 0; part < builtSources.Count; part++)
+            {
+                Components c = builtSources[part];
+                if (c == null) continue;
+                if (c.listPosition >= 0 && c.listPosition < byListPosition.Length)
+                    byListPosition[c.listPosition] = part;
+                string label = c.group == null ? "" : c.group.Trim();
+                if (label.Length == 0) continue;
+                if (!byGroup.TryGetValue(label, out var parts))
+                    byGroup[label] = parts = new System.Collections.Generic.List<int>();
+                parts.Add(part);
+            }
+        }
+
+        // Adds the parts that numbers and groups name to `into`. Labels that
+        // match no part go to unknownGroups (if given). A null lookup (a
+        // model that isn't a JSON model) takes numbers as part indices.
+        public static void ResolveInto(PartLookup lookup,
+                                       System.Collections.Generic.IEnumerable<int> numbers,
+                                       System.Collections.Generic.IEnumerable<string> groups,
+                                       bool legacyNumbering,
+                                       System.Collections.Generic.HashSet<int> into,
+                                       System.Collections.Generic.List<string> unknownGroups = null)
+        {
+            if (numbers != null)
+            {
+                foreach (int n in numbers)
+                {
+                    if (lookup == null || legacyNumbering)
+                        into.Add(n);
+                    else if (n >= 0 && n < lookup.byListPosition.Length && lookup.byListPosition[n] >= 0)
+                        into.Add(lookup.byListPosition[n]);
+                }
+            }
+
+            if (groups == null) return;
+            foreach (string g in groups)
+            {
+                string label = g == null ? "" : g.Trim();
+                if (label.Length == 0) continue;
+                if (lookup != null && lookup.byGroup.TryGetValue(label, out var parts))
+                    into.UnionWith(parts);
+                else
+                    unknownGroups?.Add(label);
+            }
+        }
     }
 
     [System.Serializable]

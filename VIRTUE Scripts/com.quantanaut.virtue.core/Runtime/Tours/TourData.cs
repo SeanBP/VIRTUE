@@ -15,6 +15,12 @@ namespace VirtueCore.Tours
         // tours are still read as they were written.
         public bool UsesUnityCoordinates =>
             version == "3.2.0" || version == "3.2.1" || version == "3.2.2";
+
+        // Tours before 3.3.0 numbered parts by their place after sorting by
+        // render index; from 3.3.0 a number is the part's position in the
+        // model file's "components" list (see ModelSettings).
+        public bool NumbersAreSortedPositions =>
+            version == "3.2.0" || version == "3.2.1" || version == "3.2.2" || version == "3.2.3";
     }
 
     [System.Serializable]
@@ -83,8 +89,20 @@ namespace VirtueCore.Tours
     public class ModelSettings
     {
         public bool all_components = false;
-        public List<int> components = new List<int>();
-        public List<int> lines_active = new List<int>();
+
+        // "components" and "lines_active" mix numbers and strings, which
+        // JsonUtility can't read, so TourFile.FromJson fills these in:
+        // numbers are positions in the model file's "components" list (from
+        // 0), strings are group labels. See VirtueCore.Models.PartLookup.
+        [System.NonSerialized] public List<int> components = new List<int>();
+        [System.NonSerialized] public List<string> component_groups = new List<string>();
+        [System.NonSerialized] public List<int> lines_active = new List<int>();
+        [System.NonSerialized] public List<string> line_groups = new List<string>();
+        // Tours before 3.3.0: numbers count parts after sorting by render
+        // index instead of in file order.
+        [System.NonSerialized] public bool legacyNumbering;
+
+        public bool HasComponents => components.Count > 0 || component_groups.Count > 0;
     }
 
     [System.Serializable]
@@ -101,5 +119,62 @@ namespace VirtueCore.Tours
     {
         public TourHeader header;
         public List<TourScene> scenes;
+
+        // Reads a tour: JsonUtility for everything it can, then MiniJson for
+        // each scene's "components" / "lines_active", whose entries may be
+        // numbers or group labels (or a single label instead of a list).
+        public static TourFile FromJson(string json)
+        {
+            TourFile tour = UnityEngine.JsonUtility.FromJson<TourFile>(json);
+            if (tour?.scenes == null) return tour;
+
+            bool legacy = tour.header != null && tour.header.NumbersAreSortedPositions;
+            List<object> rawScenes = null;
+            if (VirtueCore.Shared.MiniJson.Parse(json) is Dictionary<string, object> root &&
+                root.TryGetValue("scenes", out object scenesValue))
+                rawScenes = scenesValue as List<object>;
+
+            for (int i = 0; i < tour.scenes.Count; i++)
+            {
+                TourScene scene = tour.scenes[i];
+                if (scene == null) continue;
+                if (scene.model_settings == null) scene.model_settings = new ModelSettings();
+                ModelSettings ms = scene.model_settings;
+                ms.legacyNumbering = legacy;
+
+                if (rawScenes != null && i < rawScenes.Count &&
+                    rawScenes[i] is Dictionary<string, object> rawScene &&
+                    rawScene.TryGetValue("model_settings", out object msValue) &&
+                    msValue is Dictionary<string, object> rawModel)
+                {
+                    ReadPartRefs(rawModel, "components", ms.components, ms.component_groups);
+                    ReadPartRefs(rawModel, "lines_active", ms.lines_active, ms.line_groups);
+                }
+            }
+            return tour;
+        }
+
+        private static void ReadPartRefs(Dictionary<string, object> model, string key, List<int> numbers, List<string> groups)
+        {
+            numbers.Clear();
+            groups.Clear();
+            if (!model.TryGetValue(key, out object value) || value == null) return;
+            if (value is List<object> list)
+            {
+                foreach (object item in list) AddPartRef(item, numbers, groups);
+            }
+            else
+            {
+                AddPartRef(value, numbers, groups);
+            }
+        }
+
+        private static void AddPartRef(object item, List<int> numbers, List<string> groups)
+        {
+            if (item is double d)
+                numbers.Add((int)System.Math.Round(d));
+            else if (item is string s && s.Trim().Length > 0)
+                groups.Add(s.Trim());
+        }
     }
 }

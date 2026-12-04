@@ -31,6 +31,9 @@ public class ComponentMaker : MonoBehaviour
     private string fileContents;
     private List<GameObject> nameTagObjects = new List<GameObject>();  // Stores references to name tags
     public List<GameObject> detectorParts = new List<GameObject>();
+    // Maps a tour's part numbers and group labels to detectorParts (JSON
+    // models only; null otherwise).
+    private PartLookup partLookup;
     private List<GameObject> lineObjects = new List<GameObject>();
     private List<GameObject> pivots = new List<GameObject>();
     private bool tagsActive = false;
@@ -337,13 +340,22 @@ public class ComponentMaker : MonoBehaviour
 
         bool activateAll = modelSettings.all_components;
 
-        HashSet<int> lineActiveSet = modelSettings.lines_active != null
-            ? new HashSet<int>(modelSettings.lines_active)
-            : new HashSet<int>();
+        // Numbers are positions in the model file's components list, strings
+        // are group labels (see PartLookup).
+        var unknownGroups = new List<string>();
+        HashSet<int> lineActiveSet = new HashSet<int>();
+        PartLookup.ResolveInto(partLookup, modelSettings.lines_active, modelSettings.line_groups,
+                               modelSettings.legacyNumbering, lineActiveSet, unknownGroups);
 
         HashSet<int> selected = null;
-        if (!activateAll && modelSettings.components != null && modelSettings.components.Count > 0)
-            selected = new HashSet<int>(modelSettings.components);
+        if (!activateAll && modelSettings.HasComponents)
+        {
+            selected = new HashSet<int>();
+            PartLookup.ResolveInto(partLookup, modelSettings.components, modelSettings.component_groups,
+                                   modelSettings.legacyNumbering, selected, unknownGroups);
+        }
+        if (unknownGroups.Count > 0)
+            UnityEngine.Debug.LogWarning("Tour scene names groups the model doesn't have: " + string.Join(", ", unknownGroups));
 
         // Where each part (and its lines) should end up.
         int count = detectorParts.Count;
@@ -703,6 +715,7 @@ public class ComponentMaker : MonoBehaviour
 
         // Clear and destroy any detector components
         detectorParts = new List<GameObject>();
+        partLookup = null;
         lineObjects = new List<GameObject>();
         pivots = new List<GameObject>();
         for (int i = 0; i < components.Length; i++)
@@ -788,6 +801,7 @@ public class ComponentMaker : MonoBehaviour
                         .ToList();
 
                     ComponentsBuildResult buildResult = ModelGeometry.BuildComponents(sortedComponents, scale, lineThickness, collidersOn);
+                    partLookup = new PartLookup(buildResult.Sources, componentListWrapper.components.Length);
                     // Components the file described but that couldn't be built (e.g. a
                     // hexahedron without 8 valid vertices) -- shown so the file's author
                     // sees them; Escape or a click clears the message.
