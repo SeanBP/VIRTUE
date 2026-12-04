@@ -345,6 +345,7 @@ public class TourMaker : MonoBehaviour
             yield break;
 
         tourMenu.SetActive(true);
+        TextHidden = false;
         tourText.SetActive(true);
         currentSceneIndex = 0;
 
@@ -387,8 +388,19 @@ public class TourMaker : MonoBehaviour
         titleText.text = title;
         bodyText.text = body;
 
-        bool hasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
-        tourText.SetActive(hasText);
+        sceneHasText = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body);
+        tourText.SetActive(sceneHasText && !TextHidden);
+    }
+
+    // Hidden by the user (H) for a clear view; stays hidden from scene to
+    // scene until shown again or a new tour starts.
+    public bool TextHidden { get; private set; }
+    private bool sceneHasText;
+
+    public void SetTextHidden(bool hidden)
+    {
+        TextHidden = hidden;
+        if (TourActive) tourText.SetActive(sceneHasText && !hidden);
     }
 
     // Moves (or teleports) the camera to the scene, then starts its event:

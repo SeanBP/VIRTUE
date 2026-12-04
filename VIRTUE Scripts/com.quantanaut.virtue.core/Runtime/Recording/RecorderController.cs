@@ -74,6 +74,11 @@ namespace VirtueCore.Recording
         private Text recordLabel, statusText, overlayText;
         private readonly Dictionary<Selectable, bool> lockedControls = new Dictionary<Selectable, bool>();
 
+        // The logo setting at the start of the recording and each time L
+        // changed it, as (seconds into the recording, on), so the video
+        // follows it.
+        private readonly List<KeyValuePair<float, bool>> logoChanges = new List<KeyValuePair<float, bool>>();
+
         public bool PanelOpen => panel != null && panel.activeSelf;
         public bool Busy => state != State.Idle;
 
@@ -129,7 +134,21 @@ namespace VirtueCore.Recording
         private void ToggleLogo()
         {
             capture.ShowLogo = !capture.ShowLogo;
+            if (state == State.Recording)
+                logoChanges.Add(new KeyValuePair<float, bool>(recorder.Elapsed, capture.ShowLogo));
             ShowMenuLogos();
+        }
+
+        // Whether the logo was on t seconds into the recording.
+        private bool LogoAt(float t)
+        {
+            bool on = logoChanges.Count > 0 && logoChanges[0].Value;
+            foreach (KeyValuePair<float, bool> change in logoChanges)
+            {
+                if (change.Key > t) break;
+                on = change.Value;
+            }
+            return on;
         }
 
         private void ShowMenuLogos()
@@ -221,6 +240,8 @@ namespace VirtueCore.Recording
                 SetStatus("Recording couldn't start: " + ex.Message, true);
                 return;
             }
+            logoChanges.Clear();
+            logoChanges.Add(new KeyValuePair<float, bool>(0f, capture.ShowLogo));
             state = State.Recording;
             LockControls();
             SetRecordLabel();
@@ -268,6 +289,7 @@ namespace VirtueCore.Recording
             string error = null;
             int total = Mathf.Max(1, Mathf.FloorToInt(recorder.Duration * Fps) + 1);
             bool replaying = false;
+            bool liveLogo = capture.ShowLogo;
 
             try
             {
@@ -288,7 +310,9 @@ namespace VirtueCore.Recording
                 {
                     try
                     {
-                        recorder.ReplayTo(k / (float)Fps);
+                        float t = k / (float)Fps;
+                        recorder.ReplayTo(t);
+                        capture.ShowLogo = LogoAt(t);
                         FaceBillboards();
                         sink.Write(capture.Render(config.camera));
                     }
@@ -305,6 +329,7 @@ namespace VirtueCore.Recording
             finally
             {
                 if (replaying) recorder.EndReplay();
+                capture.ShowLogo = liveLogo;
                 hudLayer.Detach();
                 RecordingHooks.Rendering = false;
                 Time.timeScale = previousTimeScale;
