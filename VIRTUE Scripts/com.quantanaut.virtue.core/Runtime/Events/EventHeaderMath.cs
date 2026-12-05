@@ -37,7 +37,8 @@ namespace VirtueCore.Events
         public const float MaxTime = 1e20f;
         public const float MaxSpeed = 1e20f;
 
-        // An event file's times -- every time_ns, duration_ns, path "from"
+        // An event file's times -- every "time" (or its older names time_ns
+        // and duration_ns), path "from"
         // and formula t, segment_time/segment_ns, time_before, time_after,
         // and a tour scene's time_before -- are all in its header's
         // time_unit (ns by default). VIRTUE works in that unit throughout;

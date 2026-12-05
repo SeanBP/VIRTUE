@@ -29,10 +29,10 @@ namespace VirtueCore.Events
         public float time_before = -1f;
         public float time_after = -1f;
         public float speed = -1f;
-        // Optional: the unit of every time in this file -- time_ns,
-        // duration_ns, path "from" times and formula t, segment_time /
-        // segment_ns, time_before and time_after (the "_ns" names are kept
-        // for older files) -- and of the HUD clock: fs, ps, ns (default),
+        // Optional: the unit of every time in this file -- every "time"
+        // (or its older names time_ns and duration_ns), path "from" times
+        // and formula t, segment_time / segment_ns, time_before and
+        // time_after -- and of the HUD clock: fs, ps, ns (default),
         // us/µs, ms, s, min, h, day or yr.
         public string time_unit = "ns";
         // Optional: false hides the HUD clock for this file altogether.
@@ -45,7 +45,7 @@ namespace VirtueCore.Events
 
     // A sphere moving along a path: in the header's "particles" (shown with
     // every event, e.g. the incoming beams) or in an event's own "particles".
-    // It has "time_ns": [start, end], optional "params" and a "path" (see
+    // It has "time": [start, end], optional "params" and a "path" (see
     // EventPath), all read by EventFile.FromJson into `path`.
     //
     // Older header particles have no path: ip and angle_rad instead, moving
@@ -85,6 +85,9 @@ namespace VirtueCore.Events
     public class Hits
     {
         public float[] position;
+        // When it shows, in the header's time_unit ("time"; "time_ns" is its
+        // older name). EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
         public float time_ns = 0f;
         public float size;
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
@@ -96,13 +99,16 @@ namespace VirtueCore.Events
         public float[] position;
         public float granularity;
         public float length;
+        // When it shows, in the header's time_unit ("time"; "time_ns" is its
+        // older name). EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
         public float time_ns = 0f;
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
     }
 
-    // Either a helix from qOverP, angle_rad, vertex and duration_ns in the
+    // Either a helix from qOverP, angle_rad, vertex and time in the
     // header's B field, or -- when the track has a "path" -- the line traced
-    // by that path over its "time_ns": [start, end] (see EventPath, read by
+    // by that path over its "time": [start, end] (see EventPath, read by
     // EventFile.FromJson into `path`).
     [System.Serializable]
     public class Tracks
@@ -111,6 +117,10 @@ namespace VirtueCore.Events
         public float qOverP = 0f;
         public float[] angle_rad;
         public float[] vertex = new float[] { 0f, 0f, 0f };
+        // [start, end] of a helix track, in the header's time_unit: "time"
+        // ("duration_ns" is its older name; EventFile.FromJson copies time
+        // into duration_ns). A path track's own "time" is read by EventPath.
+        public float[] time;
         public float[] duration_ns = new float[] { 0f, 100f };
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
         // Optional: line width in the file's length unit (scaled like
@@ -124,6 +134,9 @@ namespace VirtueCore.Events
     {
         public float length = 100f;
         public float R_rad;
+        // When it shows, in the header's time_unit ("time"; "time_ns" is its
+        // older name). EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
         public float time_ns = 0f;
         public float[] angle_rad;
         public float[] vertex = new float[] { 0f, 0f, 0f };
@@ -136,6 +149,9 @@ namespace VirtueCore.Events
         public float[] position = new float[] { 0f, 0f, 0f };
         public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
         public float[] size = new float[] { 1f, 1f, 1f };
+        // When it shows, in the header's time_unit ("time"; "time_ns" is its
+        // older name). EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
         public float time_ns = 0f;
         public float[] color_rgba = new float[] { 0.5f, 0.5f, 0.5f, 0.5f };
     }
@@ -149,6 +165,9 @@ namespace VirtueCore.Events
     {
         public float[] position = new float[] { 0f, 0f, 0f };
         public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
+        // When it shows, in the header's time_unit ("time"; "time_ns" is its
+        // older name). EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
         public float time_ns = 0f;
         public float[] color_rgba = new float[] { 0.5f, 0.5f, 0.5f, 0.5f };
         // Nested array -- JsonUtility can't read it, so EventFile.FromJson

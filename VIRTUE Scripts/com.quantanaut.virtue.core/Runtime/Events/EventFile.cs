@@ -14,16 +14,37 @@ namespace VirtueCore.Events
         // Parses an event JSON file. JsonUtility reads everything it can; what
         // it can't is then read with MiniJson and copied onto the matching
         // objects: a hexahedron's nested "vertices" array, and the "path" of a
-        // particle or track (with its time_ns and params, compiled into an
+        // particle or track (with its time and params, compiled into an
         // EventPath). The second pass only runs when the file actually has
         // hexahedrons or paths, so files without them (including large
         // hit-only files) cost nothing extra. A malformed path throws
         // FormatException naming the object and the problem.
+        // "time" (in the file's time_unit) is the name for every time;
+        // time_ns and duration_ns are its older names and are what the rest of
+        // VIRTUE reads, so a "time" given is copied onto them.
+        private static void UseTimeNames(EventDataWrapper wrapper)
+        {
+            if (wrapper.events == null) return;
+            foreach (EventData e in wrapper.events)
+            {
+                if (e == null) continue;
+                if (e.hits != null) foreach (Hits o in e.hits) if (o != null && !float.IsNaN(o.time)) o.time_ns = o.time;
+                if (e.clusters != null) foreach (Clusters o in e.clusters) if (o != null && !float.IsNaN(o.time)) o.time_ns = o.time;
+                if (e.jets != null) foreach (Jets o in e.jets) if (o != null && !float.IsNaN(o.time)) o.time_ns = o.time;
+                if (e.blocks != null) foreach (Blocks o in e.blocks) if (o != null && !float.IsNaN(o.time)) o.time_ns = o.time;
+                if (e.hexahedrons != null) foreach (Hexahedrons o in e.hexahedrons) if (o != null && !float.IsNaN(o.time)) o.time_ns = o.time;
+                if (e.tracks != null)
+                    foreach (Tracks o in e.tracks)
+                        if (o != null && o.time != null && o.time.Length >= 2) o.duration_ns = new[] { o.time[0], o.time[1] };
+            }
+        }
+
         public static EventDataWrapper FromJson(string json)
         {
             EventDataWrapper wrapper = JsonUtility.FromJson<EventDataWrapper>(json);
             if (wrapper == null)
                 return wrapper;
+            UseTimeNames(wrapper);
 
             bool hasHexahedrons = json.IndexOf("\"hexahedrons\"", StringComparison.Ordinal) >= 0;
             bool hasPaths = json.IndexOf("\"path\"", StringComparison.Ordinal) >= 0;

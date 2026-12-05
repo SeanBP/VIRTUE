@@ -226,7 +226,7 @@ namespace VirtueCore.Events
         }
 
         // An event's blocks followed by its hexahedrons. Both are solid
-        // shapes shown at their time_ns, so hexahedrons share the block
+        // shapes shown at their time, so hexahedrons share the block
         // arrays (and so all of their timing, show/hide and clearing).
         public static (GameObject[], float[]) CreateBlockObjects(EventData evt, float totScale, Func<float[], Material> makeMaterial)
         {
@@ -411,7 +411,7 @@ namespace VirtueCore.Events
             float headerBField,
             Vector3 bFieldDirection,
             double eScale,
-            double nsPerTimeUnit = 1.0)   // the file's time_unit: duration_ns and trackSegmentLength are in it
+            double nsPerTimeUnit = 1.0)   // the file's time_unit: track times and trackSegmentLength are in it
         {
             tracks ??= new List<Tracks>();
             int trackSize = tracks.Count;
@@ -623,8 +623,8 @@ namespace VirtueCore.Events
         // of objects; the segments are lengthened instead.
         private const int MaxTrackSegments = 20000;
 
-        // A track with a "path": the line the path traces from time_ns[0] to
-        // time_ns[1], in segments of segmentNs (also split where a new piece
+        // A track with a "path": the line the path traces from time[0] to
+        // time[1], in segments of segmentNs (also split where a new piece
         // takes over, so corners stay sharp). Each segment appears at its end
         // time, as a helix track's do. No tracker boundary: the path's own
         // time range sets where it ends.

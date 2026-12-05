@@ -8,7 +8,7 @@ namespace VirtueCore.Events
     // The motion of an event particle, or the line of a path track, as
     // written in an event file:
     //
-    //   "time_ns": [-10, 0],                 // shown from start to end
+    //   "time": [-10, 0],                    // shown from start to end
     //   "params": { "R": 1500, "w": 0.3 },   // optional named constants
     //   "path": [                            // one piece, or a list of pieces
     //     { "x": "0", "y": "0", "z": "c*t" },
@@ -18,10 +18,10 @@ namespace VirtueCore.Events
     // x, y, z are formulas of the event time t (see PathExpression), in
     // the file's length unit and the same right-handed coordinates as hits
     // and blocks. Each piece takes over at its "from" time and runs until the
-    // next piece's; the first piece starts at time_ns[0] (its "from" may be
-    // left out). All times are in the file's time_unit (ns by default; the
-    // "_ns" name is kept for older files), and c is the speed of light in
-    // the file's length unit per time unit.
+    // next piece's; the first piece starts at time[0] (its "from" may be
+    // left out). All times are in the file's time_unit (ns by default;
+    // "time_ns" is still read as an older name for "time"), and c is the
+    // speed of light in the file's length unit per time unit.
     public sealed class EventPath
     {
         public double Start { get; }
@@ -68,7 +68,7 @@ namespace VirtueCore.Events
 
         private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
-        // Reads time_ns, params and path from a particle's or track's JSON
+        // Reads time, params and path from a particle's or track's JSON
         // object (as parsed by MiniJson). c is the speed of light in the
         // file's length unit per time unit. label names the object in error messages
         // ("event 3, track 12"). Returns null when the object has no "path".
@@ -77,12 +77,13 @@ namespace VirtueCore.Events
             if (obj == null || !obj.TryGetValue("path", out object pathValue))
                 return null;
 
-            if (!obj.TryGetValue("time_ns", out object timeValue) ||
+            // "time", or its older name "time_ns".
+            if ((!obj.TryGetValue("time", out object timeValue) && !obj.TryGetValue("time_ns", out timeValue)) ||
                 !(timeValue is List<object> time) || time.Count != 2 ||
                 !(time[0] is double start) || !(time[1] is double end))
-                throw new FormatException(label + ": a path needs \"time_ns\": [start, end]");
+                throw new FormatException(label + ": a path needs \"time\": [start, end]");
             if (end < start)
-                throw new FormatException(label + ": time_ns ends before it starts");
+                throw new FormatException(label + ": its time ends before it starts");
 
             var constants = new Dictionary<string, double> { { "c", c } };
             if (obj.TryGetValue("params", out object paramsValue) && paramsValue != null)

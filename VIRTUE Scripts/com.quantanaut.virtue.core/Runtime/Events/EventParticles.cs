@@ -9,7 +9,7 @@ namespace VirtueCore.Events
     // whose time has come for the current event time; everything else stays
     // hidden.
     //
-    // A particle with a path is shown from time_ns[0] to time_ns[1] at its
+    // A particle with a path is shown from time[0] to time[1] at its
     // path's position. An older header particle without one (ip, angle_rad)
     // moves in a straight line at the speed of light and reaches ip at t = 0,
     // shown only before the collision, as before.
@@ -81,8 +81,10 @@ namespace VirtueCore.Events
                     var item = new Item { path = p.path };
                     if (p.path == null)
                     {
+                        if (!allowOlder && p.angle_rad != null && p.angle_rad.Length >= 2)
+                            throw new FormatException(label + " " + j + ": needs a \"path\" and \"time\": [start, end] (ip and angle_rad only work for header particles)");
                         if (!allowOlder || p.angle_rad == null || p.angle_rad.Length < 2)
-                            throw new FormatException(label + " " + j + ": needs \"time_ns\" and a \"path\"");
+                            throw new FormatException(label + " " + j + ": needs a \"path\" and \"time\": [start, end]");
                         float[] ip = p.ip != null && p.ip.Length >= 3 ? p.ip : new float[] { 0f, 0f, 0f };
                         item.ip = new Vector3(-ip[0], ip[1], ip[2]) * units;
                         float a = p.angle_rad[0], b = p.angle_rad[1];

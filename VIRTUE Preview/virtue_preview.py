@@ -469,12 +469,12 @@ def compile_formula(text, names, label):
 
 
 class EventPath:
-    """an object's time_ns, params and path pieces; position(t) in file coordinates (or None)."""
+    """an object's time, params and path pieces; position(t) in file coordinates (or None)."""
 
     def __init__(self, obj, c, label):
-        tr = obj.get("time_ns")
+        tr = obj.get("time", obj.get("time_ns"))   # "time_ns": the older name
         if not (isinstance(tr, list) and len(tr) == 2):
-            raise ValueError(f"{label}: a path needs \"time_ns\": [start, end]")
+            raise ValueError(f"{label}: a path needs \"time\": [start, end]")
         self.start, self.end = float(tr[0]), float(tr[1])
         names = {"pi": math.pi, "e": math.e, "c": c}
         names.update({k: float(v) for k, v in (obj.get("params") or {}).items()})
@@ -511,31 +511,31 @@ def build_event(header, ev, time=None):
     out = EventScene()
 
     for h in ev.get("hits") or []:
-        if shown(h.get("time_ns", 0.0)):
+        if shown(h.get("time", h.get("time_ns", 0.0))):
             out.hits.append((to_unity(h["position"], tot), h.get("size", 0.0) * tot / 2,
                              h.get("color_rgba", [1, 1, 1, 1])))
     for b in ev.get("blocks") or []:
-        if shown(b.get("time_ns", 0.0)):
+        if shown(b.get("time", b.get("time_ns", 0.0))):
             R = file_rotation(b.get("euler_angles_deg"))
             size = np.array(b.get("size", [1, 1, 1]), float) * tot
             V = (R @ (CUBE_V * size).T).T + to_unity(b.get("position", [0, 0, 0]), tot)
             out.meshes.append(Mesh(V, CUBE_T, b.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), True, EVENT_QUEUE))
     for x in ev.get("hexahedrons") or []:
         vs = x.get("vertices")
-        if shown(x.get("time_ns", 0.0)) and isinstance(vs, list) and len(vs) == 8:
+        if shown(x.get("time", x.get("time_ns", 0.0))) and isinstance(vs, list) and len(vs) == 8:
             R = file_rotation(x.get("euler_angles_deg"))
             LV = np.array([(-v[0] * tot, v[1] * tot, v[2] * tot) for v in vs], float)
             V = (R @ LV.T).T + to_unity(x.get("position", [0, 0, 0]), tot)
             out.meshes.append(Mesh(V, HEXA_TRIS, x.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), False, EVENT_QUEUE))
     for c in ev.get("clusters") or []:
-        if shown(c.get("time_ns", 0.0)):
+        if shown(c.get("time", c.get("time_ns", 0.0))):
             p = to_unity(c["position"], tot)
             d = p / np.linalg.norm(p) if np.linalg.norm(p) > 0 else np.array([0.0, 0.0, 1.0])
             L, g = c.get("length", 0.0) * tot, c.get("granularity", 0.0) * tot
             V = (look_rotation(d) @ (CUBE_V * [g, g, L]).T).T + p + d * L / 2
             out.meshes.append(Mesh(V, CUBE_T, c.get("color_rgba", [1, 1, 1, 1]), True, EVENT_QUEUE))
     for j in ev.get("jets") or []:
-        if shown(j.get("time_ns", 0.0)):
+        if shown(j.get("time", j.get("time_ns", 0.0))):
             th, ph = j["angle_rad"]
             L = j.get("length", 100.0) * tot
             r = L * math.tan(j.get("R_rad", 0.0) / 2)
@@ -587,7 +587,7 @@ def build_event(header, ev, time=None):
         mom = np.array([-p * math.sin(th) * math.cos(ph), p * math.sin(th) * math.sin(ph), p * math.cos(th)])
         P = np.linalg.norm(mom)
         v0 = to_unity(t.get("vertex", [0, 0, 0]), units)
-        t0, t1 = t.get("duration_ns", [0.0, 100.0])
+        t0, t1 = t.get("time", t.get("duration_ns", [0.0, 100.0]))
         ts_, te = track_steps(t1, seg)
         if q == 0 or B == 0 or P == 0:
             v = mom / P * c_light if P > 0 else np.zeros(3)
@@ -615,7 +615,7 @@ def build_event(header, ev, time=None):
                 out.segments.append((A[k] * scale, E[k] * scale, width, rgba))
 
     # particles with a path (header ones with every event, and the event's own): shown at --time while it is
-    # inside their time_ns (EventParticles); with no --time (the event fully played) they aren't shown
+    # inside their time (EventParticles); with no --time (the event fully played) they aren't shown
     for label, plist in (("header particle", header.get("particles") or []), ("particle", ev.get("particles") or [])):
         for k, b in enumerate(plist):
             if "path" not in b:
@@ -1092,7 +1092,7 @@ def main():
     ap.add_argument("--event", type=int, default=0, help="event shown without a tour (default 0)")
     ap.add_argument("--time", type=float, default=None,
                     help="show events as they stand this long after the collision, in the event file's time_unit (ns by default), particles included while "
-                         "inside their time_ns (default: fully played, every object and no particles)")
+                         "inside their time (default: fully played, every object and no particles)")
     ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
