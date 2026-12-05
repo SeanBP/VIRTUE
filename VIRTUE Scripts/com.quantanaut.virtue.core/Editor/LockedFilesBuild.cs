@@ -115,12 +115,17 @@ namespace VirtueCore.Editor
             }
         }
 
-        // Removes the section under `heading` from the text file and returns
-        // it, or null if the file or heading isn't there.
+        // Writes the text file without the section under `heading` and
+        // returns the section, or null if the file or heading isn't there.
+        // Read from the project's own copy: a build into the same folder can
+        // leave the last build's (already cut) copy in place.
         private static string CutSection(string path, string heading)
         {
-            if (!File.Exists(path)) return null;
-            string text = File.ReadAllText(path);
+            string rel = Path.GetFileName(path);
+            string source = Path.Combine(Application.dataPath, "StreamingAssets", rel);
+            if (!File.Exists(source)) source = path;
+            if (!File.Exists(source)) return null;
+            string text = File.ReadAllText(source);
             string nl = text.Contains("\r\n") ? "\r\n" : "\n";
             List<string> lines = text.Replace("\r\n", "\n").Split('\n').ToList();
             int start = lines.FindIndex(x => x.Trim() == heading);

@@ -11,6 +11,8 @@ public class PlayerController : MonoBehaviour
     private float moveSpeed = 4f;
     private Vector3 moveDirection;
     private Vector3 verticalVelocity; // Gravity and jumping control
+    private float lastGroundedTime = -1f;
+    private const float CoyoteTime = 0.12f;
     private bool looping = false;
     public CharacterController controller;
     public GameObject player;
@@ -318,6 +320,7 @@ public class PlayerController : MonoBehaviour
                 // Check for ground state and toggle hasJumped
                 if (controller.isGrounded)
                 {
+                    lastGroundedTime = Time.time;
                     // Reset vertical velocity and jump state when grounded
                     if (!isGroundedLastFrame)
                     {
@@ -349,8 +352,9 @@ public class PlayerController : MonoBehaviour
                         HandleLedgeFall();
                     }
 
-                    // If jump button was pressed before, allow the player to jump while airborne (if hasn't jumped yet)
-                    if (Input.GetButton("Jump") && !hasJumped)
+                    // No jumping in mid-air: only just after walking off an
+                    // edge (a moment's grace, so a jump at the edge still counts).
+                    if (Input.GetButton("Jump") && !hasJumped && Time.time - lastGroundedTime <= CoyoteTime)
                     {
                         verticalVelocity.y = jumpStrength;
                         hasJumped = true; // Set flag to prevent re-jumping too soon
@@ -607,6 +611,9 @@ public class PlayerController : MonoBehaviour
     // Gravity on, at the start.
     public void StartWithGravity()
     {
+        // As the Enable Gravity button does: the camera stops circling too,
+        // or it stays aimed at the origin and won't turn.
+        cameraController?.StopLooping();
         if (applyGravity) ResetPosition();
         else ToggleGravity();
     }
