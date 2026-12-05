@@ -352,6 +352,18 @@ public class EventLoader : MonoBehaviour
         afterField.text = state.afterText;
     }
 
+    // For the platformer: plays event `index` of `file` once, if that file is
+    // the one loaded (and isn't still loading). False otherwise.
+    public bool PlayEventOnce(string file, int index)
+    {
+        if (loadingEvent || inTour || !string.Equals(filename, file, System.StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (hitObjects == null || index < 0 || index >= hitObjects.Length)
+            return false;
+        AnimateEvent(new EventSettings { index = index, time_before = timeBeforeCollision, speed = speed });
+        return true;
+    }
+
     // Starts a tour scene's event. Replaces any scene event that hasn't
     // started yet, so skipping through scenes only ever plays the one the
     // user lands on.

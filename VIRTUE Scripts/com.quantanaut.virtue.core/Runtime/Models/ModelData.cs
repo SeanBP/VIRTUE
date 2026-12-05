@@ -28,6 +28,8 @@ namespace VirtueCore.Models
         // still be loaded by an event file's header.model_file or a tour.
         // Read by FileHeaderFlags when the list is built.
         public bool hidden = false;
+        // Shown when every token in the file has been collected.
+        public string finish_text = "";
     }
 
     [System.Serializable]

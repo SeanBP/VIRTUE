@@ -62,6 +62,15 @@ public class ComponentMaker : MonoBehaviour
     public UnityEngine.UI.Text wireText;
     public UnityEngine.UI.Text nameText;
     public bool loadingModel = false;
+
+    // The current JSON model's "token" entries (Unity space, in file order)
+    // and its header's finish_text, for the platformer (PlatformerSetup).
+    public List<Vector3> Tokens { get; private set; } = new List<Vector3>();
+    public string FinishText { get; private set; } = "";
+    // After a model is built or cleared.
+    public event Action ModelChanged;
+    public GameObject ActiveModel => activeModel;
+    public bool CollidersOn => collidersOn;
     // Bumped every time a new load starts (buildSimModel). Captured by the
     // async FBX callbacks below so a load that gets superseded by a newer
     // selection can tell it's stale and discard its results instead of
@@ -640,6 +649,7 @@ public class ComponentMaker : MonoBehaviour
         modelLoadToken++;
         ResetModelState();
         loadingModel = false;
+        ModelChanged?.Invoke();
 
         detectorText.text = "";
         detectorPartAlphas.Clear();
@@ -701,6 +711,8 @@ public class ComponentMaker : MonoBehaviour
         // Clear and destroy any detector components
         detectorParts = new List<GameObject>();
         partLookup = null;
+        Tokens = new List<Vector3>();
+        FinishText = "";
         lineObjects = new List<GameObject>();
         pivots = new List<GameObject>();
         for (int i = 0; i < components.Length; i++)
@@ -796,6 +808,8 @@ public class ComponentMaker : MonoBehaviour
                     lineObjects.AddRange(buildResult.LineObjects);
                     nameTagObjects.AddRange(buildResult.NameTagObjects);
                     pivots.AddRange(buildResult.Pivots);
+                    Tokens = buildResult.Tokens;
+                    FinishText = componentListWrapper.header.finish_text ?? "";
 
                     // Store original alpha values for tour mode
                     detectorPartAlphas.Clear();
@@ -880,6 +894,7 @@ public class ComponentMaker : MonoBehaviour
         {
             loadingModel = false;
         }
+        ModelChanged?.Invoke();
     }
 
 

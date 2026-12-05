@@ -31,6 +31,9 @@ namespace VirtueCore.Models
         // Sources[i] is the file entry DetectorParts[i] was built from (for
         // PartLookup).
         public List<Components> Sources;
+        // "token" entries, in file order: where each is, in Unity space
+        // (scaled, x mirrored like every other position). Not parts.
+        public List<Vector3> Tokens;
     }
 
     // Pure geometry generation for model/detector components: every method
@@ -754,7 +757,8 @@ namespace VirtueCore.Models
                 NameTagObjects = new List<GameObject>(),
                 Pivots = new List<GameObject>(),
                 Warnings = new List<string>(),
-                Sources = new List<Components>()
+                Sources = new List<Components>(),
+                Tokens = new List<Vector3>()
             };
 
             int detCount = 0;
@@ -772,6 +776,12 @@ namespace VirtueCore.Models
 
                 // Checked first: the older types below match on a single
                 // letter, so a more specific name has to win before them.
+                if (typeLower.Trim() == "token")
+                {
+                    float[] p = position ?? new float[] { 0f, 0f, 0f };
+                    result.Tokens.Add(new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
+                    continue;
+                }
                 if (typeLower.Contains("hex"))
                 {
                     string problem = ValidateHexahedronVertices(data.vertices);

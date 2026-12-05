@@ -590,6 +590,25 @@ public class PlayerController : MonoBehaviour
 
         controller.enabled = true; // Re-enable the controller
         verticalVelocity.y = 0; // Reset velocity after teleportation
+        Respawned?.Invoke();
+    }
+
+    // ---- For the platformer (PlatformerSetup) ----
+    // Walking with gravity: not flying, not in a fixed view, circling or a
+    // tour's camera move.
+    public bool GravityWalking => applyGravity && viewNum == 0 && controller != null && controller.enabled;
+
+    // After the player is put back at the start (ResetPosition), including
+    // when they fall out of the world.
+    public event System.Action Respawned;
+
+    public GameObject Floor => platform;
+
+    // Gravity on, at the start.
+    public void StartWithGravity()
+    {
+        if (applyGravity) ResetPosition();
+        else ToggleGravity();
     }
 
     // Toggle gravity on/off
