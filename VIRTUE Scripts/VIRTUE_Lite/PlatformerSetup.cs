@@ -3,10 +3,11 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using VirtueCore.Platformer;
 using VirtueCore.Recording;
+using VirtueCore.Shared;
 
 // The hidden platformer (VirtueCore.Platformer.PlatformerGame), added to the
 // scene each time it loads. A secret code loads the platformer model and its
-// fireworks and starts the player at the bottom with gravity. Desktop and
+// collisions and starts the player at the bottom with gravity. Desktop and
 // Lite only.
 public static class PlatformerSetup
 {
@@ -54,6 +55,10 @@ public static class PlatformerSetup
             start = () =>
             {
                 if (tourMaker != null && tourMaker.TourActive) return;
+                // In a build the platformer's files are locked until the code
+                // is first entered; then they stay in Models and Events.
+                if (LockedFiles.TryUnlock(PlatformerGame.CodePhrase, out _, out _))
+                    RefreshLists(componentMaker, eventLoader, tourMaker);
                 if (eventLoader != null) eventLoader.LoadEventFile(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 if (componentMaker.Tokens.Count > 0)
@@ -64,6 +69,7 @@ public static class PlatformerSetup
                 // Out of the menu, to play.
                 if (pauseMenu != null && pauseMenu.GameIsPaused)
                     pauseMenu.SendMessage("Resume", SendMessageOptions.DontRequireReceiver);
+                player.ResetMoveSpeed();   // the levels are made for the usual pace
                 player.StartWithGravity();
             }
         };
@@ -83,5 +89,15 @@ public static class PlatformerSetup
             }
         };
         player.Respawned += game.ResetRun;
+        // A typed passphrase (such as the one the platformer ends with)
+        // unlocked files: show them in the lists.
+        game.Unlocked += message => RefreshLists(componentMaker, eventLoader, tourMaker);
+    }
+
+    private static void RefreshLists(ComponentMaker componentMaker, EventLoader eventLoader, TourMaker tourMaker)
+    {
+        if (componentMaker != null) componentMaker.RefreshFileList();
+        if (eventLoader != null) eventLoader.RefreshFileList();
+        if (tourMaker != null) tourMaker.RefreshFileList();
     }
 }

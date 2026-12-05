@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using VirtueCore.Platformer;
+using VirtueCore.Shared;
+
+namespace VirtueCore.Editor
+{
+    // After a Desktop or Lite standalone build, moves some of the built
+    // StreamingAssets files into locked packs (StreamingAssets/Locked, see
+    // VirtueCore.Shared.LockedFiles). In the project, and in the editor, the
+    // files stay where they are and work as usual.
+    //
+    // Each lock: the passphrase, the message shown when it opens, and the
+    // files or folders (relative to StreamingAssets) it holds. Folders take
+    // everything inside them.
+    public sealed class LockedFilesBuild : IPostprocessBuildWithReport
+    {
+        private sealed class Lock
+        {
+            public string pack, passphrase, message;
+            public string[] paths;
+        }
+
+        private static readonly Lock[] Locks =
+        {
+            // The hidden platformer: opened by the code that starts it.
+            new Lock
+            {
+                pack = "a", passphrase = PlatformerGame.CodePhrase, message = "",
+                paths = new[] { "Models/Platformer.json", "Events/Platformer Events.json" }
+            },
+            // The platformer's reward: the passphrase its finish_text gives.
+            new Lock
+            {
+                pack = "b", passphrase = "desertron",
+                message = "The Superconducting Super Collider is unlocked:\nfind the SSC in the model, event and tour lists.",
+                paths = new[] { "Models/SSC", "Events/SSC", "Tours/SSC Tour.json" }
+            },
+        };
+
+        private static readonly string[] Products = { "VIRTUE Desktop", "VIRTUE Lite" };
+
+        public int callbackOrder => 100;
+
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            BuildTarget target = report.summary.platform;
+            if (target != BuildTarget.StandaloneWindows64 && target != BuildTarget.StandaloneWindows &&
+                target != BuildTarget.StandaloneOSX && target != BuildTarget.StandaloneLinux64)
+                return;
+            if (!Products.Contains(PlayerSettings.productName)) return;
+
+            string streaming = BuiltStreamingAssets(report.summary.outputPath, target);
+            if (streaming == null || !Directory.Exists(streaming))
+            {
+                Debug.LogWarning("LockedFilesBuild: no StreamingAssets found for " + report.summary.outputPath);
+                return;
+            }
+            Pack(streaming);
+        }
+
+        public static void Pack(string streaming)
+        {
+            foreach (Lock l in Locks)
+            {
+                var files = new List<KeyValuePair<string, byte[]>>();
+                var sources = new List<string>();
+                foreach (string rel in l.paths)
+                {
+                    string full = Path.Combine(streaming, rel);
+                    if (File.Exists(full))
+                        sources.Add(full);
+                    else if (Directory.Exists(full))
+                        sources.AddRange(Directory.GetFiles(full, "*", SearchOption.AllDirectories)
+                            .Where(f => !f.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f, StringComparer.Ordinal));
+                }
+                if (sources.Count == 0)
+                {
+                    Debug.LogWarning($"LockedFilesBuild: nothing to lock for pack {l.pack} ({string.Join(", ", l.paths)})");
+                    continue;
+                }
+                foreach (string f in sources)
+                    files.Add(new KeyValuePair<string, byte[]>(Relative(streaming, f), File.ReadAllBytes(f)));
+
+                string packPath = Path.Combine(streaming, LockedFiles.FolderName, l.pack + LockedFiles.Extension);
+                LockedFiles.Write(packPath, l.passphrase, l.message, files);
+
+                foreach (string f in sources) File.Delete(f);
+                foreach (string rel in l.paths)
+                {
+                    string full = Path.Combine(streaming, rel);
+                    if (Directory.Exists(full)) Directory.Delete(full, true);
+                }
+                Debug.Log($"LockedFilesBuild: locked {files.Count} files in {packPath} ({new FileInfo(packPath).Length / 1024} KB)");
+            }
+        }
+
+        private static string Relative(string root, string file)
+        {
+            string r = Path.GetFullPath(root).TrimEnd('\\', '/');
+            return Path.GetFullPath(file).Substring(r.Length + 1).Replace('\\', '/');
+        }
+
+        private static string BuiltStreamingAssets(string outputPath, BuildTarget target)
+        {
+            if (target == BuildTarget.StandaloneOSX)
+                return Path.Combine(outputPath, "Contents", "Resources", "Data", "StreamingAssets");
+            string dir = Path.GetDirectoryName(outputPath);
+            string name = Path.GetFileNameWithoutExtension(outputPath);
+            return Path.Combine(dir, name + "_Data", "StreamingAssets");
+        }
+    }
+}

@@ -42,6 +42,11 @@ namespace VirtueCore.Platformer
         public const float TokenSize = 1.3f;
         public const float PickupDistance = 1.4f;
         private const float FinishSeconds = 15f;
+        private const float MessageSeconds = 10f;
+
+        // The code as a passphrase (see VirtueCore.Shared.LockedFiles): the
+        // pack that holds the platformer's own files opens with it.
+        public const string CodePhrase = "↑↑↓↓←→←→ba";
 
         private static readonly KeyCode[] Code =
         {
@@ -58,6 +63,12 @@ namespace VirtueCore.Platformer
         private int count;
         private int codeProgress;
         private float finishUntil = -1f;
+        private string typed = "";
+        private string message;
+        private float messageUntil = -1f;
+
+        // A typed passphrase unlocked files (the pack's message, if any).
+        public event Action<string> Unlocked;
 
         private GameObject counter;
         private Text counterText, finishLabel;
@@ -143,6 +154,13 @@ namespace VirtueCore.Platformer
             if (config == null || VirtueCore.Recording.RecordingHooks.Rendering) return;
 
             ReadCode();
+            ReadPassphrase();
+
+            if (messageUntil > 0f && Time.unscaledTime > messageUntil)
+            {
+                messageUntil = -1f;
+                UpdateUI();
+            }
 
             if (!Active)
             {
@@ -233,6 +251,37 @@ namespace VirtueCore.Platformer
                 if (codeProgress == 0) return;
                 codeProgress = 0;
             }
+        }
+
+        // Typed letters, checked against the locked packs' passphrases.
+        private void ReadPassphrase()
+        {
+            string s = Input.inputString;
+            if (string.IsNullOrEmpty(s)) return;
+            if (Typing() || (config.codeBlocked != null && config.codeBlocked()))
+            {
+                typed = "";
+                return;
+            }
+            int keep = VirtueCore.Shared.LockedFiles.LongestPhrase;
+            if (keep == 0) return;
+            typed = VirtueCore.Shared.LockedFiles.Normalize(typed + s);
+            if (typed.Length > keep) typed = typed.Substring(typed.Length - keep);
+            if (VirtueCore.Shared.LockedFiles.TryUnlockEnding(typed, out string text, out _))
+            {
+                typed = "";
+                try { Unlocked?.Invoke(text); }
+                catch (Exception ex) { Debug.LogError("Platformer: after unlocking: " + ex); }
+                if (!string.IsNullOrEmpty(text)) ShowMessage(text);
+            }
+        }
+
+        // A line in the middle of the screen for a while.
+        public void ShowMessage(string text, float seconds = MessageSeconds)
+        {
+            message = text;
+            messageUntil = Time.unscaledTime + seconds;
+            UpdateUI();
         }
 
         private static bool Typing()
@@ -343,8 +392,9 @@ namespace VirtueCore.Platformer
             }
             if (finishLabel != null)
             {
-                string phrase = config?.finishText?.Invoke();
-                bool show = Active && finishUntil > 0f && !string.IsNullOrEmpty(phrase);
+                bool showMessage = messageUntil > 0f && !string.IsNullOrEmpty(message);
+                string phrase = showMessage ? message : config?.finishText?.Invoke();
+                bool show = showMessage || (Active && finishUntil > 0f && !string.IsNullOrEmpty(phrase));
                 finishLabel.text = phrase ?? "";
                 finishLabel.gameObject.SetActive(show);
                 if (show) LateUpdate();

@@ -1,7 +1,7 @@
 {
     "name": "Quantanaut.VIRTUE.Core.Editor",
     "rootNamespace": "",
-    "references": [],
+    "references": [ "Quantanaut.VIRTUE.Core" ],
     "includePlatforms": [
         "Editor"
     ],

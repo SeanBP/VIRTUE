@@ -713,4 +713,19 @@ public class PlayerController : MonoBehaviour
     {
         moveSpeed = newValue;
     }
+
+    public const float DefaultMoveSpeed = 4f;
+
+    // Back to the usual walking pace, and the menu's speed slider with it.
+    public void ResetMoveSpeed()
+    {
+        moveSpeed = DefaultMoveSpeed;
+        foreach (var slider in FindObjectsByType<UnityEngine.UI.Slider>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            var e = slider.onValueChanged;
+            for (int i = 0; i < e.GetPersistentEventCount(); i++)
+                if (e.GetPersistentTarget(i) == this && e.GetPersistentMethodName(i) == nameof(MoveSpeed))
+                    slider.value = DefaultMoveSpeed;
+        }
+    }
 }
