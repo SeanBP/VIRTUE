@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -25,6 +26,10 @@ namespace VirtueCore.Editor
         {
             public string pack, passphrase, message;
             public string[] paths;
+            // A section of a text file (from its heading to the next heading,
+            // a line underlined with dashes) cut out and locked as its own
+            // file: { file, heading, locked file }.
+            public string[][] sections = new string[0][];
         }
 
         private static readonly Lock[] Locks =
@@ -40,7 +45,8 @@ namespace VirtueCore.Editor
             {
                 pack = "b", passphrase = "desertron",
                 message = "The Superconducting Super Collider is unlocked:\nfind the SSC in the model, event and tour lists.",
-                paths = new[] { "Models/SSC", "Events/SSC", "Tours/SSC Tour.json" }
+                paths = new[] { "Models/SSC", "Events/SSC", "Tours/SSC Tour.json" },
+                sections = new[] { new[] { "SOURCES.txt", "SUPERCONDUCTING SUPER COLLIDER (SSC)", "SOURCES SSC.txt" } }
             },
         };
 
@@ -87,6 +93,14 @@ namespace VirtueCore.Editor
                 }
                 foreach (string f in sources)
                     files.Add(new KeyValuePair<string, byte[]>(Relative(streaming, f), File.ReadAllBytes(f)));
+                foreach (string[] s in l.sections)
+                {
+                    string cut = CutSection(Path.Combine(streaming, s[0]), s[1]);
+                    if (cut == null)
+                        Debug.LogWarning($"LockedFilesBuild: no \"{s[1]}\" section in {s[0]}");
+                    else
+                        files.Add(new KeyValuePair<string, byte[]>(s[2], new UTF8Encoding(false).GetBytes(cut)));
+                }
 
                 string packPath = Path.Combine(streaming, LockedFiles.FolderName, l.pack + LockedFiles.Extension);
                 LockedFiles.Write(packPath, l.passphrase, l.message, files);
@@ -99,6 +113,30 @@ namespace VirtueCore.Editor
                 }
                 Debug.Log($"LockedFilesBuild: locked {files.Count} files in {packPath} ({new FileInfo(packPath).Length / 1024} KB)");
             }
+        }
+
+        // Removes the section under `heading` from the text file and returns
+        // it, or null if the file or heading isn't there.
+        private static string CutSection(string path, string heading)
+        {
+            if (!File.Exists(path)) return null;
+            string text = File.ReadAllText(path);
+            string nl = text.Contains("\r\n") ? "\r\n" : "\n";
+            List<string> lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+            int start = lines.FindIndex(x => x.Trim() == heading);
+            if (start < 0) return null;
+            int end = lines.Count;
+            for (int j = start + 2; j + 1 < lines.Count; j++)
+                if (lines[j].Trim().Length > 0 && lines[j + 1].TrimStart().StartsWith("---"))
+                {
+                    end = j;
+                    break;
+                }
+            List<string> section = lines.GetRange(start, end - start);
+            lines.RemoveRange(start, end - start);
+            File.WriteAllText(path, string.Join(nl, lines), new UTF8Encoding(false));
+            while (section.Count > 0 && section[section.Count - 1].Trim().Length == 0) section.RemoveAt(section.Count - 1);
+            return string.Join(nl, section) + nl;
         }
 
         private static string Relative(string root, string file)
