@@ -71,6 +71,7 @@ public class ComponentMaker : MonoBehaviour
     public event Action ModelChanged;
     public GameObject ActiveModel => activeModel;
     public bool CollidersOn => collidersOn;
+    public bool LinesOn => wireOn;
     // Bumped every time a new load starts (buildSimModel). Captured by the
     // async FBX callbacks below so a load that gets superseded by a newer
     // selection can tell it's stale and discard its results instead of

@@ -56,8 +56,11 @@ public static class PlatformerSetup
                 if (tourMaker != null && tourMaker.TourActive) return;
                 if (eventLoader != null) eventLoader.LoadEventFile(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
-                if (componentMaker.Tokens.Count > 0 && !componentMaker.CollidersOn)
-                    componentMaker.ToggleColliders();
+                if (componentMaker.Tokens.Count > 0)
+                {
+                    if (!componentMaker.CollidersOn) componentMaker.ToggleColliders();
+                    if (!componentMaker.LinesOn) componentMaker.ToggleLines();
+                }
                 // Out of the menu, to play.
                 if (pauseMenu != null && pauseMenu.GameIsPaused)
                     pauseMenu.SendMessage("Resume", SendMessageOptions.DontRequireReceiver);
@@ -72,9 +75,12 @@ public static class PlatformerSetup
         componentMaker.ModelChanged += () =>
         {
             game.ModelChanged();
-            // The platforms have to be solid.
-            if (componentMaker.Tokens.Count > 0 && !componentMaker.CollidersOn)
-                componentMaker.ToggleColliders();
+            if (componentMaker.Tokens.Count > 0)
+            {
+                // The platforms have to be solid, and are shown outlined.
+                if (!componentMaker.CollidersOn) componentMaker.ToggleColliders();
+                if (!componentMaker.LinesOn) componentMaker.ToggleLines();
+            }
         };
         player.Respawned += game.ResetRun;
     }

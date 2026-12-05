@@ -252,13 +252,14 @@ namespace VirtueCore.Platformer
             Text anchor = config.hudAnchor;
             if (anchor == null) return;
 
+            // At the top centre of the screen (placed in LateUpdate), clear of
+            // the title, event and info lines down the left.
             counter = new GameObject("Token Counter", typeof(RectTransform));
             RectTransform rt = (RectTransform)counter.transform;
             rt.SetParent(anchor.transform, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(0f, 0f);
-            rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -2f);
-            rt.sizeDelta = new Vector2(400f, anchor.fontSize * 1.6f);
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.sizeDelta = new Vector2(anchor.fontSize * 7f, anchor.fontSize * 1.6f);
 
             float icon = anchor.fontSize * 1.4f;
             GameObject iconObject = new GameObject("Icon", typeof(RectTransform), typeof(RawImage));
@@ -309,11 +310,27 @@ namespace VirtueCore.Platformer
 
         private void LateUpdate()
         {
-            if (finishLabel == null || !finishLabel.gameObject.activeSelf) return;
-            Canvas canvas = finishLabel.canvas != null ? finishLabel.canvas.rootCanvas : null;
-            if (canvas == null) return;
-            RectTransform canvasRect = (RectTransform)canvas.transform;
-            finishLabel.rectTransform.position = canvasRect.TransformPoint(canvasRect.rect.center);
+            if (counter != null && counter.activeSelf)
+            {
+                RectTransform canvasRect = RootCanvas(counter.transform);
+                if (canvasRect != null)
+                {
+                    Rect r = canvasRect.rect;
+                    ((RectTransform)counter.transform).position = canvasRect.TransformPoint(new Vector2(r.center.x, r.yMax - 6f));
+                }
+            }
+            if (finishLabel != null && finishLabel.gameObject.activeSelf)
+            {
+                RectTransform canvasRect = RootCanvas(finishLabel.transform);
+                if (canvasRect != null)
+                    finishLabel.rectTransform.position = canvasRect.TransformPoint(canvasRect.rect.center);
+            }
+        }
+
+        private static RectTransform RootCanvas(Transform t)
+        {
+            Canvas canvas = t.GetComponentInParent<Canvas>();
+            return canvas != null ? (RectTransform)canvas.rootCanvas.transform : null;
         }
 
         private void UpdateUI()
