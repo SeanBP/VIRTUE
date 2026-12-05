@@ -190,7 +190,7 @@ public class ComponentMaker : MonoBehaviour
         explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
         if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
         if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
-        if (SavedSettings.GetBool(CollidersKey, false) && !collidersOn) ToggleColliders();
+        if (SavedSettings.GetBool(CollidersKey, false) && !collidersOn) SetColliders(true);
         if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
 
         restoringSettings = false;
@@ -267,7 +267,7 @@ public class ComponentMaker : MonoBehaviour
             explodeSlider.value = state.explode;
             if (state.wireOn) ToggleLines();
             if (state.tagsActive) ToggleTags();
-            if (state.collidersOn) ToggleColliders();
+            if (state.collidersOn) SetColliders(true);
             if (state.modelHidden) ToggleMenagerie();
         }
 
@@ -1085,35 +1085,28 @@ public class ComponentMaker : MonoBehaviour
         lastSliderValue = newValue;
     }
 
-    // Toggle the colliders on and off
+    // Called by the Enable/Disable Gravity button, just before it toggles
+    // gravity: the colliders go on when gravity is about to go on, and off
+    // when it's about to go off. (A plain toggle could fall out of step --
+    // after gravity went off some other way, or the platformer turned the
+    // colliders on -- and then enabling gravity turned them off.) With
+    // gravity on, any model is solid to walk on, which is also how a model
+    // with tokens (a platformer level) is played.
     public void ToggleColliders()
     {
-        GameObject[] components = GameObject.FindGameObjectsWithTag("Detector");
+        PlayerController player = FindAnyObjectByType<PlayerController>();
+        SetColliders(player != null ? !player.GravityOn : !collidersOn);
+    }
 
-        if (collidersOn)
+    public void SetColliders(bool on)
+    {
+        foreach (var obj in GameObject.FindGameObjectsWithTag("Detector"))
         {
-            foreach (var obj in components)
-            {
-                Collider collider = obj.GetComponent<Collider>();
-                if (collider != null)
-                {
-                    collider.enabled = false;  // Toggle collider state
-                }
-            }
-            collidersOn = false;
+            Collider collider = obj.GetComponent<Collider>();
+            if (collider != null)
+                collider.enabled = on;
         }
-        else
-        {
-            foreach (var obj in components)
-            {
-                Collider collider = obj.GetComponent<Collider>();
-                if (collider != null)
-                {
-                    collider.enabled = true;  // Toggle collider state
-                }
-            }
-            collidersOn = true;
-        }
+        collidersOn = on;
     }
 
     public void OffColliders()

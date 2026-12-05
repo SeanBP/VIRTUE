@@ -61,11 +61,10 @@ public static class PlatformerSetup
                     RefreshLists(componentMaker, eventLoader, tourMaker);
                 if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
-                if (componentMaker.Tokens.Count > 0)
-                {
-                    if (!componentMaker.CollidersOn) componentMaker.ToggleColliders();
-                    if (!componentMaker.LinesOn) componentMaker.ToggleLines();
-                }
+                // Gravity goes on (below), so the platforms are solid, as
+                // the Enable Gravity button would make them.
+                componentMaker.SetColliders(true);
+                if (componentMaker.Tokens.Count > 0 && !componentMaker.LinesOn) componentMaker.ToggleLines();
                 // Out of the menu, to play.
                 if (pauseMenu != null && pauseMenu.GameIsPaused)
                     pauseMenu.SendMessage("Resume", SendMessageOptions.DontRequireReceiver);
@@ -83,8 +82,10 @@ public static class PlatformerSetup
             game.ModelChanged();
             if (componentMaker.Tokens.Count > 0)
             {
-                // The platforms have to be solid, and are shown outlined.
-                if (!componentMaker.CollidersOn) componentMaker.ToggleColliders();
+                // Shown outlined; solid while walking with gravity (the
+                // Enable Gravity button makes them solid otherwise -- that's
+                // how any level file is played).
+                if (player.GravityOn) componentMaker.SetColliders(true);
                 if (!componentMaker.LinesOn) componentMaker.ToggleLines();
             }
         };
