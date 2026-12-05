@@ -276,28 +276,23 @@ public class CameraController : MonoBehaviour
         // view, which the VR edition leaves to the headset.
         horizontal += Input.GetAxis("Gamepad Right X") * gamepadTurnDegreesPerSecond * Time.deltaTime;
         vertical += Input.GetAxis("Gamepad Dpad Y") * gamepadTiltDegreesPerSecond * Time.deltaTime;
+        // The tilt is kept as an angle and clamped before it's applied. (It
+        // used to be read back from the pivot's world Euler angles and
+        // clamped after turning: a turn past straight up or down flips those
+        // angles, so the clamp could swing the view the wrong way -- tilting
+        // up would start tilting back down.)
+        float pitch = pivot.localEulerAngles.x;
+        if (pitch > 180f) pitch -= 360f;
         if (!isPaused && !looping && !inTour)
         {
-            pivot.Rotate(-vertical, 0, 0);
+            pitch -= vertical;
             target.Rotate(0, horizontal, 0);
         }
-        else
-        {
-            pivot.Rotate(0, 0, 0);
-            target.Rotate(0, 0, 0);
-        }
-
-        if (pivot.rotation.eulerAngles.x > maxViewAngle && pivot.rotation.eulerAngles.x < 180f)
-        {
-            pivot.rotation = Quaternion.Euler(maxViewAngle, 0, 0);
-        }
-        if (pivot.rotation.eulerAngles.x > 180 && pivot.rotation.eulerAngles.x < 360f + minViewAngle)
-        {
-            pivot.rotation = Quaternion.Euler(360f + minViewAngle, 0, 0);
-        }
+        pitch = Mathf.Clamp(pitch, minViewAngle, maxViewAngle);
+        pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
 
         float desiredYAngle = target.eulerAngles.y;
-        float desiredXAngle = pivot.eulerAngles.x;
+        float desiredXAngle = pitch;
 
         Quaternion rotation = Quaternion.Euler(desiredXAngle, desiredYAngle, 0);
         Vector3 toTarget = rotation * offset;

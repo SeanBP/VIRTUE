@@ -352,6 +352,23 @@ public class EventLoader : MonoBehaviour
         afterField.text = state.afterText;
     }
 
+    // For the platformer: its event file loads quietly -- nothing plays until
+    // asked (PlayEventOnce), the info line stays blank until then, and the
+    // clock is never shown. Only while that file is the one loaded.
+    private string quietFile;
+    private bool quietShowing;
+    private bool Quiet => quietFile != null && string.Equals(filename, quietFile, System.StringComparison.OrdinalIgnoreCase);
+
+    public void LoadEventFileQuiet(string newFilename)
+    {
+        quietFile = newFilename;
+        quietShowing = false;
+        looping = false;
+        LoadEventFile(newFilename);
+    }
+
+    private string ShownInfo(int i) => Quiet && !quietShowing ? "" : infoTexts[i];
+
     // For the platformer: plays event `index` of `file` once, if that file is
     // the one loaded (and isn't still loading). False otherwise.
     public bool PlayEventOnce(string file, int index)
@@ -360,6 +377,7 @@ public class EventLoader : MonoBehaviour
             return false;
         if (hitObjects == null || index < 0 || index >= hitObjects.Length)
             return false;
+        quietShowing = true;
         AnimateEvent(new EventSettings { index = index, time_before = timeBeforeCollision, speed = speed });
         return true;
     }
@@ -470,7 +488,7 @@ public class EventLoader : MonoBehaviour
 
         // Otherwise, normal HUD update
         Experiment.text = headerExperiment;
-        EventInfo.text = infoTexts[iEvt];
+        EventInfo.text = ShownInfo(iEvt);
         if (color_bar.Contains("log"))
         {
             LogColorbar.SetActive(true);
@@ -809,7 +827,7 @@ public class EventLoader : MonoBehaviour
         {
             RestoreSavedPlayback();
         }
-        else if (autoAnimate)
+        else if (autoAnimate && !Quiet)
         {
             LoopAnimation();
         }
@@ -979,9 +997,11 @@ public class EventLoader : MonoBehaviour
     {
         if (loadingEvent == false)
         {
+            // Another file loaded since the platformer's: no longer quiet.
+            if (quietFile != null && !Quiet) quietFile = null;
             if (!inTour)
             {
-                EventInfo.text = infoTexts[iEvt];
+                EventInfo.text = ShownInfo(iEvt);
             }
 
             if (colorOn)
@@ -1065,7 +1085,7 @@ public class EventLoader : MonoBehaviour
                 {
                     float elapsedTime = (Time.time - start_time) * speed / c;
 
-                    timeText.text = hasEventContent && showTime
+                    timeText.text = hasEventContent && showTime && !Quiet
                         ? EventHeaderMath.FormatTime(elapsedTime - timeBeforeCollision, timeUnit)
                         : "";
 

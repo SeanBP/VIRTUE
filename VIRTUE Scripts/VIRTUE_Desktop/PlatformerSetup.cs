@@ -59,7 +59,7 @@ public static class PlatformerSetup
                 // is first entered; then they stay in Models and Events.
                 if (LockedFiles.TryUnlock(PlatformerGame.CodePhrase, out _, out _))
                     RefreshLists(componentMaker, eventLoader, tourMaker);
-                if (eventLoader != null) eventLoader.LoadEventFile(EventFile);
+                if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 if (componentMaker.Tokens.Count > 0)
                 {
