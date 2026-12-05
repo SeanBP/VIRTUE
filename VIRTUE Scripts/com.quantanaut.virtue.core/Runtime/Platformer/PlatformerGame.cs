@@ -334,7 +334,11 @@ namespace VirtueCore.Platformer
             finishLabel = MakeText("Finish", anchor.transform, anchor, Mathf.RoundToInt(anchor.fontSize * 2.2f), TextAnchor.MiddleCenter);
             finishLabel.rectTransform.sizeDelta = new Vector2(1400f, 400f);
             finishLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
-            finishLabel.verticalOverflow = VerticalWrapMode.Overflow;
+            // Shrinks to fit the box (sized to the screen in LateUpdate).
+            finishLabel.verticalOverflow = VerticalWrapMode.Truncate;
+            finishLabel.resizeTextForBestFit = true;
+            finishLabel.resizeTextMinSize = Mathf.Max(8, anchor.fontSize / 2);
+            finishLabel.resizeTextMaxSize = finishLabel.fontSize;
             Outline outline = finishLabel.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color(0f, 0f, 0f, 0.85f);
             outline.effectDistance = new Vector2(2f, -2f);
@@ -372,7 +376,12 @@ namespace VirtueCore.Platformer
             {
                 RectTransform canvasRect = RootCanvas(finishLabel.transform);
                 if (canvasRect != null)
-                    finishLabel.rectTransform.position = canvasRect.TransformPoint(canvasRect.rect.center);
+                {
+                    // Within the screen, whatever its size.
+                    Rect r = canvasRect.rect;
+                    finishLabel.rectTransform.sizeDelta = new Vector2(r.width * 0.9f, Mathf.Min(400f, r.height * 0.5f));
+                    finishLabel.rectTransform.position = canvasRect.TransformPoint(r.center);
+                }
             }
         }
 
