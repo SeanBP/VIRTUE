@@ -1186,6 +1186,18 @@ public class EventLoader : MonoBehaviour
         }
     }
 
+    public bool Looping => looping;
+
+    // Ends the event loop, if it's running (the platformer: no loop while a
+    // level is played; its token fireworks play through PlayEventOnce).
+    public void StopLoop()
+    {
+        if (!looping) return;
+        looping = false;
+        if (activeCoroutines == 0 && hitObjects != null && iEvt >= 0 && iEvt < hitObjects.Length)
+            StartCoroutine(ClearHitsCoroutine(iEvt));
+    }
+
     public void LoopAnimation()
     {
         if (activeCoroutines == 0 && loadingEvent == false)

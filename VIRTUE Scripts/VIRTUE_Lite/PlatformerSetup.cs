@@ -45,7 +45,7 @@ public static class PlatformerSetup
             gravityWalking = () => player.GravityWalking,
             gravityOn = () => player.GravityOn,
             restart = player.ResetPosition,
-            fairPlay = FairPlay(player, componentMaker),
+            fairPlay = FairPlay(player, componentMaker, eventLoader),
             controller = player.GetComponent<CharacterController>(),
             floor = floor != null ? floor.GetComponent<Collider>() : null,
             modelRoot = () => componentMaker.ActiveModel,
@@ -107,8 +107,11 @@ public static class PlatformerSetup
     // platforms but not the tokens), colliders (forced on; the gravity button
     // is their only toggle, so it isn't locked) and the figures, if they're solid (extra steps). Returns true
     // when one had to be put back, which sends the player to the start.
-    private static System.Func<bool, bool> FairPlay(PlayerController player, ComponentMaker componentMaker)
+    private static System.Func<bool, bool> FairPlay(PlayerController player, ComponentMaker componentMaker, EventLoader eventLoader)
     {
+        // The event loop isn't for the platformer either: stopped and greyed
+        // out while a level is played (no restart; it doesn't change the level).
+        Button loop = FindWired<Button>("LoopAnimation");
         Slider speed = FindWired<Slider>("MoveSpeed");
         Slider explode = componentMaker.explodeSlider;
         Button figuresButton = FindWired<Button>("ToggleFigures");
@@ -136,6 +139,7 @@ public static class PlatformerSetup
                     componentMaker.SetColliders(true);
                     putBack = true;
                 }
+                if (eventLoader != null && eventLoader.Looping) eventLoader.StopLoop();
                 if (solidFigures && figures.activeSelf)
                 {
                     componentMaker.ToggleFigures();
@@ -147,6 +151,7 @@ public static class PlatformerSetup
                 locked = playing;
                 if (speed != null) speed.interactable = !locked;
                 if (explode != null) explode.interactable = !locked;
+                if (loop != null) loop.interactable = !locked;
                 if (solidFigures && figuresButton != null) figuresButton.interactable = !locked;
             }
             return putBack;
