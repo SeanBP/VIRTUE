@@ -43,34 +43,38 @@ namespace VirtueCore.Editor
 
         private static readonly Lock[] Locks =
         {
-            // The hidden platformer: opened by the code that starts it. Its
-            // level goes where the user can see and change it, with a README.
+            // The hidden platformer: opened by the code that starts it, in
+            // memory only (LockedFiles.TryLoad) -- its finish_text gives the
+            // next passphrase, so nothing is written yet.
             new Lock
             {
-                pack = "a", passphrase = PlatformerGame.CodePhrase,
-                message = "The platformer's level files are now in your data folder,\n" +
-                          LockedFiles.FolderToken + ", under Models/Platformer:\n" +
-                          "change them or make your own (see README.txt there).",
+                pack = "a", passphrase = PlatformerGame.CodePhrase, message = "",
                 paths = new[]
                 {
                     new[] { "Models/Platformer.json", "Models/Platformer/Platformer.json" },
                     new[] { "Events/Platformer Events.json", "Events/Platformer/Platformer Events.json" }
-                },
-                extras = new[] { new[] { "Models/Platformer/README.txt", PlatformerReadme.Text } }
+                }
             },
             // The platformer's reward: the passphrase its finish_text gives.
+            // Writes the SSC and the platformer's level (where the user can
+            // see and change it, with a README) to the data folder, whether
+            // or not the platformer was played first.
             new Lock
             {
                 pack = "b", passphrase = "desertron",
                 message = "The Superconducting Super Collider is unlocked:\nfind the SSC in the model, event and tour lists.\n" +
-                          "(Its files are in " + LockedFiles.FolderToken + ".)",
+                          "Its files, and the platformer's (Models/Platformer), are in\n" + LockedFiles.FolderToken +
+                          "\n(Settings > Data folder > Open).",
                 paths = new[]
                 {
                     new[] { "Models/SSC", "Models/SSC" },
                     new[] { "Events/SSC", "Events/SSC" },
-                    new[] { "Tours/SSC Tour.json", "Tours/SSC Tour.json" }
+                    new[] { "Tours/SSC Tour.json", "Tours/SSC Tour.json" },
+                    new[] { "Models/Platformer.json", "Models/Platformer/Platformer.json" },
+                    new[] { "Events/Platformer Events.json", "Events/Platformer/Platformer Events.json" }
                 },
-                sections = new[] { new[] { "SOURCES.txt", "SUPERCONDUCTING SUPER COLLIDER (SSC)", "SOURCES SSC.txt" } }
+                sections = new[] { new[] { "SOURCES.txt", "SUPERCONDUCTING SUPER COLLIDER (SSC)", "SOURCES SSC.txt" } },
+                extras = new[] { new[] { "Models/Platformer/README.txt", PlatformerReadme.Text } }
             },
         };
 

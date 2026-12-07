@@ -161,6 +161,22 @@ namespace VirtueCore.Shared
                     User = true
                 });
             }
+
+            // Files only in memory (MemoryFiles) at a place with no real
+            // file: hidden, so they load by name without being listed.
+            foreach (string inMemory in MemoryFiles.Under(subfolder))
+            {
+                string full = Path.Combine(Folder, inMemory.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(full) || (accept != null && !accept(full))) continue;
+                result.Add(new Entry
+                {
+                    Name = FileListing.Normalize(Path.GetFullPath(full)),
+                    Label = FileListing.DisplayName(inMemory.Substring(subfolder.Length + 1)),
+                    FullPath = full,
+                    Hidden = true,
+                    User = true
+                });
+            }
             return result;
         }
 

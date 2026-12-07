@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -40,7 +39,6 @@ public static class PlatformerSetup
             }
         }
 
-        PlatformerGame game = null;
         GameObject floor = player.Floor;
         var config = new PlatformerConfig
         {
@@ -58,17 +56,12 @@ public static class PlatformerSetup
             start = () =>
             {
                 if (tourMaker != null && tourMaker.TourActive) return;
-                // In a build the platformer's files are locked until the code
-                // is first entered; then they're written to the user's data
-                // folder (Models/Platformer, Events/Platformer), where they
-                // stay and can be changed. Said once, when they're written
-                // (or if they couldn't be).
-                if (LockedFiles.TryUnlock(PlatformerGame.CodePhrase, out string unlocked, out List<string> written))
-                {
+                // In a build the platformer's files are locked. The code opens
+                // them in memory only (MemoryFiles): nothing is written until
+                // the passphrase its finish_text gives is typed, which writes
+                // them, with the SSC, to the user's data folder.
+                if (LockedFiles.TryLoad(PlatformerGame.CodePhrase, out _))
                     RefreshLists(componentMaker, eventLoader, tourMaker);
-                    if (game != null && !string.IsNullOrEmpty(unlocked) && (written.Count > 0 || unlocked.StartsWith("Couldn't")))
-                        game.ShowMessage(unlocked);
-                }
                 if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 // Gravity goes on (below), so the platforms are solid, as
@@ -84,7 +77,7 @@ public static class PlatformerSetup
         };
 
         var gameObject = new GameObject("Platformer");
-        game = gameObject.AddComponent<PlatformerGame>();
+        PlatformerGame game = gameObject.AddComponent<PlatformerGame>();
         game.Configure(config);
 
         componentMaker.ModelChanged += () =>

@@ -85,6 +85,19 @@ namespace VirtueCore.Shared
             return false;
         }
 
+        // Like TryUnlock, but writes nothing: the pack's files are kept in
+        // memory (MemoryFiles), loadable by name as if they were in the data
+        // folder, until the app closes. `loaded` lists them.
+        public static bool TryLoad(string phrase, out List<string> loaded)
+        {
+            loaded = new List<string>();
+            string normal = Normalize(phrase);
+            foreach (Pack p in Packs())
+                if (p.length == normal.Length && Matches(p, normal))
+                    return Open(p, normal, out _, loaded, toMemory: true);
+            return false;
+        }
+
         // Tries every passphrase against the end of what's been typed.
         public static bool TryUnlockEnding(string typed, out string message, out List<string> written)
         {
@@ -135,7 +148,7 @@ namespace VirtueCore.Shared
 
         private static bool Matches(Pack p, string normal) => Same(Hash("check", p.salt, normal), p.check);
 
-        private static bool Open(Pack p, string normal, out string message, List<string> written)
+        private static bool Open(Pack p, string normal, out string message, List<string> written, bool toMemory = false)
         {
             message = null;
             string folder = Root;
@@ -166,6 +179,12 @@ namespace VirtueCore.Shared
                     {
                         string relative = r.ReadString();
                         byte[] data = r.ReadBytes(r.ReadInt32());
+                        if (toMemory)
+                        {
+                            MemoryFiles.Add(relative, data);
+                            written.Add(relative);
+                            continue;
+                        }
                         string target = Path.GetFullPath(Path.Combine(baseDir, relative));
                         if (!target.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) continue;
                         if (File.Exists(target)) continue;

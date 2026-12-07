@@ -784,9 +784,9 @@ public class ComponentMaker : MonoBehaviour
             // ================= JSON MODEL =================
             if (fileExtension == ".json")
             {
-                StreamReader source = new StreamReader(filePath);
-                fileContents = source.ReadToEnd();
-                source.Close();
+                // From disk, or from memory for a locked file that's open but not
+                // written out (MemoryFiles, the platformer's level).
+                fileContents = MemoryFiles.ReadAllText(filePath);
 
                 ComponentListWrapper componentListWrapper =
                     ModelFile.FromJson(fileContents);
