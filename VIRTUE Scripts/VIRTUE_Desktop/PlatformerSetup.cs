@@ -43,6 +43,9 @@ public static class PlatformerSetup
         var config = new PlatformerConfig
         {
             gravityWalking = () => player.GravityWalking,
+            gravityOn = () => player.GravityOn,
+            restart = player.ResetPosition,
+            fairPlay = FairPlay(player, componentMaker),
             controller = player.GetComponent<CharacterController>(),
             floor = floor != null ? floor.GetComponent<Collider>() : null,
             modelRoot = () => componentMaker.ActiveModel,
@@ -92,10 +95,76 @@ public static class PlatformerSetup
                 if (!componentMaker.LinesOn) componentMaker.ToggleLines();
             }
         };
-        player.Respawned += game.ResetRun;
+        player.Respawned += game.Restarted;
         // A typed passphrase (such as the one the platformer ends with)
         // unlocked files: show them in the lists.
         game.Unlocked += message => RefreshLists(componentMaker, eventLoader, tourMaker);
+    }
+
+    // While a level is played (a token model, gravity on), the settings
+    // that would make it easier are held at their defaults and greyed out:
+    // walk speed (it sets how far a jump carries), explode (it moves the
+    // platforms but not the tokens), colliders (forced on; the gravity button
+    // is their only toggle, so it isn't locked) and the figures, if they're solid (extra steps). Returns true
+    // when one had to be put back, which sends the player to the start.
+    private static System.Func<bool, bool> FairPlay(PlayerController player, ComponentMaker componentMaker)
+    {
+        Slider speed = FindWired<Slider>("MoveSpeed");
+        Slider explode = componentMaker.explodeSlider;
+        Button figuresButton = FindWired<Button>("ToggleFigures");
+        GameObject figures = componentMaker.figures;
+        bool solidFigures = figures != null && figures.GetComponentsInChildren<Collider>(true).Length > 0;
+        bool locked = false;
+
+        return playing =>
+        {
+            bool putBack = false;
+            if (playing)
+            {
+                if (speed != null && !Mathf.Approximately(speed.value, PlayerController.DefaultMoveSpeed))
+                {
+                    player.ResetMoveSpeed();
+                    putBack = true;
+                }
+                if (explode != null && !Mathf.Approximately(explode.value, 1f))
+                {
+                    explode.value = 1f;
+                    putBack = true;
+                }
+                if (!componentMaker.CollidersOn)
+                {
+                    componentMaker.SetColliders(true);
+                    putBack = true;
+                }
+                if (solidFigures && figures.activeSelf)
+                {
+                    componentMaker.ToggleFigures();
+                    putBack = true;
+                }
+            }
+            if (playing != locked)
+            {
+                locked = playing;
+                if (speed != null) speed.interactable = !locked;
+                if (explode != null) explode.interactable = !locked;
+                if (solidFigures && figuresButton != null) figuresButton.interactable = !locked;
+            }
+            return putBack;
+        };
+    }
+
+    // The scene's slider or button wired (in the scene) to a method of this name.
+    private static T FindWired<T>(string method) where T : Selectable
+    {
+        foreach (T s in Object.FindObjectsByType<T>(FindObjectsInactive.Include))
+        {
+            UnityEngine.Events.UnityEventBase e =
+                s is Slider slider ? slider.onValueChanged : s is Button button ? (UnityEngine.Events.UnityEventBase)button.onClick : null;
+            if (e == null) continue;
+            for (int i = 0; i < e.GetPersistentEventCount(); i++)
+                if (e.GetPersistentMethodName(i) == method) return s;
+        }
+        return null;
     }
 
     private static void RefreshLists(ComponentMaker componentMaker, EventLoader eventLoader, TourMaker tourMaker)

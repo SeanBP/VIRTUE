@@ -48,9 +48,9 @@ walks at the usual speed (4 m/s). A jump rises about 2.5 m and carries
 about 4 m forward on level ground, so keep steps under about 2.5 m high
 and gaps under about 4 m. These are metres in the world: in a level with
 ""length_unit"": ""m"" and ""scale"": 1.0, as below, they're the file's
-own numbers. The secret code sets the usual speed; for a level loaded
-from the model list, the menu's Movement Speed slider sets it (a faster
-pace jumps farther, but no higher). A short example:
+own numbers. While a level is played, the walk speed and the explode
+slider stay at their defaults, so every level plays the same for
+everyone. A short example:
 
 {
  ""header"": {

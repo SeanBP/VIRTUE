@@ -301,10 +301,15 @@ public class PlayerController : MonoBehaviour
 
 
     // Update is called once per frame
+    // Longest step gravity walking takes at once: a hitch (a dragged
+    // window, switching apps) otherwise makes one huge fall or jump.
+    private const float MaxGravityStep = 1f / 30f;
+
     void Update()
     {
         if (viewNum == 0)
         {
+            float dt = applyGravity ? Mathf.Min(Time.deltaTime, MaxGravityStep) : Time.deltaTime;
             // Gravity and jumping logic
             if (applyGravity)
             {
@@ -340,7 +345,7 @@ public class PlayerController : MonoBehaviour
                 else
                 {
                     // Apply gravity over time
-                    verticalVelocity.y += gravityStrength * Time.deltaTime;
+                    verticalVelocity.y += gravityStrength * dt;
 
                     // Increment the counter when the player is not grounded
                     notGroundedFrames++;
@@ -391,7 +396,7 @@ public class PlayerController : MonoBehaviour
 
             // Combine movement and vertical velocity
 
-            controller.Move((moveDirection + verticalVelocity) * Time.deltaTime);
+            controller.Move((moveDirection + verticalVelocity) * dt);
         }
         else if (viewNum == 4)
         {

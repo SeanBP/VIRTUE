@@ -12,6 +12,16 @@ namespace VirtueCore.Platformer
     {
         // True while the player walks with gravity.
         public Func<bool> gravityWalking;
+        // True while gravity is on (walking, or in a view or tour meanwhile).
+        public Func<bool> gravityOn;
+        // Sends the player back to the start (which then calls Restarted).
+        public Action restart;
+        // Called every frame with whether a level is being played (a model
+        // with tokens, gravity on): locks the settings that could make it
+        // easier (walk speed, explode, colliders...) at their defaults while
+        // it is, and unlocks them after. Returns true if any setting had to be
+        // put back, which ends the run.
+        public Func<bool, bool> fairPlay;
         // The player's controller (its transform moves with the player).
         public CharacterController controller;
         // The ground the player walks on with gravity; landing on it ends a run.
@@ -37,6 +47,13 @@ namespace VirtueCore.Platformer
     // the player collects the tokens. The count goes back to 0 (and every
     // token comes back) when gravity goes off in any way, when the player
     // lands on the ground or is put back at the start.
+    //
+    // Only a fair run counts: one that began at the start (Restarted) or on
+    // the ground, with the usual settings. A run ends -- and the player is
+    // sent back to the start -- when it stops being one: walking with
+    // gravity again without passing the start (a view, a tour or restored
+    // settings left the player mid-air), a setting put back by fairPlay, the
+    // level changing, or a video being rendered.
     public sealed class PlatformerGame : MonoBehaviour
     {
         public const float TokenSize = 1.3f;
@@ -91,9 +108,20 @@ namespace VirtueCore.Platformer
 
         // ---- Tokens ----
 
+        // Whether the current run is a fair one (see above).
+        private bool armed;
+
+        // The player was put back at the start: a fair run begins.
+        public void Restarted()
+        {
+            ResetRun();
+            armed = true;
+        }
+
         // The model changed: tokens for the new one (if it has any).
         public void ModelChanged()
         {
+            armed = false;
             foreach (GameObject t in tokenObjects)
                 if (t != null) Destroy(t);
             tokenObjects.Clear();
@@ -151,10 +179,20 @@ namespace VirtueCore.Platformer
         {
             // While a recording renders, the recorder puts the tokens where
             // they were; nothing here may move them or count anything.
-            if (config == null || VirtueCore.Recording.RecordingHooks.Rendering) return;
+            if (config == null) return;
+            if (VirtueCore.Recording.RecordingHooks.Rendering)
+            {
+                armed = false;
+                return;
+            }
 
             ReadCode();
             ReadPassphrase();
+
+            bool playing = Active && config.gravityOn != null && config.gravityOn();
+            bool settingPutBack = false;
+            try { settingPutBack = config.fairPlay != null && config.fairPlay(playing); }
+            catch (Exception ex) { Debug.LogWarning("Platformer: " + ex.Message); }
 
             if (messageUntil > 0f && Time.unscaledTime > messageUntil)
             {
@@ -189,6 +227,20 @@ namespace VirtueCore.Platformer
             if (!walking)
             {
                 ResetRun();
+                armed = false;
+                return;
+            }
+
+            // Walking, but not on a fair run: back to the start.
+            if (settingPutBack || !armed)
+            {
+                armed = false;
+                ResetRun();
+                if (config.restart != null)
+                {
+                    try { config.restart(); }
+                    catch (Exception ex) { Debug.LogError("Platformer: couldn't restart: " + ex); }
+                }
                 return;
             }
 
@@ -198,6 +250,7 @@ namespace VirtueCore.Platformer
             if (OnFloor(cc))
             {
                 ResetRun();
+                armed = true;
                 return;
             }
 
