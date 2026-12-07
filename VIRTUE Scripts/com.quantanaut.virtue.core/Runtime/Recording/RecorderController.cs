@@ -84,6 +84,17 @@ namespace VirtueCore.Recording
 
         private const string LogoKey = "recorder.logo";
 
+        // "Smooth camera motion": the video's camera path is smoothed when
+        // it's rendered (SceneRecorder.SmoothCamera), over a Gaussian window of
+        // this many seconds (sigma). Off by default; the live view never is.
+        private const string SmoothKey = "recorder.smooth", SigmaKey = "recorder.smoothSigma";
+        public const float MinSigma = 0.05f, MaxSigma = 1f, DefaultSigma = 0.3f;
+        private bool smooth;
+        private float sigma = DefaultSigma;
+        private Button smoothButton;
+        private Text smoothLabel, sigmaText;
+        private Slider sigmaSlider;
+
         public void Configure(RecorderConfig config)
         {
             this.config = config;
@@ -91,8 +102,14 @@ namespace VirtueCore.Recording
             {
                 ShowLogo = VirtueCore.Shared.SavedSettings.GetBool(LogoKey, true)
             };
-            VirtueCore.Shared.SavedSettings.Register(this,
-                () => VirtueCore.Shared.SavedSettings.SetBool(LogoKey, capture.ShowLogo));
+            smooth = VirtueCore.Shared.SavedSettings.GetBool(SmoothKey, false);
+            sigma = Mathf.Clamp(VirtueCore.Shared.SavedSettings.GetFloat(SigmaKey, DefaultSigma), MinSigma, MaxSigma);
+            VirtueCore.Shared.SavedSettings.Register(this, () =>
+            {
+                VirtueCore.Shared.SavedSettings.SetBool(LogoKey, capture.ShowLogo);
+                VirtueCore.Shared.SavedSettings.SetBool(SmoothKey, smooth);
+                VirtueCore.Shared.SavedSettings.SetFloat(SigmaKey, sigma);
+            });
             hudLayer = new HudLayer(config.hud);
             capture.Hud = hudLayer;
             ShowMenuLogos();
@@ -295,6 +312,7 @@ namespace VirtueCore.Recording
             {
                 try
                 {
+                    recorder.SmoothCamera(smooth ? sigma : 0f);
                     sink = FrameSinks.OpenVideo(RecorderPaths.NewBase(RecorderPaths.Videos(), ".mp4"),
                                                 FrameCapture.Width, FrameCapture.Height, Fps, out note);
                     recorder.BeginReplay();
@@ -461,17 +479,19 @@ namespace VirtueCore.Recording
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Shrink;
             canvasObject.AddComponent<GraphicRaycaster>();
 
-            panel = MakeRect("Recorder Panel", canvasObject.transform, new Vector2(0.5f, 1f), new Vector2(0, -8), new Vector2(300, 62));
+            panel = MakeRect("Recorder Panel", canvasObject.transform, new Vector2(0.5f, 1f), new Vector2(0, -8), new Vector2(300, 90));
             panel.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.65f);
 
-            recordButton = MakeButton(panel.transform, "● Record", new Vector2(-90, 12), new Vector2(110, 26), ToggleRecording);
+            recordButton = MakeButton(panel.transform, "● Record", new Vector2(-90, 26), new Vector2(110, 26), ToggleRecording);
             recordLabel = recordButton.GetComponentInChildren<Text>();
-            screenshotButton = MakeButton(panel.transform, "Screenshot", new Vector2(30, 12), new Vector2(110, 26),
+            screenshotButton = MakeButton(panel.transform, "Screenshot", new Vector2(30, 26), new Vector2(110, 26),
                                           () => screenshotRequested = true);
-            closeButton = MakeButton(panel.transform, "Close", new Vector2(117, 12), new Vector2(56, 26),
+            closeButton = MakeButton(panel.transform, "Close", new Vector2(117, 26), new Vector2(56, 26),
                                      () => panel.SetActive(false));
 
-            GameObject status = MakeRect("Status", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(-30, -15), new Vector2(234, 22));
+            BuildSmoothingRow(-29f);
+
+            GameObject status = MakeRect("Status", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(-30, -1), new Vector2(234, 22));
             statusText = status.AddComponent<Text>();
             statusText.font = recordLabel.font;
             statusText.fontSize = 11;
@@ -483,7 +503,7 @@ namespace VirtueCore.Recording
             statusText.resizeTextMaxSize = 11;
             statusText.raycastTarget = false;
 
-            showButton = MakeButton(panel.transform, "Show", new Vector2(117, -15), new Vector2(56, 20), RevealLastSaved);
+            showButton = MakeButton(panel.transform, "Show", new Vector2(117, -1), new Vector2(56, 20), RevealLastSaved);
             showButton.gameObject.SetActive(false);
 
             overlay = MakeRect("Rendering", canvasObject.transform, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
@@ -503,6 +523,61 @@ namespace VirtueCore.Recording
             overlayText.color = Color.white;
             overlayText.raycastTarget = false;
             cancelButton = MakeButton(box.transform, "Cancel", new Vector2(0, -20), new Vector2(100, 26), () => cancelRequested = true);
+        }
+
+        // The "Smooth camera: On/Off" button and the smoothness slider (sigma,
+        // in seconds), along the panel's bottom.
+        private void BuildSmoothingRow(float y)
+        {
+            smoothButton = MakeButton(panel.transform, "", new Vector2(-90, y), new Vector2(110, 22), () =>
+            {
+                smooth = !smooth;
+                ShowSmoothing();
+            });
+            smoothLabel = smoothButton.GetComponentInChildren<Text>();
+
+            GameObject go = DefaultControls.CreateSlider(new DefaultControls.Resources());
+            go.name = "Smoothness";
+            go.transform.SetParent(panel.transform, false);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(28, y);
+            rt.sizeDelta = new Vector2(112, 12);
+            foreach (Image image in go.GetComponentsInChildren<Image>(true))
+                image.color = image.name == "Background" ? new Color(1f, 1f, 1f, 0.25f)
+                            : image.name == "Fill" ? new Color(0.55f, 0.75f, 1f, 0.9f)
+                            : Color.white;
+            Transform handle = go.transform.Find("Handle Slide Area/Handle");
+            if (handle != null) ((RectTransform)handle).sizeDelta = new Vector2(10, 0);
+            sigmaSlider = go.GetComponent<Slider>();
+            sigmaSlider.minValue = MinSigma;
+            sigmaSlider.maxValue = MaxSigma;
+            sigmaSlider.SetValueWithoutNotify(sigma);
+            sigmaSlider.onValueChanged.AddListener(v =>
+            {
+                sigma = Mathf.Round(v * 100f) / 100f;
+                ShowSmoothing();
+            });
+
+            GameObject label = MakeRect("Smoothness Value", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(117, y), new Vector2(56, 20));
+            sigmaText = label.AddComponent<Text>();
+            sigmaText.font = smoothLabel != null ? smoothLabel.font : null;
+            sigmaText.fontSize = 11;
+            sigmaText.alignment = TextAnchor.MiddleCenter;
+            sigmaText.color = Color.white;
+            sigmaText.raycastTarget = false;
+            ShowSmoothing();
+        }
+
+        private void ShowSmoothing()
+        {
+            if (smoothLabel != null) smoothLabel.text = smooth ? "Smooth camera: On" : "Smooth camera: Off";
+            if (sigmaSlider != null) sigmaSlider.interactable = smooth;
+            if (sigmaText != null)
+            {
+                sigmaText.text = sigma.ToString("0.00") + " s";
+                sigmaText.color = smooth ? Color.white : new Color(1f, 1f, 1f, 0.45f);
+            }
         }
 
         private static GameObject MakeRect(string name, Transform parent, Vector2 anchor, Vector2 position, Vector2 size)

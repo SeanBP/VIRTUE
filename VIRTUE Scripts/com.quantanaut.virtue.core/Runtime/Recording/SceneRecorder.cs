@@ -110,6 +110,8 @@ namespace VirtueCore.Recording
             camera = cam;
             frames.Clear();
             changes.Clear();
+            smoothPosition = null;
+            smoothRotation = null;
             ObjectsLost = false;
 
             var billboardSet = new HashSet<Transform>();
@@ -308,6 +310,9 @@ namespace VirtueCore.Recording
             Recording = false;
             frames.Clear();
             changes.Clear();
+            smoothPosition = null;
+            smoothRotation = null;
+            jumps = null;
         }
 
         // ---- Replay ----
@@ -431,13 +436,166 @@ namespace VirtueCore.Recording
                 nextFrame++;
             }
 
-            // The camera between the two recorded frames around t.
+            // The camera between the two recorded frames around t (their
+            // smoothed places, if SmoothCamera made them).
             int j = Mathf.Max(nextFrame - 1, 0);
-            CameraSample a = frames[j];
-            CameraSample b = j + 1 < frames.Count ? frames[j + 1] : a;
+            CameraSample a = Smoothed(j);
+            CameraSample b = j + 1 < frames.Count ? Smoothed(j + 1) : a;
             float span = b.time - a.time;
             float u = span > 1e-6f ? Mathf.Clamp01((t - a.time) / span) : 0f;
+            // Across a jump the camera cuts, rather than flying between the two.
+            if (jumps != null && j + 1 < jumps.Length && jumps[j + 1]) u = u < 1f ? 0f : 1f;
             ApplyCamera(a, b, u);
+        }
+
+        // ---- Smoothing the camera (for the render only) ----
+
+        // Each frame's smoothed camera place, or null when not smoothing.
+        private Vector3[] smoothPosition;
+        private Quaternion[] smoothRotation;
+        // jumps[i]: the camera jumped between frames i-1 and i (FindJumps).
+        private bool[] jumps;
+        private float[] frameSpan;
+
+        // How far apart (seconds) the camera may be smoothed: the Gaussian
+        // window is cut at this many sigmas.
+        private const float WindowSigmas = 3f;
+
+        public int SmoothingBreaks { get; private set; }
+
+        private CameraSample Smoothed(int i)
+        {
+            CameraSample s = frames[i];
+            if (smoothPosition != null)
+            {
+                s.position = smoothPosition[i];
+                s.rotation = smoothRotation[i];
+            }
+            return s;
+        }
+
+        // Smooths the recorded camera path for the render that follows (sigma
+        // in seconds; 0 or less: as recorded). The whole path is known, so the
+        // smoothing is centred -- each frame averages the frames before and
+        // after it, weighted by a Gaussian in time (not frame count, so the
+        // recording's frame rate doesn't matter) -- and lags nothing. Position
+        // is averaged per component, rotation as quaternions (each turned to
+        // the same hemisphere as the frame's own, then normalised), roll
+        // included. Near the start and end, and at a jump (a teleport, a
+        // switch between perspective and orthographic, a sudden turn), the
+        // window shrinks evenly on both sides, so the first and last frames,
+        // and the frames either side of a jump, stay where they were.
+        // Call before every render, smoothing or not: it also finds the jumps,
+        // which the replay cuts across instead of flying between.
+        public void SmoothCamera(float sigma)
+        {
+            smoothPosition = null;
+            smoothRotation = null;
+            SmoothingBreaks = 0;
+            int n = frames.Count;
+            jumps = n > 1 ? FindJumps() : null;
+            if (sigma <= 0f || n < 3) return;
+
+            // Where each stretch without a jump starts.
+            bool[] jumpBefore = jumps;
+            int[] segStart = new int[n], segEnd = new int[n];
+            for (int i = 0, s = 0; i < n; i++)
+            {
+                if (i > 0 && jumpBefore[i]) { s = i; SmoothingBreaks++; }
+                segStart[i] = s;
+            }
+
+            // The time each frame stands for (half the gap to each
+            // neighbour in its stretch), so a burst of fast frames doesn't
+            // outweigh a few slow ones: the average is over time.
+            frameSpan = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float before = i > segStart[i] ? frames[i].time - frames[i - 1].time : 0f;
+                float after = i + 1 < n && !jumpBefore[i + 1] ? frames[i + 1].time - frames[i].time : 0f;
+                frameSpan[i] = Mathf.Max(0.5f * (before + after), 1e-4f);
+            }
+            for (int i = n - 1, e = n - 1; i >= 0; i--)
+            {
+                segEnd[i] = e;
+                if (jumpBefore[i]) e = i - 1;
+            }
+
+            var pos = new Vector3[n];
+            var rot = new Quaternion[n];
+            float maxHalf = WindowSigmas * sigma;
+            float inv2s2 = 1f / (2f * sigma * sigma);
+            for (int i = 0; i < n; i++)
+            {
+                float t = frames[i].time;
+                float half = Mathf.Min(maxHalf, t - frames[segStart[i]].time, frames[segEnd[i]].time - t);
+                Quaternion own = frames[i].rotation;
+                if (half <= 0f)
+                {
+                    pos[i] = frames[i].position;
+                    rot[i] = own;
+                    continue;
+                }
+
+                Vector3 p = Vector3.zero;
+                Vector4 q = Vector4.zero;
+                float total = 0f;
+                for (int j = i; j >= segStart[i] && t - frames[j].time <= half; j--)
+                    Add(j, t, inv2s2, own, ref p, ref q, ref total);
+                for (int j = i + 1; j <= segEnd[i] && frames[j].time - t <= half; j++)
+                    Add(j, t, inv2s2, own, ref p, ref q, ref total);
+
+                pos[i] = p / total;
+                float m = q.magnitude;
+                rot[i] = m > 1e-6f ? new Quaternion(q.x / m, q.y / m, q.z / m, q.w / m) : own;
+            }
+            smoothPosition = pos;
+            smoothRotation = rot;
+        }
+
+        private void Add(int j, float t, float inv2s2, Quaternion own, ref Vector3 p, ref Vector4 q, ref float total)
+        {
+            float d = frames[j].time - t;
+            float w = Mathf.Exp(-d * d * inv2s2) * frameSpan[j];
+            p += w * frames[j].position;
+            Quaternion r = frames[j].rotation;
+            float sign = Quaternion.Dot(r, own) < 0f ? -w : w;
+            q += new Vector4(r.x, r.y, r.z, r.w) * sign;
+            total += w;
+        }
+
+        // jump[i]: the camera jumped between frames i-1 and i -- projection
+        // switched; it turned more than 25 degrees at over 900 degrees a
+        // second; or it moved more than a metre in one frame, and over 20
+        // times as far as the frames around it typically do (a teleport, or
+        // the floating origin moving for a far tour scene).
+        private bool[] FindJumps()
+        {
+            int n = frames.Count;
+            var jump = new bool[n];
+            var step = new float[n];
+            for (int i = 1; i < n; i++) step[i] = Vector3.Distance(frames[i - 1].position, frames[i].position);
+
+            const int Around = 10;
+            var near = new List<float>(2 * Around);
+            for (int i = 1; i < n; i++)
+            {
+                CameraSample a = frames[i - 1], b = frames[i];
+                if (a.orthographic != b.orthographic) { jump[i] = true; continue; }
+
+                float dt = Mathf.Max(b.time - a.time, 1e-4f);
+                float angle = Quaternion.Angle(a.rotation, b.rotation);
+                if (angle > 25f && angle / dt > 900f) { jump[i] = true; continue; }
+
+                if (step[i] <= 1f) continue;
+                near.Clear();
+                for (int k = Mathf.Max(1, i - Around); k <= Mathf.Min(n - 1, i + Around); k++)
+                    if (k != i) near.Add(step[k]);
+                near.Sort();
+                float typical = near.Count > 0 ? near[near.Count / 2] : 0f;
+                if (step[i] > 20f * typical) jump[i] = true;
+            }
+            return jump;
         }
 
         private void Apply(Change c)
