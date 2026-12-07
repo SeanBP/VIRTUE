@@ -35,10 +35,14 @@ namespace VirtueCore.Shared
         }
 
         // Dropdown label: the relative path without its extension, so files
-        // in subfolders show which folder they're in ("LHC/ATLAS").
+        // in subfolders show which folder they're in ("LHC/ATLAS"). A full
+        // path (a file in the user's data folder) shows just its file name.
         public static string DisplayName(string relativePath)
         {
-            return StripExtension(Normalize(relativePath));
+            string p = Normalize(relativePath);
+            if (!string.IsNullOrEmpty(p) && Path.IsPathRooted(p))
+                p = Path.GetFileName(p);
+            return StripExtension(p);
         }
 
         // Turns `path` into a relative name under root if it's an absolute

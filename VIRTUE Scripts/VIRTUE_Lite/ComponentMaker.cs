@@ -67,6 +67,8 @@ public class ComponentMaker : MonoBehaviour
     // and its header's finish_text, for the platformer (PlatformerSetup).
     public List<Vector3> Tokens { get; private set; } = new List<Vector3>();
     public string FinishText { get; private set; } = "";
+    // The current model's header.event_file (its fireworks, for a level).
+    public string EventFile { get; private set; } = "";
     // After a model is built or cleared.
     public event Action ModelChanged;
     public GameObject ActiveModel => activeModel;
@@ -738,6 +740,7 @@ public class ComponentMaker : MonoBehaviour
         partLookup = null;
         Tokens = new List<Vector3>();
         FinishText = "";
+        EventFile = "";
         lineObjects = new List<GameObject>();
         pivots = new List<GameObject>();
         for (int i = 0; i < components.Length; i++)
@@ -835,6 +838,7 @@ public class ComponentMaker : MonoBehaviour
                     pivots.AddRange(buildResult.Pivots);
                     Tokens = buildResult.Tokens;
                     FinishText = componentListWrapper.header.finish_text ?? "";
+                    EventFile = componentListWrapper.header.event_file ?? "";
 
                     // Store original alpha values for tour mode
                     detectorPartAlphas.Clear();
@@ -980,23 +984,20 @@ public class ComponentMaker : MonoBehaviour
         }
 
         // All accepted files in Models and its subfolders, as paths relative
-        // to Models ("LHC/ATLAS.json"); top-level files keep plain names.
-        List<string> allFiles = FileListing.ListFiles(path,
-            file => acceptedExtensions.Contains(Path.GetExtension(file).ToLower()));
-
-        foreach (string fileName in allFiles)
+        // to Models ("LHC/ATLAS.json"; top-level files keep plain names),
+        // then those in the user's data folder's Models, by full path (see
+        // UserDataFolder).
+        foreach (UserDataFolder.Entry entry in UserDataFolder.List(path, "Models",
+            file => acceptedExtensions.Contains(Path.GetExtension(file).ToLower())))
         {
-            string file = FileListing.FullPath(path, fileName);
-            string extension = Path.GetExtension(fileName).ToLower();
-
-            if (extension == ".json" && FileHeaderFlags.IsHidden(file))
+            if (entry.Hidden)
             {
-                hiddenFileNames.Add(fileName);
+                hiddenFileNames.Add(entry.Name);
                 continue;
             }
 
-            fileNames.Add(fileName); // Store for selection handling
-            displayNames.Add(FileListing.DisplayName(fileName)); // "LHC/ATLAS"
+            fileNames.Add(entry.Name); // Store for selection handling
+            displayNames.Add(entry.Label); // "LHC/ATLAS"
         }
 
 

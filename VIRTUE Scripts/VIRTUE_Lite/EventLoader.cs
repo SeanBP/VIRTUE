@@ -373,7 +373,11 @@ public class EventLoader : MonoBehaviour
     // the one loaded (and isn't still loading). False otherwise.
     public bool PlayEventOnce(string file, int index)
     {
-        if (loadingEvent || inTour || !string.Equals(filename, file, System.StringComparison.OrdinalIgnoreCase))
+        // By file name: the loaded file may be listed by its full path (a
+        // file in the user's data folder).
+        if (loadingEvent || inTour || string.IsNullOrEmpty(file) || string.IsNullOrEmpty(filename) ||
+            !string.Equals(Path.GetFileName(FileListing.Normalize(filename)), Path.GetFileName(FileListing.Normalize(file)),
+                           System.StringComparison.OrdinalIgnoreCase))
             return false;
         if (hitObjects == null || index < 0 || index >= hitObjects.Length)
             return false;
@@ -1316,8 +1320,10 @@ public class EventLoader : MonoBehaviour
         }
 
         // All .json files in Events and its subfolders, as paths relative to
-        // Events ("LHC/run1.json"); top-level files keep plain names.
-        List<string> files = FileListing.ListFiles(path,
+        // Events ("LHC/run1.json"; top-level files keep plain names), then
+        // those in the user's data folder's Events, by full path (see
+        // UserDataFolder).
+        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "Events",
             file => string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase));
 
         // Clear existing options and populate new ones
@@ -1326,19 +1332,16 @@ public class EventLoader : MonoBehaviour
         displayNames.Clear();
         hiddenFileNames.Clear();
 
-        foreach (string fileName in files)
+        foreach (UserDataFolder.Entry entry in files)
         {
-            string file = FileListing.FullPath(path, fileName);
-            string displayName = FileListing.DisplayName(fileName); // "LHC/run1"
-
-            if (FileHeaderFlags.IsHidden(file))
+            if (entry.Hidden)
             {
-                hiddenFileNames.Add(fileName);
+                hiddenFileNames.Add(entry.Name);
                 continue;
             }
 
-            fileNames.Add(fileName); // Store for selection handling
-            displayNames.Add(displayName); // Store display name for dropdown
+            fileNames.Add(entry.Name); // Store for selection handling
+            displayNames.Add(entry.Label); // "LHC/run1"
         }
 
         // Add file names to the dropdown

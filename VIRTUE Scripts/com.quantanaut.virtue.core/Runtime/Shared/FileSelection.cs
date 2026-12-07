@@ -47,7 +47,9 @@ namespace VirtueCore.Shared
         // re-find the current file after the list is refreshed, where
         // FindIndex's extension-insensitive fallbacks could wrongly pick e.g.
         // foo.json after foo.fbx was deleted (or a same-named file in
-        // another folder). An absolute path is matched on its file name.
+        // another folder). An absolute path is matched whole (files in the
+        // user's data folder are listed by full path, see UserDataFolder),
+        // then on its file name.
         public static int FindExact(IList<string> names, string requested)
         {
             if (names == null || string.IsNullOrWhiteSpace(requested))
@@ -55,7 +57,10 @@ namespace VirtueCore.Shared
 
             if (Path.IsPathRooted(requested.Trim()))
             {
-                string name = Path.GetFileName(PathKey(requested));
+                string full = PathKey(requested);
+                int whole = Find(names, n => Same(PathKey(n), full));
+                if (whole >= 0) return whole;
+                string name = Path.GetFileName(full);
                 return Find(names, n => Same(PathKey(n), name));
             }
 

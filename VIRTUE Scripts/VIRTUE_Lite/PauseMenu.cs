@@ -74,6 +74,14 @@ public class PauseMenu : MonoBehaviour
         eventLoader = FindAnyObjectByType<EventLoader>();
         ErrorMessage.EnableClickToDismiss(errorText);
 
+        // The data folder row (Browse / Open / Default) along the bottom of
+        // the settings menu, its buttons made like the Credits button.
+        Transform creditsButton = mainMenu.transform.Find("Credits");
+        DataFolderPanel.Install(mainMenu.GetComponent<RectTransform>(),
+            creditsButton != null ? creditsButton.GetComponent<Button>() : mainMenu.GetComponentInChildren<Button>(true),
+            RefreshFileLists,
+            message => { if (errorText != null) errorText.text = message; });
+
         RestoreSettings();
     }
 

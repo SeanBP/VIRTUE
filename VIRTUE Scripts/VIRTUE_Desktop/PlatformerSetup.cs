@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -39,6 +40,7 @@ public static class PlatformerSetup
             }
         }
 
+        PlatformerGame game = null;
         GameObject floor = player.Floor;
         var config = new PlatformerConfig
         {
@@ -48,7 +50,8 @@ public static class PlatformerSetup
             modelRoot = () => componentMaker.ActiveModel,
             tokens = () => componentMaker.Tokens,
             finishText = () => componentMaker.FinishText,
-            playFirework = i => { if (eventLoader != null) eventLoader.PlayEventOnce(EventFile, i); },
+            // The level's own event file (header.event_file), whichever level it is.
+            playFirework = i => { if (eventLoader != null) eventLoader.PlayEventOnce(componentMaker.EventFile, i); },
             codeBlocked = () => (tourMaker != null && tourMaker.TourActive) || RecordingHooks.Rendering,
             tokenTexture = Resources.Load<Texture2D>("PlatformerToken"),
             hudAnchor = hudAnchor,
@@ -56,9 +59,16 @@ public static class PlatformerSetup
             {
                 if (tourMaker != null && tourMaker.TourActive) return;
                 // In a build the platformer's files are locked until the code
-                // is first entered; then they stay in Models and Events.
-                if (LockedFiles.TryUnlock(PlatformerGame.CodePhrase, out _, out _))
+                // is first entered; then they're written to the user's data
+                // folder (Models/Platformer, Events/Platformer), where they
+                // stay and can be changed. Said once, when they're written
+                // (or if they couldn't be).
+                if (LockedFiles.TryUnlock(PlatformerGame.CodePhrase, out string unlocked, out List<string> written))
+                {
                     RefreshLists(componentMaker, eventLoader, tourMaker);
+                    if (game != null && !string.IsNullOrEmpty(unlocked) && (written.Count > 0 || unlocked.StartsWith("Couldn't")))
+                        game.ShowMessage(unlocked);
+                }
                 if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 // Gravity goes on (below), so the platforms are solid, as
@@ -74,7 +84,7 @@ public static class PlatformerSetup
         };
 
         var gameObject = new GameObject("Platformer");
-        PlatformerGame game = gameObject.AddComponent<PlatformerGame>();
+        game = gameObject.AddComponent<PlatformerGame>();
         game.Configure(config);
 
         componentMaker.ModelChanged += () =>

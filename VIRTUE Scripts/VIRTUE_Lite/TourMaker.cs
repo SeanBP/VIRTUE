@@ -95,9 +95,10 @@ public class TourMaker : MonoBehaviour
             return;
         }
 
-        // Tours in Tours and its subfolders; subfolder tours are labelled
+        // Tours in Tours and its subfolders, then in the user's data
+        // folder's Tours (see UserDataFolder); subfolder tours are labelled
         // with their folder ("LHC/ATLAS_Tour").
-        List<string> files = FileListing.ListFiles(path,
+        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "Tours",
             file => string.Equals(Path.GetExtension(file), ".json", System.StringComparison.OrdinalIgnoreCase));
 
         tourDropdown.ClearOptions();
@@ -109,14 +110,14 @@ public class TourMaker : MonoBehaviour
         string defaultName = SavedSettings.GetString(TourKey, "EIC Tour");
         bool defaultFound = false;
 
-        foreach (string relative in files)
+        foreach (UserDataFolder.Entry entry in files)
         {
-            string name = FileListing.DisplayName(relative);
-            string fullPath = FileListing.FullPath(path, relative);
+            string name = entry.Label;
+            string fullPath = entry.FullPath;
 
             // Tours whose header has "hidden": true are left out of the
             // list, the same as hidden model and event files.
-            if (FileHeaderFlags.IsHidden(fullPath))
+            if (entry.Hidden)
                 continue;
 
             tourFiles.Add(fullPath);

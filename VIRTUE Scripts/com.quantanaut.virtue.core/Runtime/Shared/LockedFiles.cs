@@ -8,33 +8,40 @@ using UnityEngine;
 
 namespace VirtueCore.Shared
 {
-    // Files a build keeps locked until a passphrase is typed. Each pack in
-    // StreamingAssets/Locked holds some files, encrypted with its passphrase;
-    // the right passphrase writes them back to their places in StreamingAssets
-    // (Models/..., Events/..., Tours/...), where they then stay like any other
-    // file. The packs are made at build time (LockedFilesBuild, in the
-    // editor). A passphrase is compared as lower-case letters and digits only,
-    // so "Desertron", "DESERTRON" and "deser tron" are the same; the arrow
-    // characters are kept too, for codes typed with the arrow keys.
+    // Files a build keeps locked until a passphrase is typed. Each pack holds
+    // some files, encrypted with its passphrase; the packs are made at build
+    // time (LockedFilesBuild, in the editor) and built into the app's own
+    // asset files as Resources/VirtueLocked/<pack>.bytes, so a build has no
+    // separate locked files. The right passphrase writes a pack's files to the
+    // user's data folder (UserDataFolder: Models/..., Events/..., Tours/...),
+    // where they then stay like any other file there -- never into the app's
+    // own folder. A passphrase is compared as lower-case letters and digits
+    // only, so "Desertron", "DESERTRON" and "deser tron" are the same; the
+    // arrow characters are kept too, for codes typed with the arrow keys.
+    //
+    // In the editor the packs aren't used (the files are in StreamingAssets),
+    // unless a test sets Root.
     public static class LockedFiles
     {
-        public const string FolderName = "Locked";
-        public const string Extension = ".bin";
+        public const string ResourceFolder = "VirtueLocked";
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("VLCK1");
 
-        // Where the files go: StreamingAssets, unless set otherwise (for a test).
+        // In a pack's message, replaced by the data folder.
+        public const string FolderToken = "{folder}";
+
+        // Where the files go: the data folder, unless set otherwise (for a
+        // test, which also lets the editor use packs in Resources).
         public static string Root
         {
-            get => root ?? Application.streamingAssetsPath;
+            get => root ?? UserDataFolder.Folder;
             set { root = value; packs = null; }
         }
         private static string root;
 
-        public static string Folder => Path.Combine(Root, FolderName);
-
         private sealed class Pack
         {
-            public string path;
+            public string name;
+            public byte[] data;
             public int length;
             public byte[] salt, check;
         }
@@ -65,8 +72,8 @@ namespace VirtueCore.Shared
         }
 
         // Tries a whole passphrase. True if it opened a pack; `message` is the
-        // pack's message, `written` the files put back (files already in
-        // place are left as they are, in case they've been edited).
+        // pack's message, `written` the files put in the data folder (files
+        // already there are left as they are, in case they've been edited).
         public static bool TryUnlock(string phrase, out string message, out List<string> written)
         {
             message = null;
@@ -98,25 +105,32 @@ namespace VirtueCore.Shared
         {
             if (packs != null) return packs;
             packs = new List<Pack>();
+            if (Application.isEditor && root == null) return packs;
             try
             {
-                if (!Directory.Exists(Folder)) return packs;
-                foreach (string file in Directory.GetFiles(Folder, "*" + Extension))
+                foreach (TextAsset asset in Resources.LoadAll<TextAsset>(ResourceFolder))
                 {
-                    try
-                    {
-                        using (var r = new BinaryReader(File.OpenRead(file)))
-                        {
-                            byte[] magic = r.ReadBytes(Magic.Length);
-                            if (!Same(magic, Magic)) continue;
-                            packs.Add(new Pack { path = file, length = r.ReadByte(), salt = r.ReadBytes(16), check = r.ReadBytes(32) });
-                        }
-                    }
-                    catch (Exception ex) { Debug.LogWarning("LockedFiles: can't read " + file + ": " + ex.Message); }
+                    byte[] data = asset.bytes;
+                    int at = 0;
+                    if (data == null || data.Length < Magic.Length + 1 + 16 + 32 + 16) continue;
+                    byte[] magic = Slice(data, ref at, Magic.Length);
+                    if (!Same(magic, Magic)) continue;
+                    int length = data[at++];
+                    byte[] salt = Slice(data, ref at, 16);
+                    byte[] check = Slice(data, ref at, 32);
+                    packs.Add(new Pack { name = asset.name, data = data, length = length, salt = salt, check = check });
                 }
             }
             catch (Exception ex) { Debug.LogWarning("LockedFiles: " + ex.Message); }
             return packs;
+        }
+
+        private static byte[] Slice(byte[] data, ref int at, int count)
+        {
+            byte[] part = new byte[count];
+            Array.Copy(data, at, part, 0, count);
+            at += count;
+            return part;
         }
 
         private static bool Matches(Pack p, string normal) => Same(Hash("check", p.salt, normal), p.check);
@@ -124,9 +138,10 @@ namespace VirtueCore.Shared
         private static bool Open(Pack p, string normal, out string message, List<string> written)
         {
             message = null;
+            string folder = Root;
             try
             {
-                byte[] all = File.ReadAllBytes(p.path);
+                byte[] all = p.data;
                 int at = Magic.Length + 1 + 16 + 32;
                 byte[] iv = new byte[16];
                 Array.Copy(all, at, iv, 0, 16);
@@ -141,11 +156,11 @@ namespace VirtueCore.Shared
                         plain = dec.TransformFinalBlock(all, at, all.Length - at);
                 }
 
-                string baseDir = Path.GetFullPath(Root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                string baseDir = Path.GetFullPath(folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
                 using (var z = new GZipStream(new MemoryStream(plain), CompressionMode.Decompress))
                 using (var r = new BinaryReader(z, Encoding.UTF8))
                 {
-                    message = r.ReadString();
+                    message = (r.ReadString() ?? "").Replace(FolderToken, folder);
                     int count = r.ReadInt32();
                     for (int i = 0; i < count; i++)
                     {
@@ -163,15 +178,16 @@ namespace VirtueCore.Shared
             }
             catch (Exception ex)
             {
-                Debug.LogError("LockedFiles: couldn't unlock " + Path.GetFileName(p.path) + ": " + ex.Message);
-                message = "Couldn't write the unlocked files: " + ex.Message;
+                Debug.LogError("LockedFiles: couldn't unlock " + p.name + ": " + ex.Message);
+                message = "Couldn't write the unlocked files to " + folder + ":\n" + ex.Message +
+                          "\nChoose another data folder in the settings menu and try again.";
                 return true;
             }
         }
 
         // ---- Making a pack (LockedFilesBuild) ----
 
-        // files: path relative to StreamingAssets ("Models/SSC/GEM.json") and contents.
+        // files: path relative to the data folder ("Models/SSC/GEM.json") and contents.
         public static void Write(string packPath, string passphrase, string message, IList<KeyValuePair<string, byte[]>> files)
         {
             string normal = Normalize(passphrase);
