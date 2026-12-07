@@ -479,19 +479,24 @@ namespace VirtueCore.Recording
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Shrink;
             canvasObject.AddComponent<GraphicRaycaster>();
 
-            panel = MakeRect("Recorder Panel", canvasObject.transform, new Vector2(0.5f, 1f), new Vector2(0, -8), new Vector2(300, 90));
+            // Top centre, but below the HUD's three information lines (the
+            // HUD canvas uses this same 800x600 scaling, its lines filling the
+            // top 75 units across the screen) and clear of the colour bar on
+            // the left, so the panel never covers HUD text.
+            panel = MakeRect("Recorder Panel", canvasObject.transform, new Vector2(0.5f, 1f), new Vector2(0, -80), new Vector2(300, 90));
             panel.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.65f);
 
-            recordButton = MakeButton(panel.transform, "● Record", new Vector2(-90, 26), new Vector2(110, 26), ToggleRecording);
+            // Three columns, 8 apart: x from -143 to -43, -35 to 65, 73 to 143.
+            recordButton = MakeButton(panel.transform, "● Record", new Vector2(-93, 26), new Vector2(100, 26), ToggleRecording);
             recordLabel = recordButton.GetComponentInChildren<Text>();
-            screenshotButton = MakeButton(panel.transform, "Screenshot", new Vector2(30, 26), new Vector2(110, 26),
+            screenshotButton = MakeButton(panel.transform, "Screenshot", new Vector2(15, 26), new Vector2(100, 26),
                                           () => screenshotRequested = true);
-            closeButton = MakeButton(panel.transform, "Close", new Vector2(117, 26), new Vector2(56, 26),
+            closeButton = MakeButton(panel.transform, "Close", new Vector2(108, 26), new Vector2(70, 26),
                                      () => panel.SetActive(false));
 
             BuildSmoothingRow(-29f);
 
-            GameObject status = MakeRect("Status", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(-30, -1), new Vector2(234, 22));
+            GameObject status = MakeRect("Status", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(-39, -1), new Vector2(208, 22));
             statusText = status.AddComponent<Text>();
             statusText.font = recordLabel.font;
             statusText.fontSize = 11;
@@ -503,8 +508,18 @@ namespace VirtueCore.Recording
             statusText.resizeTextMaxSize = 11;
             statusText.raycastTarget = false;
 
-            showButton = MakeButton(panel.transform, "Show", new Vector2(117, -1), new Vector2(56, 20), RevealLastSaved);
+            showButton = MakeButton(panel.transform, "Show", new Vector2(108, -1), new Vector2(70, 20), RevealLastSaved);
             showButton.gameObject.SetActive(false);
+
+            // One caption size along the top (for every text each button can
+            // show), the smoothing button's own no larger, each fitting.
+            int top = FittingSize(14,
+                (recordLabel, new[] { "● Record", "■ Stop" }),
+                (screenshotButton.GetComponentInChildren<Text>(), new[] { "Screenshot" }),
+                (closeButton.GetComponentInChildren<Text>(), new[] { "Close" }),
+                (showButton.GetComponentInChildren<Text>(), new[] { "Show" }));
+            FittingSize(top, (smoothLabel, new[] { "Smooth camera: On", "Smooth camera: Off" }));
+            ShowSmoothing();
 
             overlay = MakeRect("Rendering", canvasObject.transform, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
             RectTransform ort = overlay.GetComponent<RectTransform>();
@@ -529,7 +544,8 @@ namespace VirtueCore.Recording
         // in seconds), along the panel's bottom.
         private void BuildSmoothingRow(float y)
         {
-            smoothButton = MakeButton(panel.transform, "", new Vector2(-90, y), new Vector2(110, 22), () =>
+            // Under the top row's columns: button, slider, value.
+            smoothButton = MakeButton(panel.transform, "", new Vector2(-93, y), new Vector2(100, 22), () =>
             {
                 smooth = !smooth;
                 ShowSmoothing();
@@ -541,8 +557,8 @@ namespace VirtueCore.Recording
             go.transform.SetParent(panel.transform, false);
             RectTransform rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = new Vector2(28, y);
-            rt.sizeDelta = new Vector2(112, 12);
+            rt.anchoredPosition = new Vector2(15, y);
+            rt.sizeDelta = new Vector2(92, 12);
             foreach (Image image in go.GetComponentsInChildren<Image>(true))
                 image.color = image.name == "Background" ? new Color(1f, 1f, 1f, 0.25f)
                             : image.name == "Fill" ? new Color(0.55f, 0.75f, 1f, 0.9f)
@@ -559,7 +575,7 @@ namespace VirtueCore.Recording
                 ShowSmoothing();
             });
 
-            GameObject label = MakeRect("Smoothness Value", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(117, y), new Vector2(56, 20));
+            GameObject label = MakeRect("Smoothness Value", panel.transform, new Vector2(0.5f, 0.5f), new Vector2(108, y), new Vector2(70, 20));
             sigmaText = label.AddComponent<Text>();
             sigmaText.font = smoothLabel != null ? smoothLabel.font : null;
             sigmaText.fontSize = 11;
@@ -610,12 +626,43 @@ namespace VirtueCore.Recording
             Text text = go.GetComponentInChildren<Text>(true);
             if (text != null)
             {
+                // A fixed size, set by FittingSize where it matters (best fit
+                // can't shrink text that overflows sideways).
                 text.text = label;
-                text.resizeTextForBestFit = true;
-                text.resizeTextMinSize = 8;
-                text.resizeTextMaxSize = 14;
+                text.resizeTextForBestFit = false;
+                text.horizontalOverflow = HorizontalWrapMode.Overflow;
+                text.fontSize = 14;
             }
             return button;
+        }
+
+        // The largest font size up to `max` at which every text each caption
+        // can show fits its button with a little room; sets it on all of
+        // them and returns it.
+        private static int FittingSize(int max, params (Text text, string[] variants)[] captions)
+        {
+            int size = max;
+            for (; size > 6; size--)
+            {
+                bool fits = true;
+                foreach (var c in captions)
+                {
+                    if (c.text == null) continue;
+                    c.text.fontSize = size;
+                    float room = c.text.rectTransform.rect.width - 8f;
+                    string current = c.text.text;
+                    foreach (string v in c.variants)
+                    {
+                        c.text.text = v;
+                        if (c.text.preferredWidth > room) fits = false;
+                    }
+                    c.text.text = current;
+                    if (!fits) break;
+                }
+                if (fits) break;
+            }
+            foreach (var c in captions) if (c.text != null) c.text.fontSize = size;
+            return size;
         }
     }
 }

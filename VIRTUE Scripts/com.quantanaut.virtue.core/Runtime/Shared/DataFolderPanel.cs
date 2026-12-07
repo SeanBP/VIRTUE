@@ -12,7 +12,7 @@ namespace VirtueCore.Shared
     public sealed class DataFolderPanel : MonoBehaviour
     {
         // The row's height, in the menu's own units.
-        private const float RowHeight = 30f;
+        private const float RowHeight = 33f;
 
         private Text label;
         private Action changed;
@@ -59,30 +59,35 @@ namespace VirtueCore.Shared
             panel.showError = showError;
 
             // Positions from the menu's bottom-right corner: the label under
-            // the sliders on the left, the buttons under the right column.
-            const float y = 17f, h = 24f;
+            // the sliders on the left, the buttons under the right column
+            // (together as wide as its grid of buttons), as far above the
+            // menu's bottom edge as that grid is from its right edge.
+            const float y = 20f, h = 24f, labelH = 28f;
             if (style != null)
             {
                 var go = new GameObject("Folder", typeof(RectTransform), typeof(Text));
-                var rt = Place(go, rowRect, -205f, y, 124f, h + 4f);
+                Place(go, rowRect, -205f, y, LabelWidth, labelH);
                 Text text = go.GetComponent<Text>();
                 text.font = style.font;
                 text.fontStyle = FontStyle.Normal;
                 text.color = style.color;
                 text.alignment = TextAnchor.MiddleLeft;
-                text.horizontalOverflow = HorizontalWrapMode.Wrap;
-                text.verticalOverflow = VerticalWrapMode.Truncate;
-                text.resizeTextForBestFit = true;
-                text.resizeTextMaxSize = Mathf.Max(1, Mathf.RoundToInt(style.fontSize * 0.8f));
-                text.resizeTextMinSize = Mathf.Max(1, style.fontSize / 3);
-                text.fontSize = text.resizeTextMaxSize;
+                // Two lines, never wrapped: the path is shortened to fit (UpdateLabel).
+                text.horizontalOverflow = HorizontalWrapMode.Overflow;
+                text.verticalOverflow = VerticalWrapMode.Overflow;
+                text.resizeTextForBestFit = false;
+                text.fontSize = Mathf.Max(1, Mathf.Min(Mathf.RoundToInt(style.fontSize * 0.8f), Mathf.FloorToInt(labelH / 2.4f)));
                 text.raycastTarget = false;
                 panel.label = text;
             }
 
-            panel.AddButton(template, rowRect, "Browse", -116.5f, y, h, panel.Browse);
-            panel.AddButton(template, rowRect, "Open", -72.5f, y, h, panel.Open);
-            panel.AddButton(template, rowRect, "Default", -28.5f, y, h, panel.UseDefault);
+            Text[] captions =
+            {
+                panel.AddButton(template, rowRect, "Browse", -116.5f, y, h, panel.Browse),
+                panel.AddButton(template, rowRect, "Open", -72.5f, y, h, panel.Open),
+                panel.AddButton(template, rowRect, "Default", -28.5f, y, h, panel.UseDefault)
+            };
+            SameFittingSize(captions);
 
             UserDataFolder.Changed += panel.UpdateLabel;
             panel.UpdateLabel();
@@ -102,12 +107,14 @@ namespace VirtueCore.Shared
             return rt;
         }
 
-        private void AddButton(Button template, RectTransform parent, string caption, float x, float y, float h, Action click)
+        private const float ButtonWidth = 42f, LabelWidth = 124f;
+
+        private Text AddButton(Button template, RectTransform parent, string caption, float x, float y, float h, Action click)
         {
             GameObject go = Instantiate(template.gameObject);
             go.name = caption;
             go.SetActive(true);
-            Place(go, parent, x, y, 42f, h);
+            Place(go, parent, x, y, ButtonWidth, h);
             Button button = go.GetComponent<Button>();
             button.onClick = new Button.ButtonClickedEvent();
             button.onClick.AddListener(() => click());
@@ -115,15 +122,50 @@ namespace VirtueCore.Shared
             if (text != null)
             {
                 text.text = caption;
-                text.resizeTextForBestFit = true;
-                text.resizeTextMaxSize = text.fontSize;
-                text.resizeTextMinSize = Mathf.Max(1, text.fontSize / 3);
+                text.resizeTextForBestFit = false;
+                text.horizontalOverflow = HorizontalWrapMode.Overflow;
             }
+            return text;
         }
 
+        // One font size for all the captions: the largest (up to the
+        // template's) at which each fits its button with a little room.
+        private static void SameFittingSize(Text[] captions)
+        {
+            int size = int.MaxValue;
+            foreach (Text t in captions) if (t != null) size = Mathf.Min(size, t.fontSize);
+            if (size == int.MaxValue) return;
+            for (; size > 4; size--)
+            {
+                bool fits = true;
+                foreach (Text t in captions)
+                {
+                    if (t == null) continue;
+                    t.fontSize = size;
+                    float room = Mathf.Min(t.rectTransform.rect.width, ButtonWidth) - 6f;
+                    if (t.preferredWidth > room) { fits = false; break; }
+                }
+                if (fits) break;
+            }
+            foreach (Text t in captions) if (t != null) t.fontSize = size;
+        }
+
+        // "Data folder:" and the path under it, shortened from the start
+        // ("…/Documents/VIRTUE") if it's wider than the label.
         private void UpdateLabel()
         {
-            if (label != null) label.text = "Data folder:\n" + UserDataFolder.Folder;
+            if (label == null) return;
+            string path = UserDataFolder.Folder;
+            float room = label.rectTransform.rect.width > 1f ? label.rectTransform.rect.width : LabelWidth;
+            string shown = path;
+            label.text = shown;
+            for (int cut = 1; cut < path.Length && label.preferredWidth > room; cut++)
+            {
+                // Three dots: the menu font may have no "…".
+                shown = "..." + path.Substring(cut);
+                label.text = shown;
+            }
+            label.text = "Data folder:\n" + shown;
         }
 
         private void Browse()
