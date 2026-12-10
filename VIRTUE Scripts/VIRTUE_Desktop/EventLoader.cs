@@ -331,7 +331,14 @@ public class EventLoader : MonoBehaviour
     // clock is never shown. Only while that file is the one loaded.
     private string quietFile;
     private bool quietShowing;
-    private bool Quiet => quietFile != null && string.Equals(filename, quietFile, System.StringComparison.OrdinalIgnoreCase);
+    // By file name, as PlayEventOnce: the loaded file may be listed by its
+    // full path (the user's data folder) or a subfolder path (Platformer/...).
+    private bool Quiet => quietFile != null && SameFileName(filename, quietFile);
+
+    private static bool SameFileName(string a, string b) =>
+        !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
+        string.Equals(Path.GetFileName(FileListing.Normalize(a)), Path.GetFileName(FileListing.Normalize(b)),
+                      System.StringComparison.OrdinalIgnoreCase);
 
     public void LoadEventFileQuiet(string newFilename)
     {
@@ -349,9 +356,7 @@ public class EventLoader : MonoBehaviour
     {
         // By file name: the loaded file may be listed by its full path (a
         // file in the user's data folder).
-        if (loadingEvent || inTour || string.IsNullOrEmpty(file) || string.IsNullOrEmpty(filename) ||
-            !string.Equals(Path.GetFileName(FileListing.Normalize(filename)), Path.GetFileName(FileListing.Normalize(file)),
-                           System.StringComparison.OrdinalIgnoreCase))
+        if (loadingEvent || inTour || !SameFileName(filename, file))
             return false;
         if (hitObjects == null || index < 0 || index >= hitObjects.Length)
             return false;

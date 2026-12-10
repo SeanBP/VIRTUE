@@ -818,7 +818,15 @@ public class ComponentMaker : MonoBehaviour
 
                     if (chaseCompanion && !string.IsNullOrEmpty(componentListWrapper.header.event_file) && eventLoader != null)
                     {
-                        eventLoader.LoadEventFile(componentListWrapper.header.event_file);
+                        // A level (a model with tokens): its event file is the
+                        // fireworks, played one by one as tokens are collected --
+                        // loaded quietly (no autoplay, no info line, no clock).
+                        bool level = componentListWrapper.components != null && componentListWrapper.components.Any(
+                            c => c != null && c.type != null && c.type.Trim().Equals("token", System.StringComparison.OrdinalIgnoreCase));
+                        if (level)
+                            eventLoader.LoadEventFileQuiet(componentListWrapper.header.event_file);
+                        else
+                            eventLoader.LoadEventFile(componentListWrapper.header.event_file);
                     }
 
                     var sortedComponents = componentListWrapper.components
