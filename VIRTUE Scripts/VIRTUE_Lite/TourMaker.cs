@@ -51,6 +51,28 @@ public class TourMaker : MonoBehaviour
     private Coroutine activeTourLoadCoroutine;
     private int tourLoadToken = 0;
 
+    // ---- Autoplay ----
+    // How long autoplay stays on each scene, counted from when the camera
+    // arrives: time to read a full text box (~60 words, ~18 s at a relaxed
+    // 200 words/min) plus time to look at the scene.
+    public const float AutoplaySeconds = 25f;
+
+    private bool autoplay;
+    private Coroutine autoplayTimer;
+    // The camera has reached the current scene (its move is over).
+    private bool sceneArrived;
+    private Button autoplayButton;
+    private Image autoplayIcon;
+    private Text autoplayLabel;
+    private Sprite playSprite, pauseSprite;
+    private static readonly Color AutoplayOnTint = new Color(0.78f, 0.93f, 0.78f, 1f);
+
+    void Awake()
+    {
+        // Before PauseMenu.Start records the tour menu's position.
+        BuildAutoplayButton();
+    }
+
 
     void Start()
     {
@@ -244,6 +266,8 @@ public class TourMaker : MonoBehaviour
             sceneTransitionCoroutine = null;
         }
 
+        SetAutoplay(false);
+
         TourActive = false;
         currentTour = null;
         currentSceneIndex = 0;
@@ -378,6 +402,10 @@ public class TourMaker : MonoBehaviour
 
         TourScene scene = currentTour.scenes[sceneIndex];
 
+        // Autoplay's countdown restarts when the camera arrives at this scene.
+        StopAutoplayTimer();
+        sceneArrived = false;
+
         // Model fade and text change straight away.
         componentMaker?.ActivateComponents(scene.model_settings);
         ShowSceneText(scene.text);
@@ -463,6 +491,10 @@ public class TourMaker : MonoBehaviour
 
         sceneTransitionCoroutine = null;
         eventLoader?.AnimateEvent(scene.event_settings);
+
+        // The event (if any) plays alongside the autoplay countdown.
+        sceneArrived = true;
+        if (autoplay) StartAutoplayTimer();
     }
 
     // How long the move to a scene's camera position/focus should take:
@@ -518,6 +550,106 @@ public class TourMaker : MonoBehaviour
 
         currentSceneIndex--;
         ShowScene(currentSceneIndex);
+    }
+
+    // Wired to the Autoplay button (made in BuildAutoplayButton).
+    public void ToggleAutoplay() => SetAutoplay(!autoplay);
+
+    // On: the tour moves to the next scene by itself AutoplaySeconds after
+    // the camera arrives, going from the last scene back to the first. Any
+    // scene change (Next, Previous, Restart, Replay) restarts the countdown
+    // from the scene it goes to. Off: stops, leaving the tour where it is.
+    public void SetAutoplay(bool on)
+    {
+        autoplay = on;
+        StopAutoplayTimer();
+        // Already at a scene: count from now. Mid-move: the countdown
+        // starts when the camera arrives (SceneTransitionCoroutine).
+        if (on && currentTour != null && sceneArrived)
+            StartAutoplayTimer();
+        UpdateAutoplayButton();
+    }
+
+    private void StartAutoplayTimer()
+    {
+        StopAutoplayTimer();
+        autoplayTimer = StartCoroutine(AutoplayCountdown());
+    }
+
+    private void StopAutoplayTimer()
+    {
+        if (autoplayTimer != null)
+        {
+            StopCoroutine(autoplayTimer);
+            autoplayTimer = null;
+        }
+    }
+
+    private IEnumerator AutoplayCountdown()
+    {
+        yield return new WaitForSeconds(AutoplaySeconds);
+        autoplayTimer = null;
+        if (!autoplay || currentTour == null || currentTour.scenes.Count == 0) yield break;
+
+        currentSceneIndex = (currentSceneIndex + 1) % currentTour.scenes.Count;
+        ShowScene(currentSceneIndex);
+    }
+
+    // Rearranges the tour menu without changing its size: Previous and Next
+    // become two arrow buttons side by side in Next Scene's row, and the
+    // Autoplay toggle (made from the Next Scene button so it matches the
+    // rest of the menu) takes Previous Scene's old row.
+    private void BuildAutoplayButton()
+    {
+        if (tourMenu == null) return;
+        Transform next = tourMenu.transform.Find("Next Scene");
+        Transform previous = tourMenu.transform.Find("Previous Scene");
+        if (next == null || previous == null || next.GetComponent<Button>() == null) return;
+
+        RectTransform nextRect = (RectTransform)next;
+        RectTransform previousRect = (RectTransform)previous;
+        Vector2 autoplaySlot = previousRect.anchoredPosition;
+
+        // Cloned before the arrows change Next Scene.
+        GameObject go = Instantiate(next.gameObject, next.parent);
+        go.name = "Autoplay";
+        go.transform.SetSiblingIndex(previous.GetSiblingIndex());
+        ((RectTransform)go.transform).anchoredPosition = autoplaySlot;
+
+        Text nextLabel = next.GetComponentInChildren<Text>(true);
+        Color arrowInk = nextLabel != null ? nextLabel.color : new Color(0.2f, 0.2f, 0.2f, 1f);
+        Sprite arrow = TourArrowButtons.MakeIcon(false);
+        TourArrowButtons.Arrange(previousRect, nextRect, arrow, arrowInk);
+
+        autoplayButton = go.GetComponent<Button>();
+        // Replacing the event drops Next Scene's persistent NextScene call.
+        autoplayButton.onClick = new Button.ButtonClickedEvent();
+        autoplayButton.onClick.AddListener(ToggleAutoplay);
+
+        autoplayLabel = go.GetComponentInChildren<Text>(true);
+        Color ink = autoplayLabel != null ? autoplayLabel.color : new Color(0.2f, 0.2f, 0.2f, 1f);
+        if (autoplayLabel != null)
+        {
+            // Room on the left for the play/pause icon.
+            RectTransform labelRect = autoplayLabel.rectTransform;
+            labelRect.offsetMin = new Vector2(labelRect.offsetMin.x + 18f, labelRect.offsetMin.y);
+        }
+
+        playSprite = arrow;
+        pauseSprite = TourArrowButtons.MakeIcon(true);
+        autoplayIcon = TourArrowButtons.AddIcon((RectTransform)go.transform, playSprite, ink, 12f, Vector2.zero,
+                                                leftInset: 16f);
+
+        UpdateAutoplayButton();
+    }
+
+    private void UpdateAutoplayButton()
+    {
+        if (autoplayButton == null) return;
+        if (autoplayLabel != null) autoplayLabel.text = autoplay ? "Autoplay: On" : "Autoplay";
+        if (autoplayIcon != null) autoplayIcon.sprite = autoplay ? pauseSprite : playSprite;
+        if (autoplayButton.targetGraphic != null)
+            autoplayButton.targetGraphic.color = autoplay ? AutoplayOnTint : Color.white;
     }
 
     void Update()

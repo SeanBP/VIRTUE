@@ -55,6 +55,48 @@ public class TourMaker : MonoBehaviour
     private Coroutine activeTourLoadCoroutine;
     private int tourLoadToken = 0;
 
+    void Awake()
+    {
+        ArrangeSceneButtons();
+    }
+
+    // Previous and Next Scene become two arrow buttons side by side in
+    // Previous Scene's row (the buttons stack up from the bottom), and the
+    // menu column -- its panel and the logo above it -- loses the top row
+    // Next Scene used to fill. Done here so the scene file stays as it is.
+    private void ArrangeSceneButtons()
+    {
+        if (tourMenu == null) return;
+        Transform menu = tourMenu.transform;
+        RectTransform next = menu.Find("Next Scene") as RectTransform;
+        RectTransform previous = menu.Find("Previous Scene") as RectTransform;
+        if (next == null || previous == null) return;
+
+        float row = next.anchoredPosition.y - previous.anchoredPosition.y;
+        next.anchoredPosition = previous.anchoredPosition;
+
+        Text label = next.GetComponentInChildren<Text>(true);
+        Color ink = label != null ? label.color : new Color(0.2f, 0.2f, 0.2f, 1f);
+        TourArrowButtons.Arrange(previous, next, TourArrowButtons.MakeIcon(false), ink);
+
+        if (row <= 0f) return;
+        foreach (Transform child in menu)
+        {
+            RectTransform rect = child as RectTransform;
+            if (rect == null) continue;
+            if (child.name == "Logo")
+            {
+                rect.anchoredPosition -= new Vector2(0f, row);
+            }
+            else if (child.name == "Panel" && child.gameObject != textPanel)
+            {
+                // Bottom edge stays put; the top comes down one row.
+                rect.sizeDelta -= new Vector2(0f, row);
+                rect.anchoredPosition -= new Vector2(0f, row * (1f - rect.pivot.y));
+            }
+        }
+    }
+
     void Start()
     {
         componentMaker = FindAnyObjectByType<ComponentMaker>();
