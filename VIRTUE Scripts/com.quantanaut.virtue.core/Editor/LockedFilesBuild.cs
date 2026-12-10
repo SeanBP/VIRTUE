@@ -62,9 +62,7 @@ namespace VirtueCore.Editor
             new Lock
             {
                 pack = "b", passphrase = "desertron",
-                message = "The Superconducting Super Collider is unlocked:\nfind the SSC in the model, event and tour lists.\n" +
-                          "Its files, and the platformer's (Models/Platformer), are in\n" + LockedFiles.FolderToken +
-                          "\n(Settings > Data folder > Open).",
+                message = "The Superconducting Super Collider is unlocked",
                 paths = new[]
                 {
                     new[] { "Models/SSC", "Models/SSC" },
