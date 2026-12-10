@@ -52,10 +52,9 @@ public class TourMaker : MonoBehaviour
     private int tourLoadToken = 0;
 
     // ---- Autoplay ----
-    // How long autoplay stays on each scene, counted from when the camera
-    // arrives: time to read a full text box (~60 words, ~18 s at a relaxed
-    // 200 words/min) plus time to look at the scene.
-    public const float AutoplaySeconds = 25f;
+    // How long autoplay stays on a scene, counted from when the camera
+    // arrives: the scene's "autoplay_seconds" in the tour file, else
+    // TourScene.DefaultAutoplaySeconds (25 s).
 
     private bool autoplay;
     private Coroutine autoplayTimer;
@@ -587,7 +586,11 @@ public class TourMaker : MonoBehaviour
 
     private IEnumerator AutoplayCountdown()
     {
-        yield return new WaitForSeconds(AutoplaySeconds);
+        float seconds = TourScene.DefaultAutoplaySeconds;
+        if (currentTour != null && currentSceneIndex >= 0 && currentSceneIndex < currentTour.scenes.Count &&
+            currentTour.scenes[currentSceneIndex] != null)
+            seconds = currentTour.scenes[currentSceneIndex].AutoplaySeconds;
+        yield return new WaitForSeconds(seconds);
         autoplayTimer = null;
         if (!autoplay || currentTour == null || currentTour.scenes.Count == 0) yield break;
 
