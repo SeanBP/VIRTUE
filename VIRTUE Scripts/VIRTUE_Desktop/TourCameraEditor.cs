@@ -9,7 +9,7 @@ using VirtueCore.Tours;
 // (hidden otherwise -- nothing shows or responds for ordinary tours).
 //
 // Once the tour camera arrives at a scene:
-//  * Free camera, as in the main view: WASD fly, Space rises, the mouse
+//  * Free camera, as in the main view: WASD fly, Space rises, Shift sinks, the mouse
 //    looks (right button held, or R to lock the cursor), the scroll wheel
 //    sets the flying speed.
 //  * "Save camera" (top left) or P writes the scene's new camera -- this
@@ -39,8 +39,7 @@ public class TourCameraEditor : MonoBehaviour
     private Vector3 focusWorld;          // world (not render) space
     private Vector3 camWorld;
     private float yaw, pitchDeg, focusDistance = 1f, speed = 4f;
-    private int sceneSeen = -1;
-    private bool wasMoving;
+    private int arrivalSeen = -1;
 
     void Start()
     {
@@ -59,20 +58,22 @@ public class TourCameraEditor : MonoBehaviour
         if (!Active)
         {
             if (ui != null && ui.activeSelf) ui.SetActive(false);
-            sceneSeen = -1;
+            arrivalSeen = -1;
             return;
         }
         if (ui == null) BuildUi();
         if (!ui.activeSelf) ui.SetActive(true);
 
-        bool moving = Moving;
-        if (!moving && (wasMoving || sceneSeen != tour.CurrentSceneIndex))
+        // Only once the tour's own camera is in place at a scene. (Starting
+        // from whatever the camera was doing -- e.g. while the tour was still
+        // loading, before the first scene's camera was applied -- left the
+        // free camera far from the model: a black screen until Restart.)
+        if (!tour.SceneArrived || Moving) return;
+        if (tour.ArrivalStamp != arrivalSeen)
         {
-            sceneSeen = tour.CurrentSceneIndex;
+            arrivalSeen = tour.ArrivalStamp;
             StartFreeCamera();
         }
-        wasMoving = moving;
-        if (moving || sceneSeen != tour.CurrentSceneIndex) return;
 
         if (Input.GetKeyDown(KeyCode.P)) Save();
         if (Input.GetKeyDown(KeyCode.R))
@@ -98,8 +99,9 @@ public class TourCameraEditor : MonoBehaviour
         Quaternion rot = Quaternion.Euler(pitchDeg, yaw, 0f);
         Vector3 fwd = rot * Vector3.forward, right = rot * Vector3.right;
 
-        Vector3 move = fwd * Input.GetAxis("Vertical") + right * Input.GetAxis("Horizontal") +
-                       Vector3.up * (Input.GetKey(KeyCode.Space) ? 1f : 0f);
+        float rise = (Input.GetKey(KeyCode.Space) ? 1f : 0f) -
+                     (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 1f : 0f);
+        Vector3 move = fwd * Input.GetAxis("Vertical") + right * Input.GetAxis("Horizontal") + Vector3.up * rise;
         if (move.sqrMagnitude > 0f)
         {
             if (move.sqrMagnitude > 1f) move.Normalize();
@@ -158,7 +160,7 @@ public class TourCameraEditor : MonoBehaviour
     void ShowStatus()
     {
         if (status == null) return;
-        status.text = $"Camera editor: WASD fly, Space up, right-drag or R to look, scroll = speed ({speed:0.###} m/s)" +
+        status.text = $"Camera editor: WASD fly, Space up, Shift down, right-drag or R to look, scroll = speed ({speed:0.###} m/s)" +
                       (string.IsNullOrEmpty(lastSaved) ? "" : "\n" + lastSaved);
     }
 

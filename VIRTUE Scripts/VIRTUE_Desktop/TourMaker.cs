@@ -191,6 +191,12 @@ public class TourMaker : MonoBehaviour
     public string CurrentTourName { get; private set; } = "";
     public string CurrentTourPath { get; private set; } = "";
 
+    // The camera has arrived at the current scene (false while a tour loads
+    // and during every move), and a stamp that changes with each arrival --
+    // including the first scene's, which teleports with no move.
+    public bool SceneArrived => sceneArrived;
+    public int ArrivalStamp { get; private set; }
+
     public void StartTour()
     {
         int index = tourDropdown.value;
@@ -241,6 +247,7 @@ public class TourMaker : MonoBehaviour
         }
 
         tourLoadToken++;
+        sceneArrived = false;   // until the first scene is in place
         activeTourLoadCoroutine = StartCoroutine(LoadTourCoroutine(tourLoadToken));
     }
 
@@ -483,6 +490,7 @@ public class TourMaker : MonoBehaviour
 
         // The event (if any) plays alongside the autoplay countdown.
         sceneArrived = true;
+        ArrivalStamp++;
         if (autoplay) StartAutoplayTimer();
     }
 
