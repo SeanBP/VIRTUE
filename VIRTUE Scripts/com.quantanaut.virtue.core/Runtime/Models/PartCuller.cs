@@ -128,13 +128,44 @@ namespace VirtueCore.Models
             CollectViews();
             if (views.Count == 0) return;   // nothing to judge by: leave as is
 
-            int n = Mathf.Min(count, Mathf.Max(1, partsPerFrame));
+            // While a camera is moving or turning (tour moves, flying), every
+            // part is re-checked each frame: with only a slice per frame, a
+            // big model (the LHC tour's ~9000 parts) took several frames to
+            // bring back parts that had come into view, and on a phone those
+            // tunnel sections visibly popped in. A check is a few dot
+            // products, far cheaper than drawing what it hides.
+            bool moving = ViewsMoved();
+            int n = moving ? count : Mathf.Min(count, Mathf.Max(1, partsPerFrame));
             for (int k = 0; k < n; k++)
             {
                 if (cursor >= count) cursor = 0;
                 Evaluate(ref parts[cursor]);
                 cursor++;
             }
+        }
+
+        [Tooltip("A camera that moves more than this many metres, or turns more than movingDegrees, in a frame counts as moving: every part is re-checked that frame.")]
+        public float movingMetres = 0.02f;
+        public float movingDegrees = 0.2f;
+
+        private readonly List<View> lastViews = new List<View>();
+
+        // Whether any camera moved or turned since the last frame.
+        private bool ViewsMoved()
+        {
+            bool moved = views.Count != lastViews.Count;
+            float cosLimit = Mathf.Cos(movingDegrees * Mathf.Deg2Rad);
+            for (int i = 0; !moved && i < views.Count; i++)
+            {
+                View a = views[i], b = lastViews[i];
+                if ((a.position - b.position).sqrMagnitude > movingMetres * movingMetres ||
+                    Vector3.Dot(a.forward, b.forward) < cosLimit ||
+                    a.orthographic != b.orthographic)
+                    moved = true;
+            }
+            lastViews.Clear();
+            lastViews.AddRange(views);
+            return moved;
         }
 
         private void CollectViews()

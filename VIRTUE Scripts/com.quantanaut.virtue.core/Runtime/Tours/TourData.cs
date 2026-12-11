@@ -9,6 +9,12 @@ namespace VirtueCore.Tours
         public string events_file;
         public string version;
 
+        // Optional: "camera_editor": true turns on the tour camera editor for
+        // this tour (Lite and Desktop): a free camera at each scene and a
+        // Save button that writes the scene's new camera into an edited copy
+        // of the tour (see TourCameraEdit). Off when missing.
+        public bool camera_editor;
+
         // Tours before 3.3.0 gave camera positions in Unity's own (left-handed)
         // world coordinates; from 3.3.0 they are right-handed file coordinates
         // like model and event files (x mirrored into Unity's world). Older

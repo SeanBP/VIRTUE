@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -45,6 +46,14 @@ namespace VirtueCore.Editor
                 return;
             }
 
+            // VIRTUE_DEV=1: a development build with the VIRTUE_DEV tools
+            // compiled in (e.g. the tour camera picker), written to its own
+            // "VIRTUE DEV ..." folder so it can never be shipped or zipped as
+            // a release. The executable keeps its usual name.
+            bool dev = Environment.GetEnvironmentVariable("VIRTUE_DEV") == "1";
+            string exeName = ExecutableName(productName, folderName, target);
+            if (dev) folderName = "VIRTUE DEV " + folderName.Substring("VIRTUE ".Length);
+
             string outputPath;
             if (target == BuildTarget.StandaloneOSX)
             {
@@ -56,7 +65,7 @@ namespace VirtueCore.Editor
             }
             else
             {
-                outputPath = Path.Combine(BuildsRoot, folderName, ExecutableName(productName, folderName, target));
+                outputPath = Path.Combine(BuildsRoot, folderName, exeName);
                 Directory.CreateDirectory(Path.Combine(BuildsRoot, folderName));
             }
 
@@ -70,7 +79,8 @@ namespace VirtueCore.Editor
                 scenes = scenes,
                 locationPathName = outputPath,
                 target = target,
-                options = BuildOptions.None
+                options = BuildOptions.None,
+                extraScriptingDefines = dev ? new[] { "VIRTUE_DEV" } : null
             };
 
             BuildReport report = BuildPipeline.BuildPlayer(options);

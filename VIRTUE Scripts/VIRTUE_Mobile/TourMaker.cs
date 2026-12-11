@@ -45,6 +45,11 @@ public class TourMaker : MonoBehaviour
     // ExitTour).
     public bool TourActive { get; private set; }
 
+    // For tools that need to know where the tour is (the dev camera picker).
+    public TourFile CurrentTour => currentTour;
+    public int CurrentSceneIndex => currentSceneIndex;
+    public string CurrentTourName { get; private set; } = "";
+
     // Tracks the currently-running tour-loading coroutine, so selecting a
     // new tour while one is still loading aborts it via StopCoroutine
     // instead of racing it. tourLoadToken is a second line of defense,
@@ -220,6 +225,7 @@ public class TourMaker : MonoBehaviour
         SavedSettings.Suspended = true;
 
         currentTour = tour;
+        CurrentTourName = tourFiles[index].name;
 
         // An event file still loading is dropped now rather than waited for.
         eventLoader.CancelLoadForTour();

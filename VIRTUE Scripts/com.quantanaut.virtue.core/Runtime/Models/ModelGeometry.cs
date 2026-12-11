@@ -872,7 +872,40 @@ namespace VirtueCore.Models
                 }
             }
 
+            MoveToTransparentBand(result.DetectorParts);
             return result;
+        }
+
+        // See RenderOrder: re-ranks the parts' queues (count - index, set by
+        // the Make* calls) into the transparent band, same order, so parts
+        // that share an index sort back to front by distance.
+        private static void MoveToTransparentBand(List<GameObject> parts)
+        {
+            var renderers = new List<(MeshRenderer renderer, int raw)>();
+            var distinct = new SortedSet<int>();
+            foreach (GameObject part in parts)
+            {
+                if (part == null) continue;
+                foreach (MeshRenderer r in part.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    // Each part has its own material (lines use shared ones on
+                    // LineRenderers, which aren't touched here).
+                    Material m = r.sharedMaterial;
+                    if (m == null) continue;
+                    renderers.Add((r, m.renderQueue));
+                    distinct.Add(m.renderQueue);
+                }
+            }
+            if (distinct.Count == 0) return;
+
+            var rankOf = new Dictionary<int, int>();
+            int rank = 0;
+            foreach (int q in distinct) rankOf[q] = rank++;
+            foreach (var (r, raw) in renderers)
+            {
+                r.sharedMaterial.renderQueue = RenderOrder.DetectorTransparentQueue;
+                r.sortingOrder = RenderOrder.DetectorSortingOrder(rankOf[raw], distinct.Count);
+            }
         }
 
         private static void AppendPiece(ComponentsBuildResult result, PieceResult piece, Components source)

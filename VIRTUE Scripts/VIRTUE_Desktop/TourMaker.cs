@@ -185,6 +185,12 @@ public class TourMaker : MonoBehaviour
     // menu into tour mode.
     public bool TourActive { get; private set; }
 
+    // For tools that need to know where the tour is (the dev camera picker).
+    public TourFile CurrentTour => currentTour;
+    public int CurrentSceneIndex => currentSceneIndex;
+    public string CurrentTourName { get; private set; } = "";
+    public string CurrentTourPath { get; private set; } = "";
+
     public void StartTour()
     {
         int index = tourDropdown.value;
@@ -223,6 +229,8 @@ public class TourMaker : MonoBehaviour
 
         TourActive = true;
         currentTour = tour;
+        CurrentTourName = Path.GetFileNameWithoutExtension(tourFiles[index]);
+        CurrentTourPath = tourFiles[index];
         // The tour's camera, model and events aren't the user's settings.
         SavedSettings.Suspended = true;
 
