@@ -54,7 +54,7 @@ public class TourMaker : MonoBehaviour
     // ---- Autoplay ----
     // How long autoplay stays on a scene, counted from when the camera
     // arrives: the scene's "autoplay_seconds" in the tour file, else
-    // TourScene.DefaultAutoplaySeconds (25 s).
+    // TourScene.DefaultAutoplaySeconds (10 s).
 
     private bool autoplay;
     private Coroutine autoplayTimer;

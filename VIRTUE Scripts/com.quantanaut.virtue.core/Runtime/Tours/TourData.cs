@@ -121,9 +121,8 @@ namespace VirtueCore.Tours
 
         // Optional: how long autoplay stays on this scene, in seconds, counted
         // from when the camera arrives. Missing (or 0 or less): the default,
-        // time to read a full text box (~60 words at a relaxed 200 words/min,
-        // ~18 s) plus time to look at the scene.
-        public const float DefaultAutoplaySeconds = 25f;
+        // 10 s. Set it higher on scenes with long text.
+        public const float DefaultAutoplaySeconds = 10f;
         public float autoplay_seconds = DefaultAutoplaySeconds;
 
         public float AutoplaySeconds => autoplay_seconds > 0f ? autoplay_seconds : DefaultAutoplaySeconds;
