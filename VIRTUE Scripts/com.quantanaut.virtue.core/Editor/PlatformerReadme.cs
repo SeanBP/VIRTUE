@@ -26,7 +26,7 @@ are never overwritten).
 
 The format
 ----------
-A level is an ordinary VIRTUE model file (format 3.4.0; the user guide
+A level is an ordinary VIRTUE model file (format 4.0.0; the user guide
 describes every component type). Every block, hexahedron, tube or toroid
 is solid while walking with gravity, so those are the platforms. A level
 adds:
@@ -54,7 +54,7 @@ everyone. A short example:
 
 {
  ""header"": {
-  ""version"": ""3.4.0"",
+  ""version"": ""4.0.0"",
   ""title"": ""My Level"",
   ""units"": {""length"": ""m""},
   ""scale"": 1.0,

@@ -46,7 +46,7 @@ public class PauseMenu : MonoBehaviour
 
     public UnityEngine.UI.Text errorText;
 
-    private string pdfFileName = "VIRTUE_User_Guide_V3_3_0.pdf";
+    private string pdfFileName = "VIRTUE_User_Guide_V4_0_0.pdf";
 
     public void ChangeVolume(float volume)
     {

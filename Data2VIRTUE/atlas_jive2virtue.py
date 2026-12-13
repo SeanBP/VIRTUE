@@ -461,7 +461,7 @@ def build(ev, label, pt_min, max_tracks):
 
 def header(title):
     return {
-        "version": "3.4.0", "title": title,
+        "version": "4.0.0", "title": title,
         "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"},
         "color_bar": "Log", "model_file": "CERN/ATLAS.json",
         "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)

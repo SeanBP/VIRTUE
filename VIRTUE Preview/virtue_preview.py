@@ -6,7 +6,7 @@ drawn the way VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib.
     python3 virtue_preview.py --tour TOUR.json [options]
     python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [options]
 
-  Reads file format 3.4.0 only, as VIRTUE does (convert older files with convert_format.py).
+  Reads file format 4.0.0 only, as VIRTUE does.
 
   * With a tour: one image per tour scene, using the model and events files the tour header names (as VIRTUE
     does) -- the scene's camera (perspective or orthographic), the model components it shows (with its
@@ -77,7 +77,7 @@ LINE_WIDTH = 0.01                  # ComponentMaker.lineThickness (m)
 TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
 TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
-FORMAT = "3.4.0"                   # the only file format VIRTUE (and this preview) reads
+FORMAT = "4.0.0"                   # the only file format VIRTUE (and this preview) reads
 LENGTH_M = {"um": 1e-6, "µm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3}
 
 # Tour text box (Canvas/TourTextContainer), in reference-canvas units (800 x 600, CanvasScaler "shrink"),
@@ -122,7 +122,7 @@ def file_rotation(e):
 
 
 def parse_color(c, default):
-    """a 3.4.0 colour: "#rrggbb", "#rrggbbaa" or [r, g, b, a] (0..1)."""
+    """a 4.0.0 colour: "#rrggbb", "#rrggbbaa" or [r, g, b, a] (0..1)."""
     if c is None:
         return list(default)
     if isinstance(c, str):
@@ -153,7 +153,7 @@ def to_rad(v, unit):
 
 
 def with_defaults(obj, *layers):
-    """3.4.0 defaults: the object's own fields win, then the layers in reverse order (last layer = most specific)."""
+    """4.0.0 defaults: the object's own fields win, then the layers in reverse order (last layer = most specific)."""
     r = {}
     for layer in layers:
         r.update(layer or {})

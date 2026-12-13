@@ -15,7 +15,7 @@ namespace VirtueCore.Shared
     // the field to use instead, as does a file of any other version.
     public static class FileFormat
     {
-        public const string Version = "3.4.0";
+        public const string Version = "4.0.0";
 
         // Fields older formats had, and what replaced them.
         private static readonly Dictionary<string, string> Replaced = new Dictionary<string, string>
