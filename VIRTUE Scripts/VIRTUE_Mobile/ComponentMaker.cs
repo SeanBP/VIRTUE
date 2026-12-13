@@ -82,6 +82,9 @@ public class ComponentMaker : MonoBehaviour
     // the two scripts are otherwise independent.
     private EventLoader eventLoader;
 
+    [Tooltip("Event file loaded with the scene's own 3D models (the ePIC menagerie).")]
+    [SerializeField] private string sceneModelEventFile = "BNL/EIC/ePIC Events.json";
+
     private List<string> acceptedExtensions = new List<string>
     {
         ".json"
@@ -903,6 +906,12 @@ public class ComponentMaker : MonoBehaviour
                         TagChildrenAtLevel(selectedObject.transform, "Detector", 1, 0);
                     }
                     catch { }
+
+                    // The scene's models are the ePIC menagerie: load the
+                    // ePIC events with them, as a JSON model's own
+                    // header.event_file would be.
+                    if (chaseCompanion && !string.IsNullOrEmpty(sceneModelEventFile) && eventLoader != null)
+                        eventLoader.LoadEventFile(sceneModelEventFile);
                 }
             }
         }
