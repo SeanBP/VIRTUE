@@ -190,6 +190,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
 
                 hitObject.GetComponent<MeshRenderer>().sharedMaterial = material;
+                VanishAt.Add(hitObject, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
 
@@ -221,6 +222,7 @@ namespace VirtueCore.Events
 
                 material.renderQueue = RenderOrder.EventQueue;
                 eventBlockObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
+                VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
         }
@@ -299,6 +301,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
                 renderer.sharedMaterial = material;
 
+                VanishAt.Add(hexahedron, data.time_end);
                 objects[j] = hexahedron;
             }
 
@@ -347,6 +350,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
 
                 eventClusterObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
+                VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
         }
@@ -394,6 +398,7 @@ namespace VirtueCore.Events
                 eventJetObjects[j].transform.rotation = Quaternion.LookRotation(direction) * Quaternion.Euler(90, 0, 0);  // Rotate 90 degrees around the X axis
 
                 eventJetObjects[j].GetComponent<Renderer>().enabled = false;
+                VanishAt.Add(eventJetObjects[j], JsonJetObject.time_end);
             }
 
             return (eventJetObjects, jetTimeData);
@@ -402,6 +407,99 @@ namespace VirtueCore.Events
         // Track line width (scene units) when the file doesn't set one.
         public const float DefaultTrackWidth = 0.04f;
 
+        // A cylinder around the beam axis, in metres (detector coordinates,
+        // before display scaling): radius and the z of its two ends.
+        public struct Boundary
+        {
+            public float R, Zn, Zp;
+            public bool Contains(Vector3 p) =>
+                p.z >= Zn && p.z <= Zp && Mathf.Sqrt(p.x * p.x + p.y * p.y) <= R;
+            // [radius, z_min, z_max] in the file's length unit, or null when
+            // the array doesn't have all three.
+            public static Boundary? From(float[] b, float units) =>
+                b != null && b.Length >= 3 ? new Boundary { R = b[0] * units, Zn = b[1] * units, Zp = b[2] * units } : (Boundary?)null;
+        }
+
+        // A charged particle's helix (or straight line, when q or B is 0) in
+        // the field B (tesla) along bDir: its position, in metres in Unity
+        // coordinates (x mirrored, before display scaling), ht time units after
+        // it leaves vertex. qOverP and the energy scale give the momentum as
+        // for tracks; c is the speed of light in metres per time unit.
+        public static Func<float, Vector3> HelixMotion(float qOverP, float[] angle_rad, float[] vertex,
+            float B, Vector3 bDir, double eScale, float units, float c)
+        {
+            int q = qOverP < 0 ? -1 : (qOverP > 0 ? 1 : 0);
+
+            float p = 1f;
+            double cm = 2.998 * Math.Pow(10, 8);
+            if (qOverP != 0)
+                p = (float)(eScale / (cm * Math.Abs(qOverP)));
+
+            float theta = angle_rad[0];
+            float phi = angle_rad[1];
+            Vector3 momentum = new Vector3(
+                -p * Mathf.Sin(theta) * Mathf.Cos(phi),
+                p * Mathf.Sin(theta) * Mathf.Sin(phi),
+                p * Mathf.Cos(theta));
+            float[] v = vertex != null && vertex.Length >= 3 ? vertex : new float[] { 0f, 0f, 0f };
+            Vector3 vertexPos = new Vector3(-v[0] * units, v[1] * units, v[2] * units);
+
+            if (q == 0 || B == 0)
+            {
+                Vector3 velocity = momentum.normalized * c;
+                return ht => velocity * ht + vertexPos;
+            }
+
+            // bDir is used exactly as given, with no reflection applied to it.
+            // This was verified against a pre-refactor copy of this code that
+            // never had a field-direction concept at all (it hardcoded B along
+            // +Z, unflipped) but produced known-correct curvature; HMS2VIRTUE.py's
+            // own independent helix_state (used to generate/validate HMS's track
+            // data) likewise passes its B_FIELD_DIRECTION straight through with
+            // no reflection. A version of this method briefly negated Y and Z
+            // here on the theory that B needed pseudovector treatment under the
+            // position/momentum's X-only reflection -- that reasoning was
+            // self-consistent in isolation but wrong: the momentum and vertex
+            // above are already the final display-space coordinates the field
+            // needs to act on directly, not physics-frame values awaiting their
+            // own separate reflection.
+            Vector3 b = bDir;
+
+            // A right-handed orthonormal basis {e1, e2, b} spanning the plane
+            // perpendicular to the field (e1 x e2 = b). For b = +Z this reduces
+            // to e1 = -X, e2 = +Y.
+            Vector3 e1 = Vector3.Cross(Vector3.up, b);
+            if (e1.sqrMagnitude < 1e-6f)
+                e1 = Vector3.Cross(Vector3.right, b);
+            e1 = e1.normalized;
+            Vector3 e2 = Vector3.Cross(b, e1);
+
+            float P = momentum.magnitude;
+            float omega = (q * B / P) * c;
+            float vPar = c * Vector3.Dot(momentum, b) / P;
+            float a0 = c * Vector3.Dot(momentum, e1) / P;
+            float b0 = c * Vector3.Dot(momentum, e2) / P;
+
+            return ht =>
+            {
+                float e1Coeff = (a0 * Mathf.Sin(omega * ht) + b0 * (1f - Mathf.Cos(omega * ht))) / omega;
+                float e2Coeff = (a0 * (Mathf.Cos(omega * ht) - 1f) + b0 * Mathf.Sin(omega * ht)) / omega;
+                return vertexPos + e1Coeff * e1 + e2Coeff * e2 + vPar * ht * b;
+            };
+        }
+
+        // The field an object gives itself, or else the header
+        // tracker_settings' (older files), as passed in.
+        public static float FieldOf(float own, float fallback) => float.IsNaN(own) ? fallback : own;
+        public static Vector3 FieldDirectionOf(float[] own, Vector3 fallback) =>
+            own != null && own.Length >= 3 ? EventHeaderMath.NormalizeBField(own) : fallback;
+
+        // trackerGeometry, trackSegmentLength (a time), headerBField and
+        // bFieldDirection are the header's older tracker_settings: they apply
+        // to tracks that don't give their own boundary, segment (a length),
+        // B_field_T or B_field_direction (directly or through
+        // defaults.tracks). trackerGeometry, as before, only bounds helix
+        // tracks; a track's own boundary bounds path tracks too.
         public static (List<GameObject>, List<float>) CreateTrackObjects(
             List<Tracks> tracks,
             float units,
@@ -414,208 +512,84 @@ namespace VirtueCore.Events
             double nsPerTimeUnit = 1.0)   // the file's time_unit: track times and trackSegmentLength are in it
         {
             tracks ??= new List<Tracks>();
-            int trackSize = tracks.Count;
 
             List<GameObject> eventTracks = new List<GameObject>();
             List<float> eventTrackTimes = new List<float>();
 
-            // Tracker boundaries in detector coordinates (no display scaling)
-            float trackerR = trackerGeometry[0] * units;
-            float trackerZn = trackerGeometry[1] * units;
-            float trackerZp = trackerGeometry[2] * units;
+            Boundary legacyBoundary = Boundary.From(trackerGeometry, units)
+                ?? new Boundary { R = float.MaxValue, Zn = float.MinValue, Zp = float.MaxValue };
+            float c = (float)EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit);  // m per time unit
 
-            for (int j = 0; j < trackSize; j++)
+            for (int j = 0; j < tracks.Count; j++)
             {
-                Tracks JsonTrackObject = tracks[j];
+                Tracks track = tracks[j];
+                if (track == null) continue;
 
-                Color color = new Color(
-                    JsonTrackObject.color_rgba[0],
-                    JsonTrackObject.color_rgba[1],
-                    JsonTrackObject.color_rgba[2],
-                    JsonTrackObject.color_rgba[3]
-                );
+                Color color = new Color(track.color_rgba[0], track.color_rgba[1], track.color_rgba[2], track.color_rgba[3]);
 
                 // The file's width (length unit, scaled like positions), or
                 // the standard width if it doesn't set one.
-                float lineWidth = JsonTrackObject.width >= 0f
-                    ? JsonTrackObject.width * units * scale
-                    : DefaultTrackWidth;
+                float lineWidth = track.width >= 0f ? track.width * units * scale : DefaultTrackWidth;
+                Boundary? own = Boundary.From(track.boundary, units);
 
-                if (JsonTrackObject.path != null)
+                if (track.path != null)
                 {
-                    AddPathTrack(JsonTrackObject.path, units, scale, trackSegmentLength, lineWidth, color,
-                        eventTracks, eventTrackTimes);
+                    AddPathTrack(track.path, units, scale, track.segment, trackSegmentLength, own,
+                        lineWidth, color, eventTracks, eventTrackTimes);
                     continue;
                 }
 
-                int q = JsonTrackObject.qOverP < 0 ? -1 : (JsonTrackObject.qOverP > 0 ? 1 : 0);
+                // time = [start, second]: the helix runs for local time 0 to
+                // `second` and appears shifted by `start` (the older
+                // duration_ns convention, which existing files rely on).
+                float startTime = track.duration_ns[0];
+                float endTime = track.duration_ns[1];
+                Boundary bound = own ?? legacyBoundary;
 
-                float p = 1f;
-                double cm = 2.998 * Math.Pow(10, 8);
-                if (JsonTrackObject.qOverP != 0)
-                {
-                    p = (float)(eScale / (cm * Math.Abs(JsonTrackObject.qOverP)));
-                }
+                Func<float, Vector3> at = HelixMotion(track.qOverP, track.angle_rad, track.vertex,
+                    FieldOf(track.B_field_T, headerBField), FieldDirectionOf(track.B_field_direction, bFieldDirection),
+                    eScale, units, c);
 
-                float theta = (float)JsonTrackObject.angle_rad[0];
-                float phi = (float)JsonTrackObject.angle_rad[1];
-
-                float px = -p * Mathf.Sin(theta) * Mathf.Cos(phi);
-                float py = p * Mathf.Sin(theta) * Mathf.Sin(phi);
-                float pz = p * Mathf.Cos(theta);
-
-                // Vertex in detector coordinates
-                float xo = -JsonTrackObject.vertex[0] * units;
-                float yo = JsonTrackObject.vertex[1] * units;
-                float zo = JsonTrackObject.vertex[2] * units;
-
-                float B = headerBField;
-
-                float startTime = JsonTrackObject.duration_ns[0];
-                float endTime = JsonTrackObject.duration_ns[1];
-
-                float c = (float)EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit);  // m per time unit
-
-                // Segment duration, shared by both branches below: the file's
-                // segment length, stretched if the track would otherwise need
-                // more than MaxTrackSegments pieces.
-                double step = trackSegmentLength > 0f ? trackSegmentLength : (endTime > 0f ? endTime / 200.0 : 1.0);
+                // Segment duration: the track's own segment length (it moves
+                // at c), else the header's segment time, stretched if the track
+                // would otherwise need more than MaxTrackSegments pieces.
+                double step = track.segment > 0f ? track.segment * units / c
+                            : trackSegmentLength > 0f ? trackSegmentLength
+                            : (endTime > 0f ? endTime / 200.0 : 1.0);
                 if (endTime / step > MaxTrackSegments) step = endTime / (double)MaxTrackSegments;
                 float seg = (float)step;
 
-                Vector3 momentum = new Vector3(px, py, pz);
-                float P = momentum.magnitude;
-
-                if (q == 0 || B == 0)
+                for (int i = 0; i <= MaxTrackSegments && i * step <= endTime; i++)
                 {
-                    Vector3 direction = momentum.normalized;
+                    float t = (float)(i * step);
+                    Vector3 startPosition = at(t);
+                    Vector3 endPosition = at(t + seg);
+                    if (!bound.Contains(endPosition))
+                        break;
 
-                    float vx = direction.x * c;
-                    float vy = direction.y * c;
-                    float vz = direction.z * c;
-
-                    for (int i = 0; i <= MaxTrackSegments && i * step <= endTime; i++)
-                    {
-                        float t = (float)(i * step);
-                        Vector3 startPosition = new Vector3(
-                            vx * t + xo,
-                            vy * t + yo,
-                            vz * t + zo
-                        );
-
-                        Vector3 endPosition = new Vector3(
-                            vx * (t + seg) + xo,
-                            vy * (t + seg) + yo,
-                            vz * (t + seg) + zo
-                        );
-
-                        float posR = Mathf.Sqrt(endPosition.x * endPosition.x + endPosition.y * endPosition.y);
-
-                        if (endPosition.z < trackerZn || endPosition.z > trackerZp || posR > trackerR)
-                        {
-                            break;
-                        }
-
-                        eventTrackTimes.Add(t + seg + startTime);
-
-                        GameObject segment = new GameObject();
-                        LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
-                        lineRenderer.positionCount = 2;
-
-                        // Apply display scale only at rendering
-                        lineRenderer.SetPosition(0, startPosition * scale);
-                        lineRenderer.SetPosition(1, endPosition * scale);
-
-                        lineRenderer.startWidth = lineWidth;
-                        lineRenderer.endWidth = lineWidth;
-                        lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
-                        lineRenderer.startColor = color;
-                        lineRenderer.endColor = color;
-
-                        segment.GetComponent<Renderer>().enabled = false;
-                        eventTracks.Add(segment);
-                    }
-                }
-                else
-                {
-                    // bFieldDirection is used exactly as given, with no reflection
-                    // applied to it. This was verified against a pre-refactor copy
-                    // of this code that never had a field-direction concept at all
-                    // (it hardcoded B along +Z, unflipped) but produced
-                    // known-correct curvature; HMS2VIRTUE.py's own independent
-                    // helix_state (used to generate/validate HMS's track data)
-                    // likewise passes its B_FIELD_DIRECTION straight through with
-                    // no reflection. A version of this method briefly negated Y
-                    // and Z here on the theory that B needed pseudovector
-                    // treatment under the position/momentum's X-only reflection --
-                    // that reasoning was self-consistent in isolation but wrong:
-                    // px/py/pz and xo/yo/zo above are already the final
-                    // display-space coordinates the field needs to act on
-                    // directly, not physics-frame values awaiting their own
-                    // separate reflection.
-                    Vector3 bFieldEffective = bFieldDirection;
-
-                    // Build a right-handed orthonormal basis {e1, e2, bFieldEffective}
-                    // spanning the plane perpendicular to the field (e1 x e2 =
-                    // bFieldEffective). For the default bFieldDirection = +Z this
-                    // reduces to e1 = -X, e2 = +Y.
-                    Vector3 e1 = Vector3.Cross(Vector3.up, bFieldEffective);
-                    if (e1.sqrMagnitude < 1e-6f)
-                    {
-                        e1 = Vector3.Cross(Vector3.right, bFieldEffective);
-                    }
-                    e1 = e1.normalized;
-                    Vector3 e2 = Vector3.Cross(bFieldEffective, e1);
-
-                    float omega = (q * B / P) * c;
-                    float vPar = c * Vector3.Dot(momentum, bFieldEffective) / P;
-                    float a0 = c * Vector3.Dot(momentum, e1) / P;
-                    float b0 = c * Vector3.Dot(momentum, e2) / P;
-
-                    Vector3 vertexPos = new Vector3(xo, yo, zo);
-
-                    Vector3 HelixPosition(float ht)
-                    {
-                        float e1Coeff = (a0 * Mathf.Sin(omega * ht) + b0 * (1f - Mathf.Cos(omega * ht))) / omega;
-                        float e2Coeff = (a0 * (Mathf.Cos(omega * ht) - 1f) + b0 * Mathf.Sin(omega * ht)) / omega;
-                        return vertexPos + e1Coeff * e1 + e2Coeff * e2 + vPar * ht * bFieldEffective;
-                    }
-
-                    for (int i = 0; i <= MaxTrackSegments && i * step <= endTime; i++)
-                    {
-                        float t = (float)(i * step);
-                        Vector3 startPosition = HelixPosition(t);
-                        Vector3 endPosition = HelixPosition(t + seg);
-
-                        float posR = Mathf.Sqrt(endPosition.x * endPosition.x + endPosition.y * endPosition.y);
-
-                        if (endPosition.z < trackerZn || endPosition.z > trackerZp || posR > trackerR)
-                        {
-                            break;
-                        }
-
-                        eventTrackTimes.Add(t + seg + startTime);
-
-                        GameObject segment = new GameObject();
-                        LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
-                        lineRenderer.positionCount = 2;
-
-                        lineRenderer.SetPosition(0, startPosition * scale);
-                        lineRenderer.SetPosition(1, endPosition * scale);
-
-                        lineRenderer.startWidth = lineWidth;
-                        lineRenderer.endWidth = lineWidth;
-                        lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
-                        lineRenderer.startColor = color;
-                        lineRenderer.endColor = color;
-
-                        segment.GetComponent<Renderer>().enabled = false;
-                        eventTracks.Add(segment);
-                    }
+                    eventTrackTimes.Add(t + seg + startTime);
+                    eventTracks.Add(MakeSegment(startPosition * scale, endPosition * scale, lineWidth, color, "Event Track"));
                 }
             }
 
             return (eventTracks, eventTrackTimes);
+        }
+
+        private static GameObject MakeSegment(Vector3 a, Vector3 b, float lineWidth, Color color, string name)
+        {
+            GameObject segment = new GameObject(name);
+            LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
+            lineRenderer.positionCount = 2;
+            // Display scale is applied by the caller
+            lineRenderer.SetPosition(0, a);
+            lineRenderer.SetPosition(1, b);
+            lineRenderer.startWidth = lineWidth;
+            lineRenderer.endWidth = lineWidth;
+            lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
+            lineRenderer.startColor = color;
+            lineRenderer.endColor = color;
+            segment.GetComponent<Renderer>().enabled = false;
+            return segment;
         }
 
         // Most segments one track (helix, straight or path) may be drawn
@@ -623,17 +597,50 @@ namespace VirtueCore.Events
         // of objects; the segments are lengthened instead.
         private const int MaxTrackSegments = 20000;
 
+        // A path's length in metres (Unity coordinates) over its time,
+        // sampled; 0 if the formulas give no numbers.
+        public static double PathLength(EventPath path, float units, int samples = 256)
+        {
+            double span = path.End - path.Start;
+            if (span <= 0) return 0;
+            double length = 0;
+            bool havePrev = false;
+            Vector3 prev = Vector3.zero;
+            for (int i = 0; i <= samples; i++)
+            {
+                double t = path.Start + span * i / samples;
+                if (!path.TryEvaluate(t, out Vector3 p)) { havePrev = false; continue; }
+                Vector3 w = new Vector3(-p.x, p.y, p.z) * units;
+                if (havePrev) length += (w - prev).magnitude;
+                prev = w;
+                havePrev = true;
+            }
+            return length;
+        }
+
         // A track with a "path": the line the path traces from time[0] to
-        // time[1], in segments of segmentNs (also split where a new piece
+        // time[1] (also split where an older multi-piece path's next piece
         // takes over, so corners stay sharp). Each segment appears at its end
-        // time, as a helix track's do. No tracker boundary: the path's own
-        // time range sets where it ends.
-        private static void AddPathTrack(EventPath path, float units, float scale, float segmentNs,
-            float lineWidth, Color color, List<GameObject> eventTracks, List<float> eventTrackTimes)
+        // time, as a helix track's do. Pieces are segmentLength long (length
+        // unit) when the track gives one, else segmentTime long. Only the
+        // track's own boundary applies (the header's tracker_boundary never
+        // did): the line ends where it first leaves it.
+        private static void AddPathTrack(EventPath path, float units, float scale, float segmentLength,
+            float segmentTime, Boundary? boundary, float lineWidth, Color color,
+            List<GameObject> eventTracks, List<float> eventTrackTimes)
         {
             double span = path.End - path.Start;
             if (span <= 0) return;
-            double step = segmentNs > 0f ? segmentNs : span / 200.0;
+            double step;
+            if (segmentLength > 0f)
+            {
+                double length = PathLength(path, units);
+                step = length > 0 ? span * (segmentLength * units) / length : span / 200.0;
+            }
+            else
+            {
+                step = segmentTime > 0f ? segmentTime : span / 200.0;
+            }
             if (span / step > MaxTrackSegments) step = span / MaxTrackSegments;
 
             var times = new List<double>();
@@ -655,22 +662,12 @@ namespace VirtueCore.Events
                     continue;
                 }
                 Vector3 world = new Vector3(-p.x, p.y, p.z) * units;   // file -> Unity: x mirrored, metres
+                if (boundary.HasValue && !boundary.Value.Contains(world))
+                    break;
                 if (havePrev)
                 {
                     eventTrackTimes.Add((float)t);
-
-                    GameObject segment = new GameObject("Event Track");
-                    LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
-                    lineRenderer.positionCount = 2;
-                    lineRenderer.SetPosition(0, prev * scale);
-                    lineRenderer.SetPosition(1, world * scale);
-                    lineRenderer.startWidth = lineWidth;
-                    lineRenderer.endWidth = lineWidth;
-                    lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
-                    lineRenderer.startColor = color;
-                    lineRenderer.endColor = color;
-                    segment.GetComponent<Renderer>().enabled = false;
-                    eventTracks.Add(segment);
+                    eventTracks.Add(MakeSegment(prev * scale, world * scale, lineWidth, color, "Event Track"));
                 }
                 prev = world;
                 prevTime = t;

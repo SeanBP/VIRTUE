@@ -21,10 +21,9 @@ public class TourMaker : MonoBehaviour
     private List<TextAsset> tourFiles = new List<TextAsset>();
     private TourFile currentTour;
     private int currentSceneIndex = 0;
-    private string targetVersion = "3.3.0";
-    // 3.2.0 tour files remain compatible -- see EventLoader/ComponentMaker's
-    // compatibleVersions for why.
-    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2", "3.2.3" };
+    private string targetVersion = VirtueCore.Shared.FileFormat.Version;
+    // Only format FileFormat.Version is read: no older versions.
+    private List<string> compatibleVersions = new List<string>();
 
     private ComponentMaker componentMaker;
     private EventLoader eventLoader;

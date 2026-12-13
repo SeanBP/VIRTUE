@@ -127,6 +127,12 @@ namespace VirtueCore.Models
                 if (label.Length == 0) continue;
                 if (lookup != null && lookup.byGroup.TryGetValue(label, out var parts))
                     into.UnionWith(parts);
+                // "all" (when no group has that name): every part.
+                else if (label.Equals("all", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    int count = lookup != null ? lookup.partCount : 0;
+                    for (int p = 0; p < count; p++) into.Add(p);
+                }
                 else
                     unknownGroups?.Add(label);
             }

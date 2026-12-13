@@ -11,6 +11,16 @@ namespace VirtueCore.Events
         // 3.2.1 rename; still accepted so older files keep working.
         public string experiment = "";
         public List<Particle> particles;
+        // Any other event object list can go in the header too; those
+        // objects appear with every event (EventFile.FromJson appends them to
+        // each event's own lists). Header particles are kept apart, as before,
+        // and drawn by each edition's EventLoader with every event.
+        public List<Hits> hits;
+        public List<Clusters> clusters;
+        public List<Tracks> tracks;
+        public List<Jets> jets;
+        public List<Blocks> blocks;
+        public List<Hexahedrons> hexahedrons;
         public TrackerSettings tracker_settings;
         public string energy_unit = "GeV";
         public string color_bar = "";
@@ -50,6 +60,12 @@ namespace VirtueCore.Events
     //
     // Older header particles have no path: ip and angle_rad instead, moving
     // in a straight line at the speed of light and reaching ip at t = 0.
+    //
+    // Or a helix, like a track's: "time": [start, end], qOverP, angle_rad and
+    // vertex (where it is at the start time), in its B field (B_field_T,
+    // B_field_direction). Either kind may give a "boundary"
+    // [radius, z_min, z_max]: the particle is hidden from the moment it first
+    // leaves it, or at its end time, whichever comes first.
     [System.Serializable]
     public class Particle
     {
@@ -57,18 +73,27 @@ namespace VirtueCore.Events
         public float[] angle_rad;
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
         public float size = 100f;
+        public float[] time;                 // [start, end]; null on older header particles
+        public float qOverP = 0f;
+        public float[] vertex = new float[] { 0f, 0f, 0f };
+        public float B_field_T = float.NaN;  // NaN = not set: tracker_settings' value, else 0
+        public float[] B_field_direction;    // null = not set: tracker_settings' value, else +z
+        public float[] boundary;             // [radius, z_min, z_max], length_unit; null = none
         [System.NonSerialized] public EventPath path;
     }
 
+    // Not in the file format any more (FileFormat rejects
+    // "tracker_settings"): the header always has this object with these
+    // values, which are what a track or particle that doesn't give its own
+    // B_field, B_field_direction, boundary or segment gets -- no field, +z,
+    // no boundary, and pieces 0.05 time units long.
     [System.Serializable]
     public class TrackerSettings
     {
         public float B_field_T = 0f;
-        public float[] tracker_boundary = new float[] { 100000f, 100000f, 100000f };
-        // Time each drawn track segment covers, for helix/straight tracks
-        // and path tracks alike, in the header's time_unit. segment_time
-        // takes precedence; segment_ns is the older name for it. Read it
-        // through EventHeaderMath.SegmentTime.
+        public float[] tracker_boundary = null;
+        // Time each drawn track segment covers when the track gives no
+        // segment length. Read it through EventHeaderMath.SegmentTime.
         public float segment_time = -1f;
         public float segment_ns = 0.05f;
         public float[] B_field_direction = new float[] { 0f, 0f, 1f };
@@ -89,6 +114,7 @@ namespace VirtueCore.Events
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
         public float size;
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
     }
@@ -103,6 +129,7 @@ namespace VirtueCore.Events
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
     }
 
@@ -127,6 +154,18 @@ namespace VirtueCore.Events
         // positions and hit sizes). Negative (default) = not set, which
         // keeps the standard track width.
         public float width = -1f;
+        // Optional, per track (or for every track via defaults.tracks):
+        // the helix's field (NaN / null = not set: the older header
+        // tracker_settings' value, else 0 T along +z); the length of each
+        // drawn piece in length_unit (not set: tracker_settings' segment
+        // time, else 0.05 time units); and a cylinder [radius, z_min, z_max]
+        // the track ends at if it leaves it before its end time (not set:
+        // tracker_settings' tracker_boundary, for helix tracks only, as
+        // before; else none).
+        public float B_field_T = float.NaN;
+        public float[] B_field_direction;
+        public float segment = -1f;
+        public float[] boundary;
     }
 
     [System.Serializable]
@@ -138,6 +177,7 @@ namespace VirtueCore.Events
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
         public float[] angle_rad;
         public float[] vertex = new float[] { 0f, 0f, 0f };
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 0.5f };
@@ -153,6 +193,7 @@ namespace VirtueCore.Events
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
         public float[] color_rgba = new float[] { 0.5f, 0.5f, 0.5f, 0.5f };
     }
 
@@ -169,6 +210,7 @@ namespace VirtueCore.Events
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
         public float[] color_rgba = new float[] { 0.5f, 0.5f, 0.5f, 0.5f };
         // Nested array -- JsonUtility can't read it, so EventFile.FromJson
         // fills it in with a second pass.

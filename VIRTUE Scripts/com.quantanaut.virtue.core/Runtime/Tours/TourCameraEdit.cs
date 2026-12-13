@@ -14,7 +14,7 @@ namespace VirtueCore.Tours
     // user's data folder (UserDataFolder). Every save goes into that same
     // copy, so a whole tour can be reframed one scene at a time; an edited
     // copy that is itself open is saved in place. Only the scene's
-    // camera_settings "position" and "focus" numbers change: everything else
+    // "camera" "position" and "focus" numbers change: everything else
     // in the file -- layout, other scenes, the header with its
     // "camera_editor" flag -- is copied as it is.
     public static class TourCameraEdit
@@ -40,9 +40,15 @@ namespace VirtueCore.Tours
             UserDataFolder.Ensure();
             string text = File.ReadAllText(File.Exists(target) ? target : sourcePath);
 
+            // Positions are in metres; the file may give them in another unit.
+            TourFile before = TourFile.FromJson(text);
+            float metres = before?.header != null && before.header.length_scale > 0f ? before.header.length_scale : 1f;
+            position /= metres;
+            focus /= metres;
+
             int start = FindCameraObject(text, sceneIndex);
             if (start < 0)
-                throw new InvalidOperationException("scene " + sceneIndex + " has no camera_settings in the tour file");
+                throw new InvalidOperationException("scene " + sceneIndex + " has no \"camera\" in the tour file");
             int end = MatchBrace(text, start);
 
             string block = text.Substring(start, end - start + 1);
@@ -51,7 +57,7 @@ namespace VirtueCore.Tours
             string edited = text.Substring(0, start) + block + text.Substring(end + 1);
 
             // Must still read as the same tour.
-            TourFile before = TourFile.FromJson(text), after = TourFile.FromJson(edited);
+            TourFile after = TourFile.FromJson(edited);
             if (after?.scenes == null || before?.scenes == null || after.scenes.Count != before.scenes.Count)
                 throw new InvalidOperationException("the edited tour didn't read back correctly");
 
@@ -59,13 +65,13 @@ namespace VirtueCore.Tours
             return target;
         }
 
-        // Start (the '{') of the sceneIndex-th "camera_settings" object, or -1.
+        // Start (the '{') of the sceneIndex-th "camera" object, or -1.
         private static int FindCameraObject(string text, int sceneIndex)
         {
             int from = 0, found = -1;
             for (int i = 0; i <= sceneIndex; i++)
             {
-                int k = IndexOfKey(text, "camera_settings", from);
+                int k = IndexOfKey(text, "camera", from);
                 if (k < 0) return -1;
                 found = text.IndexOf('{', k);
                 from = MatchBrace(text, found) + 1;

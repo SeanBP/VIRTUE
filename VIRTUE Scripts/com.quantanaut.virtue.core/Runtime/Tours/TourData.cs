@@ -15,6 +15,10 @@ namespace VirtueCore.Tours
         // of the tour (see TourCameraEdit). Off when missing.
         public bool camera_editor;
 
+        // Metres per unit of camera positions and focus points: from
+        // "units": {"length": ...} (m when missing), set by FileFormat.
+        public float length_scale = 1f;
+
         // Tours before 3.3.0 gave camera positions in Unity's own (left-handed)
         // world coordinates; from 3.3.0 they are right-handed file coordinates
         // like model and event files (x mirrored into Unity's world). Older
@@ -57,7 +61,8 @@ namespace VirtueCore.Tours
             if (v == null || v.Length < 3)
                 return fallback;
             bool unityCoordinates = header != null && header.UsesUnityCoordinates;
-            return new UnityEngine.Vector3(unityCoordinates ? v[0] : -v[0], v[1], v[2]);
+            float s = header != null && header.length_scale > 0f ? header.length_scale : 1f;
+            return new UnityEngine.Vector3((unityCoordinates ? v[0] : -v[0]) * s, v[1] * s, v[2] * s);
         }
 
         // Optional: "orthographic" (or "ortho") shows the scene with an
@@ -139,14 +144,16 @@ namespace VirtueCore.Tours
         // numbers or group labels (or a single label instead of a list).
         public static TourFile FromJson(string json)
         {
-            TourFile tour = UnityEngine.JsonUtility.FromJson<TourFile>(json);
+            // FileFormat checks the version and renames the scene sections
+            // ("model", "event", "camera") to the fields below.
+            if (!(VirtueCore.Shared.MiniJson.Parse(json) is Dictionary<string, object> root))
+                throw new System.FormatException("not a tour file (no JSON object)");
+            VirtueCore.Shared.FileFormat.NormalizeTour(root);
+            TourFile tour = UnityEngine.JsonUtility.FromJson<TourFile>(VirtueCore.Shared.MiniJson.Serialize(root));
             if (tour?.scenes == null) return tour;
 
             bool legacy = tour.header != null && tour.header.NumbersAreSortedPositions;
-            List<object> rawScenes = null;
-            if (VirtueCore.Shared.MiniJson.Parse(json) is Dictionary<string, object> root &&
-                root.TryGetValue("scenes", out object scenesValue))
-                rawScenes = scenesValue as List<object>;
+            List<object> rawScenes = root.TryGetValue("scenes", out object scenesValue) ? scenesValue as List<object> : null;
 
             for (int i = 0; i < tour.scenes.Count; i++)
             {

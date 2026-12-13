@@ -70,11 +70,9 @@ public class EventLoader : MonoBehaviour
 
     private string filename = "ePIC Events";
     private string lastFilename = "ePIC Events";
-    private string targetVersion = "3.3.0";
-    // 3.2.0 event files remain compatible: the only change since then is the
-    // header field rename (experiment -> title), which this parser already
-    // accepts via the legacy experiment alias above.
-    private List<string> compatibleVersions = new List<string> { "3.2.0", "3.2.1", "3.2.2", "3.2.3" };
+    private string targetVersion = VirtueCore.Shared.FileFormat.Version;
+    // Only format FileFormat.Version is read: no older versions.
+    private List<string> compatibleVersions = new List<string>();
     private float trackSegmentLength = 0.05f;
     public float speed = 5; //speed of light is [speed] m/s
     public InputField speedField;
@@ -1116,7 +1114,7 @@ public class EventLoader : MonoBehaviour
             infoTexts[i] = "";
         }
 
-        particles.Reset(numEvents, units, scale, nsPerTimeUnit);
+        particles.Reset(numEvents, units, scale, nsPerTimeUnit, eScale, headerBField, bFieldDirection);
     }
 
     private void ParseEnergyScale(Event_Data eventData, int index)
