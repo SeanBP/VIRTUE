@@ -1047,12 +1047,12 @@ public class ComponentMaker : MonoBehaviour
         hiddenFileNames.Clear();
 
         // Every model -- JSON files and the scene's own 3D models (children
-        // of "Models", the ePIC menagerie) -- labelled with its folder
-        // ("CERN/ATLAS"; scene models go under sceneModelFolder) and ordered
-        // like the desktop editions list files. fileNames keep the bare names
-        // (Resources names, GameObject names), which everything else looks
-        // models up by.
-        List<(string name, string label, bool sceneModel)> listed = new List<(string, string, bool)>();
+        // of "Models", the ePIC menagerie) -- labelled with its name only and
+        // ordered by its folder ("CERN/ATLAS"; scene models go under
+        // sceneModelFolder) like the desktop editions list files. fileNames
+        // keep the bare names (Resources names, GameObject names), which
+        // everything else looks models up by.
+        List<(string name, string key, bool sceneModel)> listed = new List<(string, string, bool)>();
 
         GameObject modelsParent = GameObject.Find("Models");
         if (modelsParent != null)
@@ -1060,8 +1060,8 @@ public class ComponentMaker : MonoBehaviour
             foreach (Transform child in modelsParent.transform)
             {
                 string childName = child.gameObject.name;
-                string label = string.IsNullOrEmpty(sceneModelFolder) ? childName : sceneModelFolder + "/" + childName;
-                listed.Add((childName, label, true));
+                string key = string.IsNullOrEmpty(sceneModelFolder) ? childName : sceneModelFolder + "/" + childName;
+                listed.Add((childName, key, true));
             }
         }
         else
@@ -1079,14 +1079,14 @@ public class ComponentMaker : MonoBehaviour
                 continue;
             }
 
-            listed.Add((fileName, ResourceFolders.DisplayName("Models", fileName), false));
+            listed.Add((fileName, ResourceFolders.SortKey("Models", fileName), false));
         }
-        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
-        foreach (var (name, label, sceneModel) in listed)
+        foreach (var (name, _, sceneModel) in listed)
         {
             fileNames.Add(name);
-            displayNames.Add(label);
+            displayNames.Add(ResourceFolders.DisplayName("Models", name));
             // Track which entries are scene models and which JSON files
             if (sceneModel) objectIndexes.Add(displayNames.Count - 1);
             else jsonFileIndexes.Add(displayNames.Count - 1);

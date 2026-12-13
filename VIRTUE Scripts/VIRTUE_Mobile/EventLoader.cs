@@ -1471,10 +1471,10 @@ public class EventLoader : MonoBehaviour
         displayNames.Clear();
         hiddenFileNames.Clear();
 
-        // Labelled with their subfolder ("CERN/ATLAS Events") and ordered
-        // like the desktop editions list them. fileNames keep the bare
-        // Resources names, which everything else looks files up by.
-        List<(string name, string label)> listed = new List<(string, string)>();
+        // Labelled with their name only and ordered by subfolder ("CERN/ATLAS
+        // Events") like the desktop editions list them. fileNames keep the
+        // bare Resources names, which everything else looks files up by.
+        List<(string name, string key)> listed = new List<(string, string)>();
         foreach (TextAsset file in files)
         {
             string fileName = file.name; // Name without extension
@@ -1485,14 +1485,14 @@ public class EventLoader : MonoBehaviour
                 continue;
             }
 
-            listed.Add((fileName, ResourceFolders.DisplayName("Events", fileName)));
+            listed.Add((fileName, ResourceFolders.SortKey("Events", fileName)));
         }
-        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
-        foreach (var (name, label) in listed)
+        foreach (var (name, _) in listed)
         {
             fileNames.Add(name);
-            displayNames.Add(label);
+            displayNames.Add(ResourceFolders.DisplayName("Events", name));
         }
 
         fileDropdown.AddOptions(displayNames);

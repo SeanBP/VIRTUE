@@ -149,23 +149,25 @@ public class TourMaker : MonoBehaviour
 
         // Tours whose header has "hidden": true are left out of the list,
         // the same as hidden model and event files. The rest are labelled
-        // with any subfolder and ordered like the desktop editions list them.
-        List<(TextAsset file, string label)> listed = new List<(TextAsset, string)>();
+        // with their name only and ordered by any subfolder like the desktop
+        // editions list them.
+        List<(TextAsset file, string key)> listed = new List<(TextAsset, string)>();
         foreach (TextAsset file in files)
         {
             if (FileHeaderFlags.IsHiddenJson(file.text))
                 continue;
 
-            listed.Add((file, ResourceFolders.DisplayName("Tours", file.name)));
+            listed.Add((file, ResourceFolders.SortKey("Tours", file.name)));
         }
-        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.label, b.label));
+        listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
         // The tour selected last time, if any, else the EIC tour.
         string savedTour = SavedSettings.GetString(TourKey, null);
         bool savedFound = false;
 
-        foreach (var (file, label) in listed)
+        foreach (var (file, _) in listed)
         {
+            string label = ResourceFolders.DisplayName("Tours", file.name);
             tourFiles.Add(file);
             displayNames.Add(label);
 

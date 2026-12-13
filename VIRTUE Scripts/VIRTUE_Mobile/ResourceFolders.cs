@@ -55,9 +55,15 @@ public static class ResourceFolders
         }
     }
 
-    // The dropdown label for a file: "CERN/ATLAS" if it's in a subfolder,
-    // otherwise just its name -- the same labels the desktop editions show.
-    public static string DisplayName(string category, string name)
+    // The dropdown label for a file: just its name. Mobile leaves the
+    // folder out so names fit the narrow dropdown fields at a readable size;
+    // the folder still orders the list (SortKey).
+    public static string DisplayName(string category, string name) => name;
+
+    // The file's folder path, "CERN/ATLAS" if it's in a subfolder, otherwise
+    // just its name -- what the desktop editions show, used here to keep the
+    // list grouped by lab (CompareDisplayNames).
+    public static string SortKey(string category, string name)
     {
         EnsureLoaded();
         return !string.IsNullOrEmpty(name) && folders.TryGetValue(category + "/" + name, out string folder)
@@ -65,7 +71,7 @@ public static class ResourceFolders
             : name;
     }
 
-    // Orders display names the way the desktop editions list files: at each
+    // Orders sort keys the way the desktop editions list files: at each
     // level, files before subfolders, each alphabetically (so top-level
     // files come first, then CERN/..., Fermilab/..., and so on).
     public static int CompareDisplayNames(string a, string b)
