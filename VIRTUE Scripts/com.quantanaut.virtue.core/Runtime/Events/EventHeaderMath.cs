@@ -87,16 +87,15 @@ namespace VirtueCore.Events
         public static double SpeedOfLightMPerUnit(double nsPerUnit) => 0.299792458 * nsPerUnit;
 
         // The HUD clock text for t (in the file's time unit) after the
-        // collision. ns keeps the old whole-number display; other units show
-        // up to 3 decimals so short events in large units don't sit at "0".
+        // collision. ns keeps the old whole-number display; other units always
+        // show 2 decimals, so the digit count stays fixed during playback and
+        // short events in large units don't sit at "0".
         public static string FormatTime(double t, string unit)
         {
             string label = TimeUnitLabel(unit);
             if (label == "ns")
                 return Math.Round(t).ToString("f0", System.Globalization.CultureInfo.InvariantCulture) + " ns";
-            double a = Math.Abs(t);
-            string fmt = a >= 100 ? "f0" : a >= 10 ? "f1" : a >= 1 ? "f2" : "0.###";
-            return t.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture) + " " + label;
+            return t.ToString("f2", System.Globalization.CultureInfo.InvariantCulture) + " " + label;
         }
 
         // The track segment duration, in the file's time unit:
