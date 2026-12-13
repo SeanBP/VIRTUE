@@ -60,9 +60,17 @@ public class PlayerController : MonoBehaviour
         controller = GetComponent<CharacterController>();
         cameraController = FindAnyObjectByType<CameraController>();
 
+        // The scene's starting pose, in front of the detector: where a
+        // restored free camera that can't see the model goes back to.
+        defaultPosition = player.transform.position;
+        defaultRotation = player.transform.rotation;
+
         SavedSettings.Register(this, SaveSettings);
         StartCoroutine(RestoreSettings());
     }
+
+    private Vector3 defaultPosition;
+    private Quaternion defaultRotation;
 
     // ---- Saved settings ----
     // Where the camera was, which way it was looking, and its mode (free,
@@ -106,9 +114,61 @@ public class PlayerController : MonoBehaviour
         yield return null;
 
         if (SavedSettings.Has(ViewKey))
+        {
             ApplySavedSettings();
+            if (viewNum == 0) StartCoroutine(CheckRestoredView());
+        }
 
         restoringSettings = false;
+    }
+
+    // A restored free camera can end up somewhere that shows nothing (e.g.
+    // past the detector, looking away from it), which looks like a black
+    // screen at startup. Once the model has loaded, if no part of it is in
+    // the camera's view (as it is then -- turning toward the model in the
+    // meantime counts), the camera goes back to the scene's starting pose.
+    // Skipped if a tour is running, the view mode has changed, or there is
+    // no visible model to look at.
+    private IEnumerator CheckRestoredView()
+    {
+        ComponentMaker maker = FindAnyObjectByType<ComponentMaker>();
+        if (maker == null) yield break;
+
+        // Wait for the model (up to 20 s), then a few frames so the camera
+        // has followed the player.
+        float waited = 0f;
+        yield return null;
+        while ((maker.loadingModel || maker.ActiveModel == null) && waited < 20f)
+        {
+            waited += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        for (int i = 0; i < 3; i++) yield return null;
+
+        GameObject model = maker.ActiveModel;
+        if (model == null || !model.activeInHierarchy || SavedSettings.Suspended || viewNum != 0) yield break;
+
+        Camera cam = Camera.main;
+        if (cam == null) yield break;
+
+        Renderer[] renderers = model.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0) yield break;
+
+        Plane[] planes = GeometryUtility.CalculateFrustumPlanes(cam);
+        foreach (Renderer r in renderers)
+        {
+            if (r.enabled && GeometryUtility.TestPlanesAABB(planes, r.bounds))
+                yield break; // part of the model is in view
+        }
+
+        Debug.Log("Saved camera showed none of the model; starting from the default view.");
+        controller.enabled = false;
+        player.transform.position = defaultPosition;
+        player.transform.rotation = defaultRotation;
+        if (cameraController != null && cameraController.pivot != null)
+            cameraController.pivot.localRotation = Quaternion.identity;
+        verticalVelocity = Vector3.zero;
+        controller.enabled = true;
     }
 
     // Puts the camera back the way the matching menu buttons would.
