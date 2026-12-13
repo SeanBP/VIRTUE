@@ -56,8 +56,8 @@ def helix(trk, tmax=60.0):
     """the points VIRTUE draws for a track (EventGeometry.CreateTrackObjects: display frame with x negated,
     metres, ns), every SEGMENT_NS, back in the physics frame in mm."""
     qop = trk["qOverP"]
-    th, ph = trk["angle_rad"]
-    v0 = np.array([-trk["vertex"][0], trk["vertex"][1], trk["vertex"][2]]) * 1e-3
+    th, ph = trk["angles"]
+    v0 = np.array([-trk["position"][0], trk["position"][1], trk["position"][2]]) * 1e-3
     c = 0.299792
     t = np.arange(0.0, tmax + SEGMENT_NS, SEGMENT_NS)
     u = np.array([-math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)])
@@ -79,7 +79,7 @@ def helix(trk, tmax=60.0):
 
 
 def to_tracker_edge(trk):
-    """(duration_ns that stops the track at the inner-detector boundary, exit point (mm), exit direction)."""
+    """(duration that stops the track at the inner-detector boundary, exit point (mm), exit direction)."""
     P = helix(trk)
     r = np.hypot(P[:, 0], P[:, 1])
     out = (r > TRACKER[0]) | (P[:, 2] < TRACKER[1]) | (P[:, 2] > TRACKER[2])
@@ -91,10 +91,10 @@ def to_tracker_edge(trk):
 
 def straight(start, direction, length, t0, color, width=None):
     th = math.acos(max(-1.0, min(1.0, direction[2])))
-    tr = {"qOverP": 0.0, "angle_rad": [round(th, 5), round(math.atan2(direction[1], direction[0]), 5)],
-          "vertex": [round(float(v), 1) for v in start],
-          "duration_ns": [round(t0, 3), round(max(length / C_MM_NS - 0.5 * SEGMENT_NS, 0.0), 3)],
-          "color_rgba": color}
+    a = round(t0, 3)                                         # time = [start, end]: end = start + duration
+    tr = {"time": [a, round(a + round(max(length / C_MM_NS - 0.5 * SEGMENT_NS, 0.0), 3), 3)], "qOverP": 0.0,
+          "angles": [round(th, 5), round(math.atan2(direction[1], direction[0]), 5)],
+          "position": [round(float(v), 1) for v in start], "color": color}
     if width is not None:
         tr["width"] = width
     return tr
@@ -137,7 +137,7 @@ def mass(vs):
 
 def build(ev, e_max):
     """one VIRTUE event from one ntuple entry (dict of arrays; MeV, mm)."""
-    out = {"event_data": {}, "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
+    out = {"info_text": "", "energy_scale": [], "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
     cal = []                                                 # (position, ET) of EM deposits
 
     leps = []
@@ -146,11 +146,11 @@ def build(ev, e_max):
         q, flavour = int(ev["lep_charge"][i]), int(ev["lep_type"][i])
         leps.append(p4(pt, eta, phi, ev["lep_E"][i] / 1e3))
         p = pt * math.cosh(eta)
-        trk = {"qOverP": round(q / p, 6), "angle_rad": [round(theta_of(eta), 5), round(phi, 5)],
-               "vertex": [0.0, 0.0, round(float(ev["lep_z0"][i]), 2)], "duration_ns": [0.0, 0.0],
-               "color_rgba": COL_MU if flavour == 13 else COL_E}
+        trk = {"time": [0.0, 0.0], "qOverP": round(q / p, 6), "angles": [round(theta_of(eta), 5), round(phi, 5)],
+               "position": [0.0, 0.0, round(float(ev["lep_z0"][i]), 2)],
+               "color": COL_MU if flavour == 13 else COL_E}
         dur, exit_pt, exit_dir, t_exit = to_tracker_edge(trk)
-        trk["duration_ns"][1] = dur
+        trk["time"][1] = dur                                  # starts at t = 0, so its end is its duration
         out["tracks"].append(trk)
         if flavour == 13:                                     # on through the calorimeters and spectrometer
             L = length_to_exit(exit_pt, exit_dir, *MUON_END)
@@ -167,14 +167,14 @@ def build(ev, e_max):
     for P, et in cal:
         out["clusters"].append({"position": [round(float(v), 1) for v in P], "granularity": 75.0,
                                 "length": round(float(min(2000.0, max(60.0, 12.0 * et))), 1),
-                                "time_ns": round(float(np.linalg.norm(P)) / C_MM_NS, 3),
-                                "color_rgba": color_scale(math.log(max(et, 1.0)) / math.log(e_max))})
+                                "time": round(float(np.linalg.norm(P)) / C_MM_NS, 3),
+                                "color": color_scale(math.log(max(et, 1.0)) / math.log(e_max))})
 
     for i in range(int(ev["jet_n"])):
         pt, eta = ev["jet_pt"][i] / 1e3, float(ev["jet_eta"][i])
-        out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R_rad": 0.8,
-                            "angle_rad": [round(theta_of(eta), 5), round(float(ev["jet_phi"][i]), 5)],
-                            "vertex": [0.0, 0.0, 0.0], "time_ns": 0.0, "color_rgba": COL_JET})
+        out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R": 0.8,
+                            "angles": [round(theta_of(eta), 5), round(float(ev["jet_phi"][i]), 5)],
+                            "position": [0.0, 0.0, 0.0], "time": 0.0, "color": COL_JET})
 
     met = ev["met_et"] / 1e3
     if met > 10.0:
@@ -182,24 +182,25 @@ def build(ev, e_max):
         out["tracks"].append(straight(np.zeros(3), d, min(1500.0 + 20.0 * met, 6000.0), 0.0, COL_MET, width=40.0))
 
     m = mass(leps) if len(leps) >= 2 else None
-    out["event_data"]["info_text"] = (f"{len(leps)} leptons" + (f", m = {m:.1f} GeV" if m else "")
+    out["info_text"] = (f"{len(leps)} leptons" + (f", m = {m:.1f} GeV" if m else "")
                                       + f" | run {int(ev['runNumber'])}, event {event_number(ev)}")
-    out["event_data"]["energy_scale"] = [1.0, round(e_max, 1)]
+    out["energy_scale"] = [1.0, round(e_max, 1)]
     return out, m
 
 
 def header(title):
     return {
-        "version": "3.3.0", "title": title, "energy_unit": "GeV", "color_bar": "Log", "length_unit": "mm",
-        "model_file": "CERN/ATLAS.json",
+        "version": "3.4.0", "title": title,
+        "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"},
+        "color_bar": "Log", "model_file": "CERN/ATLAS.json",
         "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)
-            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
              "path": {"x": "0", "y": "0", "z": "c*t"}},
-            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
              "path": {"x": "0", "y": "0", "z": "-c*t"}}],
-        "tracker_settings": {"B_field_T": B_T, "tracker_boundary": BOUNDARY, "segment_ns": SEGMENT_NS,
-                             "B_field_direction": B_DIR},
-        "time_before": 20.0, "time_after": 90.0, "speed": 2.0,
+        "defaults": {"tracks": {"B_field": B_T, "B_field_direction": B_DIR, "boundary": BOUNDARY,
+                                "segment": round(SEGMENT_NS * C_MM_NS, 4)}},
+        "playback": {"time_before": 20.0, "time_after": 90.0, "speed": 2.0},
     }
 
 

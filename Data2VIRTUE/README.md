@@ -39,9 +39,9 @@ These commands produced the files in `examples/`. `atlas_jive2virtue.py` accepts
 
 Everything in this section follows VIRTUE's event format. A copy of the format is in the user guide.
 
-- **Frame and units.** Positions are in the ATLAS frame in mm (`length_unit: "mm"`), with x towards the centre of the LHC and y upward. VIRTUE mirrors x when it loads the file, as it does for the model.
-- **Field.** VIRTUE propagates charged tracks as helices in a 2 T solenoid. `B_field_direction` is `[0, 0, -1]`; in VIRTUE's mirrored frame, this reproduces the curvature that ATLAS measures.
-- **Where tracks stop.** VIRTUE has a single global `tracker_boundary`, so the scripts set it to enclose the whole detector. Each track's `duration_ns` then stops it in the right place:
+- **Frame and units.** Positions are in the ATLAS frame in mm (`"units": {"length": "mm"}`; angles in radians, `"angle": "rad"`), with x towards the centre of the LHC and y upward. VIRTUE mirrors x when it loads the file, as it does for the model.
+- **Field.** VIRTUE propagates charged tracks as helices in a 2 T solenoid, set once for all tracks in the header's `defaults.tracks` (`B_field`, `B_field_direction`). `B_field_direction` is `[0, 0, -1]`; in VIRTUE's mirrored frame, this reproduces the curvature that ATLAS measures.
+- **Where tracks stop.** The default `boundary` for all tracks encloses the whole detector, and each track's end time (`"time": [start, end]`) stops it in the right place:
   - inner-detector tracks stop at the transition radiation tracker (TRT), r = 1.08 m and |z| = 2.72 m; the scripts compute this point with the same helix VIRTUE uses;
   - muons continue as straight segments through the calorimeters and the muon spectrometer.
 - **Muons beyond the inner detector.** The toroid magnets bend muons in the R–z plane, which a single solenoidal field can't reproduce. The JiveXML converter therefore follows the measured muon trajectory point by point. The ntuples contain no trajectory, so `atlas_ntuple2virtue.py` draws each muon straight out from the point where it leaves the inner detector.

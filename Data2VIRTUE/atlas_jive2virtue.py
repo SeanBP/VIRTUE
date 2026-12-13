@@ -127,18 +127,19 @@ def energy_color(f, alpha=0.85):
 
 
 def straight_duration(L_mm):
-    """duration_ns[1] for a straight track of length L: VIRTUE draws segment_ns steps while t <= duration,
+    """duration of a straight track of length L (its time is [start, start + duration]): VIRTUE draws
+    segment-long steps while t <= the end,
     so ending half a step early stops the line within half a step (1.5 cm) of its end point."""
     return round(max(L_mm / C_MM_NS - 0.5 * SEGMENT_NS, 0.0), 3)
 
 
 def id_duration(trk, tmax=40.0):
-    """duration_ns[1] that stops a track at the inner-detector boundary, replicating VIRTUE's helix
+    """duration that stops a track (starting at t = 0) at the inner-detector boundary, replicating VIRTUE's helix
     (EventGeometry.CreateTrackObjects, display frame with x negated, metres, ns) so the track ends where
     VIRTUE would have stopped it at an ID-sized tracker_boundary."""
     qop = trk["qOverP"]
-    th, ph = trk["angle_rad"]
-    v0 = np.array([-trk["vertex"][0], trk["vertex"][1], trk["vertex"][2]]) * 1e-3
+    th, ph = trk["angles"]
+    v0 = np.array([-trk["position"][0], trk["position"][1], trk["position"][2]]) * 1e-3
     c = 0.299792
     t = np.arange(0.0, tmax + SEGMENT_NS, SEGMENT_NS)
     if qop == 0:
@@ -275,7 +276,7 @@ def when_utc(ev):
 
 # ----------------------------------------------------------------------------- event building
 def build(ev, label, pt_min, max_tracks):
-    out = {"event_data": {}, "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
+    out = {"info_text": "", "energy_scale": [], "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
     pv = primary_vertex(ev)
     cand = candidate(ev)
     kind, objs, desc = cand if cand else ("", [], "")
@@ -312,18 +313,18 @@ def build(ev, label, pt_min, max_tracks):
         p = abs(pt) * math.sqrt(1 + cot * cot)
         d0, z0 = T["d0"][i] * 10, T["z0"][i] * 10
         col = {"mu": COL_MU, "e": COL_E}.get(hl_track.get(i)) or momentum_color(p)
-        out["tracks"].append({"qOverP": round(float(np.sign(pt) / p), 6),
-                              "angle_rad": [round(math.atan2(1, cot), 5), round(float(ph), 5)],
-                              "vertex": [round(-d0 * math.sin(ph), 3), round(d0 * math.cos(ph), 3), round(z0, 2)],
-                              "duration_ns": [0.0, 0.0], "color_rgba": col})
-        out["tracks"][-1]["duration_ns"][1] = id_duration(out["tracks"][-1])
+        out["tracks"].append({"time": [0.0, 0.0], "qOverP": round(float(np.sign(pt) / p), 6),
+                              "angles": [round(math.atan2(1, cot), 5), round(float(ph), 5)],
+                              "position": [round(-d0 * math.sin(ph), 3), round(d0 * math.cos(ph), 3), round(z0, 2)],
+                              "color": col})
+        out["tracks"][-1]["time"][1] = id_duration(out["tracks"][-1])   # starts at 0: end = duration
     # photons: straight highlighted lines from the primary vertex to the tracker boundary
     for o in hl:
         if o["fl"] == "gamma":
-            out["tracks"].append({"qOverP": 0.0, "angle_rad": [round(theta_of(o["eta"]), 5), round(o["phi"], 5)],
-                                  "vertex": [round(float(v), 2) for v in pv], "duration_ns": [0.0, 0.0],
-                                  "color_rgba": COL_GAMMA})
-            out["tracks"][-1]["duration_ns"][1] = id_duration(out["tracks"][-1])
+            out["tracks"].append({"time": [0.0, 0.0], "qOverP": 0.0,
+                                  "angles": [round(theta_of(o["eta"]), 5), round(o["phi"], 5)],
+                                  "position": [round(float(v), 2) for v in pv], "color": COL_GAMMA})
+            out["tracks"][-1]["time"][1] = id_duration(out["tracks"][-1])
 
     # ---- muons through the spectrometer -----------------------------------------------------
     mu_polys = []
@@ -371,12 +372,11 @@ def build(ev, label, pt_min, max_tracks):
             L = float(np.linalg.norm(d))
             if L < 1.0:
                 continue
-            out["tracks"].append({"qOverP": 0.0,
-                                  "angle_rad": [round(math.acos(max(-1.0, min(1.0, d[2] / L))), 5),
-                                                round(math.atan2(d[1], d[0]), 5)],
-                                  "vertex": [round(float(v), 1) for v in a],
-                                  "duration_ns": [round(s0 / C_MM_NS, 3), straight_duration(L)],
-                                  "color_rgba": COL_MU})
+            t0 = round(s0 / C_MM_NS, 3)
+            out["tracks"].append({"time": [t0, round(t0 + straight_duration(L), 3)], "qOverP": 0.0,
+                                  "angles": [round(math.acos(max(-1.0, min(1.0, d[2] / L))), 5),
+                                             round(math.atan2(d[1], d[0]), 5)],
+                                  "position": [round(float(v), 1) for v in a], "color": COL_MU})
             s0 += L
 
     # ---- muon-chamber hits near highlighted muons -------------------------------------------
@@ -389,8 +389,8 @@ def build(ev, label, pt_min, max_tracks):
             dmin = min(np.min(np.linalg.norm(Pm - x, axis=1)) for Pm in mu_polys)
             if dmin < 400.0:
                 out["hits"].append({"position": [round(float(v), 1) for v in x],
-                                    "time_ns": round(float(np.linalg.norm(x - pv)) / C_MM_NS, 3),
-                                    "size": 60.0, "color_rgba": COL_MU_HIT})
+                                    "time": round(float(np.linalg.norm(x - pv)) / C_MM_NS, 3),
+                                    "size": 60.0, "color": COL_MU_HIT})
 
     # ---- calorimeters: towers -------------------------------------------------------------------
     towers = defaultdict(float)     # (det, ieta, iphi) -> E
@@ -406,7 +406,7 @@ def build(ev, label, pt_min, max_tracks):
     items = [(k, e) for k, e in towers.items() if e > spec[k[0]][2]]
     allE = [e for _, e in items] or [1.0]
     emin_, emax_ = max(min(allE), 0.1), max(allE)
-    out["event_data"]["energy_scale"] = [round(emin_, 3), round(emax_, 2)]
+    out["energy_scale"] = [round(emin_, 3), round(emax_, 2)]
     for (det, ie, ip), e in items:
         deta, dph, _ = spec[det]
         eta, ph = (ie + 0.5) * deta, (ip + 0.5) * dph
@@ -424,8 +424,8 @@ def build(ev, label, pt_min, max_tracks):
         pos = [r * math.cos(ph), r * math.sin(ph), z]
         L = float(min(2000.0, max(40.0, 50.0 * e)))
         out["clusters"].append({"position": [round(v, 1) for v in pos], "granularity": w, "length": round(L, 1),
-                                "time_ns": round(math.hypot(r, z) / C_MM_NS, 3),
-                                "color_rgba": energy_color(log_fraction(e, emin_, emax_))})
+                                "time": round(math.hypot(r, z) / C_MM_NS, 3),
+                                "color": energy_color(log_fraction(e, emin_, emax_))})
 
     # ---- jets ---------------------------------------------------------------------------------
     J = ev.get("Jet", "AntiKt4LCTopoJets_AOD")
@@ -436,9 +436,9 @@ def build(ev, label, pt_min, max_tracks):
                 continue
             if any(math.hypot(eta - o["eta"], dphi(J["phi"][i], o["phi"])) < 0.4 for o in hl if o["fl"] != "mu"):
                 continue
-            out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R_rad": 0.8,
-                                "angle_rad": [round(theta_of(eta), 5), round(float(J["phi"][i]), 5)],
-                                "vertex": [round(float(v), 2) for v in pv], "time_ns": 0.0, "color_rgba": COL_JET})
+            out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R": 0.8,
+                                "angles": [round(theta_of(eta), 5), round(float(J["phi"][i]), 5)],
+                                "position": [round(float(v), 2) for v in pv], "time": 0.0, "color": COL_JET})
 
     sym = {"4mu": "H -> ZZ* -> 4 muons", "2e2mu": "H -> ZZ* -> 2e 2mu", "4e": "H -> ZZ* -> 4e",
            "2gamma": "H -> gamma gamma", "Zmu": "Z -> mu mu", "Ze": "Z -> e e",
@@ -453,7 +453,7 @@ def build(ev, label, pt_min, max_tracks):
         parts.append(lep)
     parts.append(f"{len(out['tracks'])} tracks shown (pT > {pt_min:g} GeV, primary vertex)")
     # VIRTUE shows info_text as an on-screen header, so keep it short: label and mass only
-    out["event_data"]["info_text"] = (label or sym) + (f", m = {mass(objs):.1f} GeV" if objs else "") + when_utc(ev)
+    out["info_text"] = (label or sym) + (f", m = {mass(objs):.1f} GeV" if objs else "") + when_utc(ev)
     stats = dict(kind=kind, tracks=len(out["tracks"]), hits=len(out["hits"]),
                  clusters=len(out["clusters"]), jets=len(out["jets"]), hl=len(hl_track))
     return out, stats
@@ -461,18 +461,19 @@ def build(ev, label, pt_min, max_tracks):
 
 def header(title):
     return {
-        "version": "3.3.0", "title": title, "energy_unit": "GeV", "color_bar": "Log", "length_unit": "mm",
-        "model_file": "CERN/ATLAS.json",
+        "version": "3.4.0", "title": title,
+        "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"},
+        "color_bar": "Log", "model_file": "CERN/ATLAS.json",
         "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)
-            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
              "path": {"x": "0", "y": "0", "z": "c*t"}},
-            {"size": 300.0, "color_rgba": [1.0, 0.35, 0.2, 1.0], "time_ns": [-1000.0, 0.0],
+            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
              "path": {"x": "0", "y": "0", "z": "-c*t"}}],
-        # 2 T solenoid; durations stop ID tracks at the TRT (outer radius 1082 mm, |z| 2720 mm).  B along -z in VIRTUE's
+        # 2 T solenoid; end times stop ID tracks at the TRT (outer radius 1082 mm, |z| 2720 mm).  B along -z in VIRTUE's
         # display convention reproduces the curvature of the measured ATLAS tracks.
-        "tracker_settings": {"B_field_T": B_T, "tracker_boundary": BOUNDARY, "segment_ns": SEGMENT_NS,
-                             "B_field_direction": B_DIR},
-        "time_before": 20.0, "time_after": 90.0, "speed": 2.0,   # muons reach the outer wheels at ~80 ns
+        "defaults": {"tracks": {"B_field": B_T, "B_field_direction": B_DIR, "boundary": BOUNDARY,
+                                "segment": round(SEGMENT_NS * C_MM_NS, 4)}},
+        "playback": {"time_before": 20.0, "time_after": 90.0, "speed": 2.0},   # muons reach the outer wheels at ~80 ns
     }
 
 

@@ -6,6 +6,8 @@ drawn the way VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib.
     python3 virtue_preview.py --tour TOUR.json [options]
     python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [options]
 
+  Reads file format 3.4.0 only, as VIRTUE does (convert older files with convert_format.py).
+
   * With a tour: one image per tour scene, using the model and events files the tour header names (as VIRTUE
     does) -- the scene's camera (perspective or orthographic), the model components it shows (with its
     highlighted lines), the event it plays, and its title/body text box. The header's files are looked for
@@ -32,13 +34,13 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
   * Lighting: flat white ambient plus the scene's two directional lights. Model meshes carry no normals in
     VIRTUE, so they show their plain colour; spheres, cubes and cones of events (and spheroids) are lit.
   * Camera: 60 deg vertical field of view, clip planes 0.05 m and 2500 m, black background. A tour scene with
-    camera_settings.projection "orthographic"/"ortho" uses an orthographic camera of half-height
+    camera.projection "orthographic"/"ortho" uses an orthographic camera of half-height
     max(|position - focus|, 0.2) / 3, as TourData.cs sizes it.
   * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
     out like the Lite UI (800x600 reference canvas, scaled to fit), text wrapped and cut off where VIRTUE
     cuts it. A scene with no title and no body shows no box.
   * Events are drawn as they stand once fully played (everything shown, beam particles gone); --time T
-    shows the event at that time after the collision instead (in the event file's time_unit) (negative times show the incoming beams).
+    shows the event at that time after the collision instead (in the event file's units.time) (negative times show the incoming beams).
 """
 import argparse
 import json
@@ -75,6 +77,8 @@ LINE_WIDTH = 0.01                  # ComponentMaker.lineThickness (m)
 TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
 TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
+FORMAT = "3.4.0"                   # the only file format VIRTUE (and this preview) reads
+LENGTH_M = {"um": 1e-6, "µm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3}
 
 # Tour text box (Canvas/TourTextContainer), in reference-canvas units (800 x 600, CanvasScaler "shrink"),
 # origin at the bottom left of the screen: panel rectangle, title and body text rectangles.
@@ -115,6 +119,46 @@ def file_rotation(e):
     which Unity applies as Z, then X, then Y."""
     e = list(e) if e is not None else [0.0, 0.0, 0.0]
     return Ry(-e[1]) @ Rx(e[0]) @ Rz(e[2])
+
+
+def parse_color(c, default):
+    """a 3.4.0 colour: "#rrggbb", "#rrggbbaa" or [r, g, b, a] (0..1)."""
+    if c is None:
+        return list(default)
+    if isinstance(c, str):
+        h = c.strip().lstrip("#")
+        if len(h) not in (6, 8):
+            raise ValueError(f"colour {c!r}: use #rrggbb, #rrggbbaa or [r, g, b, a]")
+        v = [int(h[i:i + 2], 16) / 255.0 for i in range(0, len(h), 2)]
+        return v + ([1.0] if len(h) == 6 else [])
+    return list(c)
+
+
+def length_m(unit, default):
+    u = str(unit if unit is not None else default).strip().lower()
+    if u not in LENGTH_M:
+        raise ValueError(f"unknown length unit {unit!r}")
+    return LENGTH_M[u]
+
+
+def to_deg(v, unit):
+    """an angle (or list of angles) in the file's angle unit -> degrees"""
+    f = (lambda x: x) if unit == "deg" else math.degrees
+    return [f(x) for x in v] if isinstance(v, (list, tuple)) else f(v)
+
+
+def to_rad(v, unit):
+    f = (lambda x: x) if unit == "rad" else math.radians
+    return [f(x) for x in v] if isinstance(v, (list, tuple)) else f(v)
+
+
+def with_defaults(obj, *layers):
+    """3.4.0 defaults: the object's own fields win, then the layers in reverse order (last layer = most specific)."""
+    r = {}
+    for layer in layers:
+        r.update(layer or {})
+    r.update(obj)
+    return r
 
 
 def to_unity(p, s):
@@ -336,18 +380,24 @@ def build_model(model):
     """the model's parts in VIRTUE's render order; each keeps its position in the file's "components" list
     (file_pos, what a tour's numbers mean) and its group label."""
     h = model.get("header", {})
-    s = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(h.get("length_unit", "m"), 1.0) * h.get("scale", 1.0)
-    comps = sorted(enumerate(model.get("components", [])),
-                   key=lambda pc: pc[1].get("index", -1) if pc[1].get("index", -1) != -1 else sys.maxsize)
+    u = h.get("units") or {}
+    s = length_m(u.get("length"), "m") * h.get("scale", 1.0)
+    ang = u.get("angle", "deg")
+    D = h.get("defaults") or {}
+    groups = D.get("groups") or {}
+    # defaults: the component's own field, then its group's, then its type's (index: its place in the list)
+    comps = [(i, with_defaults(c, D.get(c.get("type")), groups.get(c.get("group"))))
+             for i, c in enumerate(model.get("components", []))]
+    comps.sort(key=lambda pc: pc[1].get("index", pc[0]) if pc[1].get("index", pc[0]) != -1 else sys.maxsize)
     count, built, parts = len(comps), 0, []
     for file_pos, c in comps:
         typ = str(c.get("type", "")).lower()
-        idx = c.get("index", -1)
+        idx = c.get("index", file_pos)
         queue = count - (built if idx == -1 else idx)
         rq = min(max(queue, DETECTOR_QUEUE_MIN), DETECTOR_QUEUE_MAX)
-        euler = c.get("euler_angles_deg", [0.0, 0.0, 0.0])
+        euler = to_deg(c.get("rotation", [0.0, 0.0, 0.0]), ang)
         R, pos = file_rotation(euler), to_unity(c.get("position", [0, 0, 0]), s)
-        rgba = c.get("color_rgba", [0.5, 0.5, 0.5, 0.5])
+        rgba = parse_color(c.get("color"), [0.5, 0.5, 0.5, 0.5])
         name = c.get("name", "") or ""
         lit = False
         if "hex" in typ:
@@ -398,15 +448,14 @@ TIME_UNIT_NS = {"fs": 1e-6, "ps": 1e-3, "": 1.0, "ns": 1.0, "us": 1e3, "µs": 1e
 
 
 def ns_per_time_unit(header):
-    """the header's time_unit in ns: every time in an event file (and --time) is in that unit."""
-    return TIME_UNIT_NS.get(str(header.get("time_unit", "ns")).strip(), 1.0)
+    """the header's units.time in ns: every time in an event file (and --time) is in that unit."""
+    return TIME_UNIT_NS.get(str((header.get("units") or {}).get("time", "ns")).strip(), 1.0)
 
 
-def segment_time(header):
-    """EventHeaderMath.SegmentTime: tracker_settings.segment_time, else segment_ns (both in the file's time unit)."""
-    ts = header.get("tracker_settings") or {}
-    st = ts.get("segment_time", -1.0)
-    return st if st > 0 else ts.get("segment_ns", 0.05)
+def segment_time(obj, c_len):
+    """a track's drawn-piece length ("segment", in the file's length unit) as a time; default 0.05 time units."""
+    seg = obj.get("segment")
+    return seg / c_len if seg and seg > 0 and c_len > 0 else 0.05
 
 
 def track_steps(end, seg):
@@ -469,178 +518,217 @@ def compile_formula(text, names, label):
 
 
 class EventPath:
-    """an object's time, params and path pieces; position(t) in file coordinates (or None)."""
+    """an object's time, params and path; position(t) in file coordinates (or None)."""
 
     def __init__(self, obj, c, label):
-        tr = obj.get("time", obj.get("time_ns"))   # "time_ns": the older name
-        if not (isinstance(tr, list) and len(tr) == 2):
-            raise ValueError(f"{label}: a path needs \"time\": [start, end]")
-        self.start, self.end = float(tr[0]), float(tr[1])
+        tr = obj.get("time")
+        if isinstance(tr, list) and len(tr) == 2:
+            self.start, self.end = float(tr[0]), float(tr[1])
+        elif isinstance(tr, (int, float)) and not isinstance(tr, bool):
+            self.start, self.end = float(tr), math.inf          # one time: appears then and stays
+        else:
+            raise ValueError(f"{label}: needs \"time\": a number or [start, end]")
         names = {"pi": math.pi, "e": math.e, "c": c}
         names.update({k: float(v) for k, v in (obj.get("params") or {}).items()})
-        pieces = obj["path"] if isinstance(obj["path"], list) else [obj["path"]]
-        self.pieces = []
-        for i, p in enumerate(pieces):
-            pl = f"{label}, path piece {i}" if len(pieces) > 1 else label
-            frm = float(p.get("from", self.start)) if i == 0 else float(p["from"])
-            self.pieces.append((min(frm, self.start) if i == 0 else frm,
-                                *(compile_formula(p.get(a), names, f"{pl}, {a}") for a in "xyz")))
+        p = obj["path"]
+        if not isinstance(p, dict):
+            raise ValueError(f"{label}: \"path\" is one {{x, y, z}} object in format {FORMAT} (one object per piece)")
+        if "from" in p:
+            raise ValueError(f"{label}: \"from\" is gone in format {FORMAT}: give each piece its own object and time")
+        self.fx, self.fy, self.fz = (compile_formula(p.get(a), names, f"{label}, {a}") for a in "xyz")
 
     def covers(self, t):
         return self.start <= t <= self.end
 
     def position(self, t):
-        k = 0
-        for i, piece in enumerate(self.pieces):
-            if t >= piece[0]:
-                k = i
-        _, fx, fy, fz = self.pieces[k]
-        p = np.array([fx(t), fy(t), fz(t)])
+        p = np.array([self.fx(t), self.fy(t), self.fz(t)])
         return p if np.all(np.isfinite(p)) else None
 
 
+class Helix:
+    """helix (or straight line) motion of a track or particle from qOverP, angles, position (the vertex at the
+    start time) and B_field / B_field_direction: pos(tau) in Unity metres (unscaled), tau = time since the start."""
+
+    def __init__(self, o, units, ang, escale, c_light):
+        qop = o.get("qOverP", 0.0)
+        q = -1 if qop < 0 else (1 if qop > 0 else 0)
+        p = escale / (2.998e8 * abs(qop)) if qop != 0 else 1.0
+        th, ph = to_rad(o.get("angles", [0.0, 0.0]), ang)
+        mom = np.array([-p * math.sin(th) * math.cos(ph), p * math.sin(th) * math.sin(ph), p * math.cos(th)])
+        P = np.linalg.norm(mom)
+        self.v0 = to_unity(o.get("position", [0, 0, 0]), units)
+        B = o.get("B_field", 0.0)
+        bdir = np.array(o.get("B_field_direction", [0.0, 0.0, 1.0]), float)
+        bdir = bdir / np.linalg.norm(bdir) if np.linalg.norm(bdir) > 0 else np.array([0.0, 0.0, 1.0])
+        self.straight = q == 0 or B == 0 or P == 0
+        if self.straight:
+            self.v = mom / P * c_light if P > 0 else np.zeros(3)
+        else:
+            e1 = np.cross([0.0, 1.0, 0.0], bdir)
+            if e1 @ e1 < 1e-6:
+                e1 = np.cross([1.0, 0.0, 0.0], bdir)
+            e1 /= np.linalg.norm(e1)
+            self.e1, self.e2, self.bdir = e1, np.cross(bdir, e1), bdir
+            self.w = (q * B / P) * c_light
+            self.vpar, self.a0, self.b0 = (c_light * (mom @ x) / P for x in (bdir, e1, self.e2))
+
+    def pos(self, tau):
+        tau = np.atleast_1d(np.asarray(tau, float))
+        if self.straight:
+            return self.v0 + np.outer(tau, self.v)
+        w = self.w
+        sw, cw = np.sin(w * tau), np.cos(w * tau)
+        return self.v0 + np.outer((self.a0 * sw + self.b0 * (1 - cw)) / w, self.e1) \
+            + np.outer((self.a0 * (cw - 1) + self.b0 * sw) / w, self.e2) + np.outer(self.vpar * tau, self.bdir)
+
+
+def outside(boundary, units, U):
+    """Unity-metre points U (unscaled) outside a boundary [radius, z_min, z_max] in the file's length unit."""
+    if not boundary:
+        return np.zeros(len(U), bool)
+    r, z0, z1 = (b * units for b in boundary)
+    return (U[:, 2] < z0) | (U[:, 2] > z1) | (np.hypot(U[:, 0], U[:, 1]) > r)
+
+
+OBJECT_TYPES = ("hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons")
+
+
 def build_event(header, ev, time=None):
-    """the event's objects, as they stand once played to `time` (in the file's time_unit) after the collision
-    (None: everything)."""
-    units = {"m": 1.0, "cm": 0.01, "mm": 0.001}.get(str(header.get("length_unit", "mm")).lower(), 1.0)
+    """the event's objects (the header's object lists are drawn with every event), as they stand at `time` (in
+    the file's time unit; None: fully played -- objects with one time are shown, ones with a [start, end] range
+    are over, tracks are whole and particles aren't drawn)."""
+    u = header.get("units") or {}
+    units = length_m(u.get("length"), "mm")
+    ang = u.get("angle", "deg")
     scale = header.get("scale", 1.0)
     tot = units * scale
     escale = {"ev": 1e0, "kev": 1e3, "mev": 1e6, "gev": 1e9, "tev": 1e12, "pev": 1e15, "eev": 1e18}.get(
-        str(header.get("energy_unit", "GeV")).lower(), 1e9)
-    shown = (lambda t: True) if time is None else (lambda t: t <= time)
+        str(u.get("energy", "GeV")).lower(), 1e9)
+    D = header.get("defaults") or {}
+
+    def objs(kind):
+        return [with_defaults(o, D.get(kind)) for o in (header.get(kind) or []) + (ev.get(kind) or [])]
+
+    def shown(o):
+        t = o.get("time", 0.0)
+        if isinstance(t, list):                                   # [start, end]: only during that range
+            return time is not None and t[0] <= time <= t[1]
+        return time is None or t <= time                         # a number: appears then and stays
     out = EventScene()
 
-    for h in ev.get("hits") or []:
-        if shown(h.get("time", h.get("time_ns", 0.0))):
+    for h in objs("hits"):
+        if shown(h):
             out.hits.append((to_unity(h["position"], tot), h.get("size", 0.0) * tot / 2,
-                             h.get("color_rgba", [1, 1, 1, 1])))
-    for b in ev.get("blocks") or []:
-        if shown(b.get("time", b.get("time_ns", 0.0))):
-            R = file_rotation(b.get("euler_angles_deg"))
+                             parse_color(h.get("color"), [1, 1, 1, 1])))
+    for b in objs("blocks"):
+        if shown(b):
+            R = file_rotation(to_deg(b.get("rotation", [0, 0, 0]), ang))
             size = np.array(b.get("size", [1, 1, 1]), float) * tot
             V = (R @ (CUBE_V * size).T).T + to_unity(b.get("position", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, CUBE_T, b.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), True, EVENT_QUEUE))
-    for x in ev.get("hexahedrons") or []:
+            out.meshes.append(Mesh(V, CUBE_T, parse_color(b.get("color"), [0.5, 0.5, 0.5, 0.5]), True, EVENT_QUEUE))
+    for x in objs("hexahedrons"):
         vs = x.get("vertices")
-        if shown(x.get("time", x.get("time_ns", 0.0))) and isinstance(vs, list) and len(vs) == 8:
-            R = file_rotation(x.get("euler_angles_deg"))
+        if shown(x) and isinstance(vs, list) and len(vs) == 8:
+            R = file_rotation(to_deg(x.get("rotation", [0, 0, 0]), ang))
             LV = np.array([(-v[0] * tot, v[1] * tot, v[2] * tot) for v in vs], float)
             V = (R @ LV.T).T + to_unity(x.get("position", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, HEXA_TRIS, x.get("color_rgba", [0.5, 0.5, 0.5, 0.5]), False, EVENT_QUEUE))
-    for c in ev.get("clusters") or []:
-        if shown(c.get("time", c.get("time_ns", 0.0))):
+            out.meshes.append(Mesh(V, HEXA_TRIS, parse_color(x.get("color"), [0.5, 0.5, 0.5, 0.5]), False,
+                                   EVENT_QUEUE))
+    for c in objs("clusters"):
+        if shown(c):
             p = to_unity(c["position"], tot)
             d = p / np.linalg.norm(p) if np.linalg.norm(p) > 0 else np.array([0.0, 0.0, 1.0])
             L, g = c.get("length", 0.0) * tot, c.get("granularity", 0.0) * tot
             V = (look_rotation(d) @ (CUBE_V * [g, g, L]).T).T + p + d * L / 2
-            out.meshes.append(Mesh(V, CUBE_T, c.get("color_rgba", [1, 1, 1, 1]), True, EVENT_QUEUE))
-    for j in ev.get("jets") or []:
-        if shown(j.get("time", j.get("time_ns", 0.0))):
-            th, ph = j["angle_rad"]
+            out.meshes.append(Mesh(V, CUBE_T, parse_color(c.get("color"), [1, 1, 1, 1]), True, EVENT_QUEUE))
+    for j in objs("jets"):
+        if shown(j):
+            th, ph = to_rad(j["angles"], ang)
             L = j.get("length", 100.0) * tot
-            r = L * math.tan(j.get("R_rad", 0.0) / 2)
+            r = L * math.tan(to_rad(j.get("R", 0.0), ang) / 2)
             d = np.array([-math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)])
             a = 2 * math.pi * np.arange(20) / 20
             LV = np.vstack([[0, 0, 0], np.column_stack([np.cos(a) * r, np.full(20, L), np.sin(a) * r]), [0, L, 0]])
             T = [(0, 1 if i == 19 else i + 2, i + 1) for i in range(20)] + \
                 [(21, i + 1, 1 if i == 19 else i + 2) for i in range(20)]          # CreateConeMesh
             R = look_rotation(d) @ Rx(90)
-            V = (R @ LV.T).T + to_unity(j.get("vertex", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, T, j.get("color_rgba", [1, 1, 1, 0.5]), True, EVENT_QUEUE))
+            V = (R @ LV.T).T + to_unity(j.get("position", [0, 0, 0]), tot)
+            out.meshes.append(Mesh(V, T, parse_color(j.get("color"), [1, 1, 1, 0.5]), True, EVENT_QUEUE))
 
-    ts = header.get("tracker_settings") or {}
-    B = ts.get("B_field_T", 0.0)
-    bdir = np.array(ts.get("B_field_direction", [0.0, 0.0, 1.0]), float)
-    bdir = bdir / np.linalg.norm(bdir) if np.linalg.norm(bdir) > 0 else np.array([0.0, 0.0, 1.0])
-    seg = segment_time(header)
-    c_light = C_LIGHT * ns_per_time_unit(header)                  # m per time unit
-    bound = ts.get("tracker_boundary", [1e5, 1e5, 1e5])
-    rmax, zmin, zmax = bound[0] * units, bound[1] * units, bound[2] * units
-    c_unit = 0.299792458 * ns_per_time_unit(header) / units      # path formulas' c: length unit per time unit
-    for k, t in enumerate(ev.get("tracks") or []):
+    tu = ns_per_time_unit(header)
+    c_light = C_LIGHT * tu                                        # m per time unit
+    c_unit = 0.299792458 * tu / units                             # path formulas' c: length unit per time unit
+    upto = (lambda tt: True) if time is None else (lambda tt: tt <= time)
+    for k, t in enumerate(objs("tracks")):
+        tr = t.get("time")
+        if not (isinstance(tr, list) and len(tr) == 2):
+            raise ValueError(f"track {k}: needs \"time\": [start, end]")
+        t0, t1 = float(tr[0]), float(tr[1])
+        seg = segment_time(t, c_unit)
+        width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
+        rgba = parse_color(t.get("color"), [1, 1, 1, 1])
         if "path" in t:                                           # EventGeometry.AddPathTrack
             path = EventPath(t, c_unit, f"track {k}")
-            width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
-            rgba = t.get("color_rgba", [1, 1, 1, 1])
-            span = path.end - path.start
+            span = t1 - t0
             if span <= 0:
                 continue
-            step = seg if seg > 0 else span / 200
-            step = max(step, span / MAX_TRACK_SEGMENTS)
-            samples = sorted(set(list(np.arange(path.start, path.end, step)) + [p[0] for p in path.pieces[1:]
-                             if path.start < p[0] < path.end] + [path.end]))
+            step = max(seg, span / MAX_TRACK_SEGMENTS)
+            samples = sorted(set(list(np.arange(t0, t1, step)) + [t1]))
             prev = None
             for tt in samples:
                 p = path.position(tt)
                 if p is None:
                     prev = None
                     continue
+                if outside(t.get("boundary"), units, to_unity(p, units)[None])[0]:
+                    break                                         # ends on leaving its boundary
                 w = to_unity(p, tot)
-                if prev is not None and shown(tt):
+                if prev is not None and upto(tt):
                     out.segments.append((prev, w, width, rgba))
                 prev = w
             continue
-        qop = t.get("qOverP", 0.0)
-        q = -1 if qop < 0 else (1 if qop > 0 else 0)
-        p = escale / (2.998e8 * abs(qop)) if qop != 0 else 1.0
-        th, ph = t["angle_rad"]
-        mom = np.array([-p * math.sin(th) * math.cos(ph), p * math.sin(th) * math.sin(ph), p * math.cos(th)])
-        P = np.linalg.norm(mom)
-        v0 = to_unity(t.get("vertex", [0, 0, 0]), units)
-        t0, t1 = t.get("time", t.get("duration_ns", [0.0, 100.0]))
-        ts_, te = track_steps(t1, seg)
-        if q == 0 or B == 0 or P == 0:
-            v = mom / P * c_light if P > 0 else np.zeros(3)
-            pos = lambda tt: v0 + np.outer(tt, v)  # noqa: E731
-        else:
-            e1 = np.cross([0.0, 1.0, 0.0], bdir)
-            if e1 @ e1 < 1e-6:
-                e1 = np.cross([1.0, 0.0, 0.0], bdir)
-            e1 /= np.linalg.norm(e1)
-            e2 = np.cross(bdir, e1)
-            w = (q * B / P) * c_light
-            vpar, a0, b0 = (c_light * (mom @ x) / P for x in (bdir, e1, e2))
+        hx = Helix(t, units, ang, escale, c_light)
+        ts_, te = track_steps(t1 - t0, seg)
+        A, E = hx.pos(ts_), hx.pos(te)
+        gone = outside(t.get("boundary"), units, E)
+        stop = int(np.argmax(gone)) if gone.any() else len(E)
+        for i in range(stop):
+            if upto(te[i] + t0):
+                out.segments.append((A[i] * scale, E[i] * scale, width, rgba))
 
-            def pos(tt, w=w, vpar=vpar, a0=a0, b0=b0, e1=e1, e2=e2):
-                sw, cw = np.sin(w * tt), np.cos(w * tt)
-                return v0 + np.outer((a0 * sw + b0 * (1 - cw)) / w, e1) + np.outer((a0 * (cw - 1) + b0 * sw) / w, e2) \
-                    + np.outer(vpar * tt, bdir)
-        A, E = pos(ts_), pos(te)
-        out_ = (E[:, 2] < zmin) | (E[:, 2] > zmax) | (np.hypot(E[:, 0], E[:, 1]) > rmax)
-        stop = int(np.argmax(out_)) if out_.any() else len(E)
-        width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
-        rgba = t.get("color_rgba", [1, 1, 1, 1])
-        for k in range(stop):
-            if shown(te[k] + t0):
-                out.segments.append((A[k] * scale, E[k] * scale, width, rgba))
-
-    # particles with a path (header ones with every event, and the event's own): shown at --time while it is
-    # inside their time (EventParticles); with no --time (the event fully played) they aren't shown
-    for label, plist in (("header particle", header.get("particles") or []), ("particle", ev.get("particles") or [])):
-        for k, b in enumerate(plist):
-            if "path" not in b:
-                continue
-            path = EventPath(b, c_unit, f"{label} {k}")
-            if time is None or not path.covers(time):
-                continue
-            p = path.position(time)
-            if p is None:
-                continue
-            size = b.get("size", 100.0) * tot
-            out.meshes.append(Mesh(SPHERE_V * size + to_unity(p, tot), SPHERE_T, b.get("color_rgba", [1, 1, 1, 1]),
-                                   True, EVENT_QUEUE))
-
-    if time is not None and time < 0:                            # older incoming beam particles (ip, angle_rad)
-        for b in header.get("particles") or []:
+    # particles (the header's with every event, and the event's own): drawn at --time while it is inside their
+    # time; a particle with one time stays once it has appeared. Without --time (fully played) none are drawn.
+    if time is not None:
+        for k, b in enumerate(objs("particles")):
             if "path" in b:
+                mover = EventPath(b, c_unit, f"particle {k}")
+                start, end = mover.start, mover.end
+                at = lambda tt, m=mover: (lambda p: None if p is None else to_unity(p, units))(m.position(tt))  # noqa
+            else:
+                tr = b.get("time")
+                if isinstance(tr, list) and len(tr) == 2:
+                    start, end = float(tr[0]), float(tr[1])
+                elif isinstance(tr, (int, float)) and not isinstance(tr, bool):
+                    start, end = float(tr), math.inf
+                else:
+                    raise ValueError(f"particle {k}: needs \"time\": a number or [start, end]")
+                hx = Helix(b, units, ang, escale, c_light)
+                at = lambda tt, h=hx, s0=start: h.pos(tt - s0)[0]  # noqa: E731
+            if not start <= time <= end:
                 continue
-            a0, a1 = b["angle_rad"]
-            d = np.array([-math.cos(a1) * math.sin(a0), math.sin(a1), math.cos(a1) * math.cos(a0)])
-            d /= np.linalg.norm(d)
-            centre = (to_unity(b.get("ip", [0, 0, 0]), tot) + d * time * C_LIGHT * ns_per_time_unit(header)) * scale
+            if b.get("boundary"):                                 # hidden from first leaving it
+                seg = segment_time(b, c_unit)
+                n = int(min(MAX_TRACK_SEGMENTS, max(1, (time - start) / seg)))
+                pts = [at(tt) for tt in np.linspace(start, time, n + 1)]
+                pts = np.array([q for q in pts if q is not None])
+                if len(pts) and outside(b["boundary"], units, pts).any():
+                    continue
+            U = at(time)
+            if U is None or not np.all(np.isfinite(U)):
+                continue
             size = b.get("size", 100.0) * tot
-            out.meshes.append(Mesh(SPHERE_V * size + centre, SPHERE_T, b.get("color_rgba", [1, 1, 1, 1]), True,
-                                   EVENT_QUEUE))
+            out.meshes.append(Mesh(SPHERE_V * size + U * scale, SPHERE_T, parse_color(b.get("color"), [1, 1, 1, 1]),
+                                   True, EVENT_QUEUE))
     return out
 
 
@@ -1073,9 +1161,13 @@ def slug(text):
 def load_json(path, what):
     try:
         with open(path, encoding="utf-8-sig") as f:
-            return json.load(f)
+            d = json.load(f)
     except (OSError, ValueError) as e:
         raise SystemExit(f"could not read {what} file {path}: {e}")
+    v = (d.get("header") or {}).get("version") if isinstance(d, dict) else None
+    if v != FORMAT:                                               # as VIRTUE: one format only
+        raise SystemExit(f"{path}: format {v} is no longer supported; VIRTUE reads format {FORMAT} only")
+    return d
 
 
 def main():
@@ -1091,8 +1183,9 @@ def main():
     ap.add_argument("--scenes", help="tour scenes to render, e.g. 0,3,5-8 (default: all)")
     ap.add_argument("--event", type=int, default=0, help="event shown without a tour (default 0)")
     ap.add_argument("--time", type=float, default=None,
-                    help="show events as they stand this long after the collision, in the event file's time_unit (ns by default), particles included while "
-                         "inside their time (default: fully played, every object and no particles)")
+                    help="show events as they stand this long after the collision, in the event file's units.time (ns by default), particles included while "
+                         "inside their time (default: fully played: objects with one time, whole tracks, "
+                         "no particles)")
     ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
@@ -1120,10 +1213,10 @@ def main():
             model_path = find_file(th["model_file"], a.tour, "Models")
             if not model_path:
                 print(f"warning: tour model {th['model_file']!r} not found; drawing no model")
-        if th.get("events_file"):
-            events_path = find_file(th["events_file"], a.tour, "Events")
+        if th.get("event_file"):
+            events_path = find_file(th["event_file"], a.tour, "Events")
             if not events_path:
-                print(f"warning: tour events {th['events_file']!r} not found; drawing no events")
+                print(f"warning: tour events {th['event_file']!r} not found; drawing no events")
 
     parts = build_model(load_json(model_path, "model")) if model_path else []
     events = load_json(events_path, "events") if events_path else None
@@ -1151,20 +1244,24 @@ def main():
     scenes = tour.get("scenes") or []
     wanted = set(parse_scenes(a.scenes, len(scenes)))
     # tour cameras are right-handed file coordinates like the model and events (x mirrored into Unity's world),
-    # except in tours before 3.3.0, which gave them in Unity's own coordinates (TourHeader.UsesUnityCoordinates)
-    unity_coords = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2")
-    # before 3.3.0 a part number was its place after sorting by render index, not its place in the file
-    legacy_numbers = str(tour.get("header", {}).get("version", "")) in ("3.2.0", "3.2.1", "3.2.2", "3.2.3")
+    # in the tour's units.length (default m)
+    cam_m = length_m((tour.get("header", {}).get("units") or {}).get("length"), "m")
 
     def tour_point(v, default):
         if not isinstance(v, list) or len(v) < 3:
             return np.array(default, float)
-        return np.array(v[:3], float) if unity_coords else to_unity(v[:3], 1.0)
+        return to_unity(v[:3], cam_m)
+
+    def scene_parts(refs, k):
+        """"all" (unless a group is named "all"), or numbers (positions in the model file) and group labels"""
+        if isinstance(refs, str) and refs.strip().lower() == "all" and not any(p.group.lower() == "all" for p in parts):
+            return set(range(len(parts)))
+        return resolve_parts(refs, parts, False, k)
     # the camera's orientation carries over from scene to scene (it matters only when looking straight down)
     rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
     cache = {}
     for k, sc in enumerate(scenes):
-        cs = sc.get("camera_settings") or {}
+        cs = sc.get("camera") or {}
         pos = tour_point(cs.get("position"), [10.0, 0.0, 0.0])          # Unity world coordinates from here on
         foc = tour_point(cs.get("focus"), [0.0, 0.0, 0.0])
         rot = tour_look(pos, foc, rot)
@@ -1172,13 +1269,10 @@ def main():
             continue
         ortho = str(cs.get("projection") or "").strip().lower() in ("orthographic", "ortho")
         cam = Camera(pos, foc, rot, ortho, W, H)
-        ms = sc.get("model_settings") or {}
-        if ms.get("all_components"):
-            vis = list(range(len(parts)))
-        else:
-            vis = sorted(resolve_parts(ms.get("components"), parts, legacy_numbers, k))
-        lines_on = resolve_parts(ms.get("lines_active"), parts, legacy_numbers, k)
-        evi = (sc.get("event_settings") or {}).get("index", -1)
+        ms = sc.get("model") or {}
+        vis = sorted(scene_parts(ms.get("components"), k))
+        lines_on = scene_parts(ms.get("lines_active"), k)
+        evi = (sc.get("event") or {}).get("index", -1)
         if evi not in cache:
             cache = {evi: event_scene(evi)}
         text = sc.get("text") or {}
