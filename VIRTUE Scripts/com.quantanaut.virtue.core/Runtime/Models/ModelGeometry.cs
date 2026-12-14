@@ -762,6 +762,10 @@ namespace VirtueCore.Models
             };
 
             int detCount = 0;
+            // Each part's requested queue (count - draw_order) before it is
+            // clamped into the detector band, so ranking keeps every
+            // distinct draw_order apart (see MoveToTransparentBand).
+            var rawOrder = new List<int>();
 
             foreach (var data in sortedComponents)
             {
@@ -811,6 +815,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
                 else if (typeLower.Contains("t"))
@@ -846,6 +851,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
                 else if (typeLower.Contains("b"))
@@ -861,6 +867,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
                 else if (typeLower.Contains("s"))
@@ -875,23 +882,29 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
             }
 
-            MoveToTransparentBand(result.DetectorParts);
+            MoveToTransparentBand(result.DetectorParts, rawOrder);
             return result;
         }
 
-        // See RenderOrder: re-ranks the parts' queues (count - index, set by
-        // the Make* calls) into the transparent band, same order, so parts
-        // that share an index sort back to front by distance.
-        private static void MoveToTransparentBand(List<GameObject> parts)
+        // See RenderOrder: re-ranks the parts' requested queues (count -
+        // draw_order, rawOrder[i] for parts[i]) into the transparent band,
+        // same order, so parts that share a draw_order sort back to front by
+        // distance. The unclamped values are ranked: the materials' queues
+        // were clamped into DetectorQueueMin..Max, which merged draw orders
+        // past either end (a large model, or values above the part count --
+        // e.g. the LHC tour model's 9244 and 9245 both clamped to 1).
+        private static void MoveToTransparentBand(List<GameObject> parts, List<int> rawOrder)
         {
             var renderers = new List<(MeshRenderer renderer, int raw)>();
             var distinct = new SortedSet<int>();
-            foreach (GameObject part in parts)
+            for (int i = 0; i < parts.Count; i++)
             {
+                GameObject part = parts[i];
                 if (part == null) continue;
                 foreach (MeshRenderer r in part.GetComponentsInChildren<MeshRenderer>(true))
                 {
@@ -899,8 +912,9 @@ namespace VirtueCore.Models
                     // LineRenderers, which aren't touched here).
                     Material m = r.sharedMaterial;
                     if (m == null) continue;
-                    renderers.Add((r, m.renderQueue));
-                    distinct.Add(m.renderQueue);
+                    int raw = i < rawOrder.Count ? rawOrder[i] : m.renderQueue;
+                    renderers.Add((r, raw));
+                    distinct.Add(raw);
                 }
             }
             if (distinct.Count == 0) return;
