@@ -126,6 +126,8 @@ namespace VirtueCore.Events
             Material particleMaterial = makeMaterial(particleData.color_rgba ?? new float[] { 1f, 1f, 1f, 1f });
             particleMaterial.renderQueue = RenderOrder.EventQueue;
             particle.GetComponent<MeshRenderer>().sharedMaterial = particleMaterial;
+            // Pooled and reused, so all share one order (copied by Instantiate).
+            particle.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
             return particle;
         }
 
@@ -140,6 +142,7 @@ namespace VirtueCore.Events
             Material particleMaterial = makeMaterial(particleData.color_rgba);
             particleMaterial.renderQueue = RenderOrder.EventQueue;
             particle.GetComponent<MeshRenderer>().sharedMaterial = particleMaterial;
+            particle.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
 
             // Store the final position and direction. ip.x is negated to match
             // the same right-handed-to-Unity-left-handed display convention
@@ -190,6 +193,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
 
                 hitObject.GetComponent<MeshRenderer>().sharedMaterial = material;
+                hitObject.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Hit, j);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
@@ -222,6 +226,7 @@ namespace VirtueCore.Events
 
                 material.renderQueue = RenderOrder.EventQueue;
                 eventBlockObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
+                eventBlockObjects[j].GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Block, j);
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
@@ -240,7 +245,7 @@ namespace VirtueCore.Events
             float[] hexTimes;
             try
             {
-                (hexes, hexTimes) = CreateHexahedronObjects(evt.hexahedrons, totScale, makeMaterial);
+                (hexes, hexTimes) = CreateHexahedronObjects(evt.hexahedrons, totScale, makeMaterial, blocks.Length);
             }
             catch
             {
@@ -263,7 +268,9 @@ namespace VirtueCore.Events
         // exactly as a model file's "hexahedron" component (and an event
         // block) is placed. A hexahedron without 8 valid corners stops the
         // event from loading with a message saying which one is wrong.
-        public static (GameObject[], float[]) CreateHexahedronObjects(List<Hexahedrons> hexahedrons, float totScale, Func<float[], Material> makeMaterial)
+        // firstOrder: the block-band position of the first one (they follow
+        // the event's blocks).
+        public static (GameObject[], float[]) CreateHexahedronObjects(List<Hexahedrons> hexahedrons, float totScale, Func<float[], Material> makeMaterial, int firstOrder = 0)
         {
             hexahedrons ??= new List<Hexahedrons>();
 
@@ -300,6 +307,7 @@ namespace VirtueCore.Events
                 Material material = makeMaterial(data.color_rgba);
                 material.renderQueue = RenderOrder.EventQueue;
                 renderer.sharedMaterial = material;
+                renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Block, firstOrder + j);
 
                 VanishAt.Add(hexahedron, data.time_end);
                 objects[j] = hexahedron;
@@ -350,6 +358,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
 
                 eventClusterObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
+                eventClusterObjects[j].GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Cluster, j);
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
@@ -393,6 +402,7 @@ namespace VirtueCore.Events
                 material.renderQueue = RenderOrder.EventQueue;
 
                 renderer.material = material;
+                renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Jet, j);
 
                 eventJetObjects[j].transform.position = new Vector3(x, y, z);
                 eventJetObjects[j].transform.rotation = Quaternion.LookRotation(direction) * Quaternion.Euler(90, 0, 0);  // Rotate 90 degrees around the X axis
@@ -531,11 +541,13 @@ namespace VirtueCore.Events
                 // the standard width if it doesn't set one.
                 float lineWidth = track.width >= 0f ? track.width * units * scale : DefaultTrackWidth;
                 Boundary? own = Boundary.From(track.boundary, units);
+                // All of a track's segments share its place in the file.
+                int order = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, j);
 
                 if (track.path != null)
                 {
                     AddPathTrack(track.path, units, scale, track.segment, trackSegmentLength, own,
-                        lineWidth, color, eventTracks, eventTrackTimes);
+                        lineWidth, color, order, eventTracks, eventTrackTimes);
                     continue;
                 }
 
@@ -568,14 +580,14 @@ namespace VirtueCore.Events
                         break;
 
                     eventTrackTimes.Add(t + seg + startTime);
-                    eventTracks.Add(MakeSegment(startPosition * scale, endPosition * scale, lineWidth, color, "Event Track"));
+                    eventTracks.Add(MakeSegment(startPosition * scale, endPosition * scale, lineWidth, color, order, "Event Track"));
                 }
             }
 
             return (eventTracks, eventTrackTimes);
         }
 
-        private static GameObject MakeSegment(Vector3 a, Vector3 b, float lineWidth, Color color, string name)
+        private static GameObject MakeSegment(Vector3 a, Vector3 b, float lineWidth, Color color, int sortingOrder, string name)
         {
             GameObject segment = new GameObject(name);
             LineRenderer lineRenderer = segment.AddComponent<LineRenderer>();
@@ -588,6 +600,7 @@ namespace VirtueCore.Events
             lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
             lineRenderer.startColor = color;
             lineRenderer.endColor = color;
+            lineRenderer.sortingOrder = sortingOrder;
             segment.GetComponent<Renderer>().enabled = false;
             return segment;
         }
@@ -626,7 +639,7 @@ namespace VirtueCore.Events
         // track's own boundary applies (the header's tracker_boundary never
         // did): the line ends where it first leaves it.
         private static void AddPathTrack(EventPath path, float units, float scale, float segmentLength,
-            float segmentTime, Boundary? boundary, float lineWidth, Color color,
+            float segmentTime, Boundary? boundary, float lineWidth, Color color, int sortingOrder,
             List<GameObject> eventTracks, List<float> eventTrackTimes)
         {
             double span = path.End - path.Start;
@@ -667,7 +680,7 @@ namespace VirtueCore.Events
                 if (havePrev)
                 {
                     eventTrackTimes.Add((float)t);
-                    eventTracks.Add(MakeSegment(prev * scale, world * scale, lineWidth, color, "Event Track"));
+                    eventTracks.Add(MakeSegment(prev * scale, world * scale, lineWidth, color, sortingOrder, "Event Track"));
                 }
                 prev = world;
                 prevTime = t;

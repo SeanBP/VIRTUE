@@ -12,7 +12,8 @@ namespace VirtueCore.Shared
     // the event band.
     //
     // Every event object (hits, blocks, clusters, jets, particles, tracks)
-    // uses EventQueue, which is above both the detector band and the default
+    // uses EventQueue (ordered within it by EventSortingOrder, below),
+    // which is above both the detector band and the default
     // Transparent queue (TriLib-loaded FBX detectors, wireframe lines, grid,
     // name tags), so events are always drawn after -- i.e. on top of --
     // detector geometry.
@@ -49,6 +50,24 @@ namespace VirtueCore.Shared
         public static int DetectorSortingOrder(int rank, int distinct)
         {
             return Mathf.Clamp(rank - distinct, short.MinValue, -1);
+        }
+
+        // Event objects get a fixed draw order too, rather than Unity's
+        // back-to-front sort by each object's centre: long tracks and large
+        // see-through boxes overlap, so a small camera move used to swap
+        // which drew on top (flicker in STAR's forward region). The order
+        // is by kind -- big shapes first (furthest back), small bright ones
+        // last (on top) -- then by position in the file. All sorting orders
+        // here are >= 0, so events still draw after every detector part.
+        // Objects past the end of their kind's band share its last value
+        // and sort by distance among themselves.
+        public enum EventKind { Block = 0, Cluster = 1, Jet = 2, Track = 3, Particle = 4, Hit = 5 }
+
+        public const int EventBandSize = 5000;   // 6 bands: 0 .. 29999, inside short.MaxValue
+
+        public static int EventSortingOrder(EventKind kind, int index)
+        {
+            return (int)kind * EventBandSize + Mathf.Clamp(index, 0, EventBandSize - 1);
         }
     }
 }
