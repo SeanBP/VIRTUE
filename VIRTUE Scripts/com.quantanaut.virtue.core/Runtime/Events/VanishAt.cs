@@ -11,20 +11,12 @@ namespace VirtueCore.Events
     }
 
     // On a hit, cluster, jet, block or hexahedron given "time": [start, end]:
-    // the editions show it from start on, and this hides it again once the
-    // clock passes end (LateUpdate runs after their Update has shown it).
+    // its end. EventPlayback reads it when the event is built and hides the
+    // object once the event's clock passes it. (It used to check that itself
+    // every frame, one script per object; now it only holds the time.)
     public sealed class VanishAt : MonoBehaviour
     {
         public float end;
-        private Renderer shape;
-
-        private void Awake() => shape = GetComponent<Renderer>();
-
-        private void LateUpdate()
-        {
-            if (shape != null && shape.enabled && EventClock.Now > end)
-                shape.enabled = false;
-        }
 
         public static void Add(GameObject go, float end)
         {

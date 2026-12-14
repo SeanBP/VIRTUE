@@ -39,6 +39,28 @@ public class EventLoader : MonoBehaviour
 
     private EventParticles particles = new EventParticles();
 
+    // Shows and hides the current event's objects as its clock runs: only
+    // those whose time has just come, not every object every frame (see
+    // VirtueCore.Events.EventPlayback).
+    private readonly VirtueCore.Events.EventPlayback playback = new VirtueCore.Events.EventPlayback();
+
+    private void SyncPlayback(int i)
+    {
+        if (hitObjects != null && i >= 0 && i < hitObjects.Length)
+            playback.Sync(i, hitObjects[i], hitTime[i], blockObjects[i], blockTime[i],
+                          clusterObjects[i], clusterTime[i], jetObjects[i], jetTime[i],
+                          trackObjects[i], trackTime[i]);
+    }
+
+    // The speed and time fields, parsed only when their text changes, and
+    // the energy scale labels, formatted once per event (Update reads both
+    // every frame).
+    private readonly VirtueCore.Shared.ParsedFloat typedSpeed = new VirtueCore.Shared.ParsedFloat();
+    private readonly VirtueCore.Shared.ParsedFloat typedBefore = new VirtueCore.Shared.ParsedFloat();
+    private readonly VirtueCore.Shared.ParsedFloat typedAfter = new VirtueCore.Shared.ParsedFloat();
+    private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
+    private readonly VirtueCore.Shared.EnergyLabels minLabels = new VirtueCore.Shared.EnergyLabels();
+
     private string[] events;
     private float[][] hitTime;
     private float[][] clusterTime;
@@ -431,6 +453,7 @@ public class EventLoader : MonoBehaviour
         DestroyGameObjects(blockObjects);
         activeCoroutines--;
         particles.DestroyAll();
+        playback.Clear();
 
         // The destroyed objects' materials and meshes aren't freed with them.
         AssetCleanup.UnloadUnusedSoon(this);
@@ -892,8 +915,8 @@ public class EventLoader : MonoBehaviour
             {
                 if (maxTexts[iEvt] != null || minTexts[iEvt] != null)
                 {
-                    MaxText.text = maxTexts[iEvt].Value.ToString("0.0E0") + " " + energy_unit;
-                    MinText.text = minTexts[iEvt].Value.ToString("0.0E0") + " " + energy_unit;
+                    MaxText.text = maxLabels.Get(maxTexts, iEvt, energy_unit);
+                    MinText.text = minLabels.Get(minTexts, iEvt, energy_unit);
                 }
                 else
                 {
@@ -915,48 +938,24 @@ public class EventLoader : MonoBehaviour
             // default every frame, permanently overwriting whatever
             // ParseHeader had just applied directly from the event file's
             // header.
-            try
-            {
-                if (!inTour && speedField != null)
-                    speed = float.Parse(speedField.text);
-            }
-            catch
-            {
-                speed = 0.001f * 5f / totScale;
-
-            }
+            if (!inTour && speedField != null)
+                speed = typedSpeed.TryGet(speedField != null ? speedField.text : null, out float typedSpeedValue) ? typedSpeedValue : 0.001f * 5f / totScale;
             if (speed < 0 || speed > EventHeaderMath.MaxSpeed)
             {
                 if (!inTour && speedField != null)
                     speed = 0.001f * 5f / totScale;
             }
 
-            try
-            {
-                if (!inTour && beforeField != null)
-                    timeBeforeCollision = float.Parse(beforeField.text);
-            }
-            catch
-            {
-                timeBeforeCollision = 0.001f * 15f / totScale;
-
-            }
+            if (!inTour && beforeField != null)
+                timeBeforeCollision = typedBefore.TryGet(beforeField != null ? beforeField.text : null, out float typedBeforeValue) ? typedBeforeValue : 0.001f * 15f / totScale;
             if (timeBeforeCollision < 0 || timeBeforeCollision > EventHeaderMath.MaxTime)
             {
                 if (!inTour && beforeField != null)
                     timeBeforeCollision = 0.001f * 15f / totScale;
             }
 
-            try
-            {
-                if (afterField != null)
-                    timeAfterCollision = float.Parse(afterField.text);
-            }
-            catch
-            {
-                timeAfterCollision = 0.001f * 60f / totScale;
-
-            }
+            if (afterField != null)
+                timeAfterCollision = typedAfter.TryGet(afterField.text, out float typedAfterValue) ? typedAfterValue : 0.001f * 60f / totScale;
             if (timeAfterCollision < 5 || timeAfterCollision > EventHeaderMath.MaxTime)
             {
                 timeAfterCollision = 0.001f * 5f / totScale;
@@ -998,46 +997,8 @@ public class EventLoader : MonoBehaviour
 
                     if (activeCoroutines == 0)
                     {
-                        for (int i = 0; i < hitObjects[iEvt].Length; i++)
-                        {
-                            if (hitTime[iEvt][i] <= elapsedTime - timeBeforeCollision)
-                            {
-                                hitObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-                            }
-                        }
-
-                        for (int i = 0; i < blockObjects[iEvt].Length; i++)
-                        {
-                            if (blockTime[iEvt][i] <= elapsedTime - timeBeforeCollision)
-                            {
-                                blockObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-                            }
-                        }
-
-                        for (int i = 0; i < clusterObjects[iEvt].Length; i++)
-                        {
-                            if (clusterTime[iEvt][i] <= elapsedTime - timeBeforeCollision)
-                            {
-                                clusterObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-                            }
-                        }
-
-                        for (int i = 0; i < jetObjects[iEvt].Length; i++)
-                        {
-                            if (jetTime[iEvt][i] <= elapsedTime - timeBeforeCollision)
-                            {
-                                jetObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-                            }
-                        }
-
-                        for (int i = 0; i < trackObjects[iEvt].Count; i++)
-                        {
-                            if (trackTime[iEvt][i] <= elapsedTime - timeBeforeCollision)
-                            {
-                                trackObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-                            }
-                        }
-
+                        SyncPlayback(iEvt);
+                        playback.Advance(iEvt, elapsedTime - timeBeforeCollision);
 
                         particles.Animate(iEvt, elapsedTime - timeBeforeCollision);
                     }
@@ -1142,26 +1103,8 @@ public class EventLoader : MonoBehaviour
             looping = false;
             eventShown = true;
 
-            for (int i = 0; i < hitObjects[iEvt].Length; i++)
-            {
-                hitObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-            }
-            for (int i = 0; i < blockObjects[iEvt].Length; i++)
-            {
-                blockObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-            }
-            for (int i = 0; i < clusterObjects[iEvt].Length; i++)
-            {
-                clusterObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-            }
-            for (int i = 0; i < trackObjects[iEvt].Count; i++)
-            {
-                trackObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-            }
-            for (int i = 0; i < jetObjects[iEvt].Length; i++)
-            {
-                jetObjects[iEvt][i].GetComponent<Renderer>().enabled = true;
-            }
+            SyncPlayback(iEvt);
+            playback.ShowAll(iEvt);
             particles.HideAll();
         }
     }
@@ -1304,96 +1247,19 @@ public class EventLoader : MonoBehaviour
     {
         activeCoroutines++;
         int generation = eventGeneration;
-        bool hitsCleared = false;
-        bool clustersCleared = false;
-        bool tracksCleared = false;
-        bool jetsCleared = false;
-        bool blocksCleared = false;
-
-        int localHitIndex = 0;
-        int localClusterIndex = 0;
-        int localBlockIndex = 0;
-        int localTrackIndex = 0;
-        int localJetIndex = 0;
 
         particles.HideAll();
 
-        while (!hitsCleared || !clustersCleared || !tracksCleared || !jetsCleared || !blocksCleared)
+        // Every object of the event, hidden a batch a frame.
+        SyncPlayback(ievt);
+        playback.Restart(ievt);
+        int next = 0;
+        bool cleared = playback.Count(ievt) == 0;
+        while (!cleared)
         {
-            if (!hitsCleared && localHitIndex >= hitObjects[ievt].Length)
-            {
-                hitsCleared = true;
-            }
-            else if (!hitsCleared)
-            {
-                for (int i = localHitIndex; i < hitObjects[ievt].Length && i < localHitIndex + 1000; i++)
-                {
-                    hitObjects[ievt][i].GetComponent<Renderer>().enabled = false;
-                }
-                localHitIndex += 1000;
-                yield return null; // Yield after processing each batch
-                if (generation != eventGeneration) { activeCoroutines--; yield break; }
-            }
-
-            if (!clustersCleared && localClusterIndex >= clusterObjects[ievt].Length)
-            {
-                clustersCleared = true;
-            }
-            else if (!clustersCleared)
-            {
-                for (int i = localClusterIndex; i < clusterObjects[ievt].Length && i < localClusterIndex + 1000; i++)
-                {
-                    clusterObjects[ievt][i].GetComponent<Renderer>().enabled = false;
-                }
-                localClusterIndex += 1000;
-                yield return null;
-                if (generation != eventGeneration) { activeCoroutines--; yield break; }
-            }
-
-            if (!blocksCleared && localBlockIndex >= blockObjects[ievt].Length)
-            {
-                blocksCleared = true;
-            }
-            else if (!blocksCleared)
-            {
-                for (int i = localBlockIndex; i < blockObjects[ievt].Length && i < localBlockIndex + 1000; i++)
-                {
-                    blockObjects[ievt][i].GetComponent<Renderer>().enabled = false;
-                }
-                localBlockIndex += 1000;
-                yield return null;
-                if (generation != eventGeneration) { activeCoroutines--; yield break; }
-            }
-
-            if (!jetsCleared && localJetIndex >= jetObjects[ievt].Length)
-            {
-                jetsCleared = true;
-            }
-            else if (!jetsCleared)
-            {
-                for (int i = localJetIndex; i < jetObjects[ievt].Length && i < localJetIndex + 1000; i++)
-                {
-                    jetObjects[ievt][i].GetComponent<Renderer>().enabled = false;
-                }
-                localJetIndex += 1000;
-                yield return null;
-                if (generation != eventGeneration) { activeCoroutines--; yield break; }
-            }
-
-            if (!tracksCleared && localTrackIndex >= trackObjects[ievt].Count)
-            {
-                tracksCleared = true;
-            }
-            else if (!tracksCleared)
-            {
-                for (int i = localTrackIndex; i < trackObjects[ievt].Count && i < localTrackIndex + 1000; i++)
-                {
-                    trackObjects[ievt][i].GetComponent<Renderer>().enabled = false;
-                }
-                localTrackIndex += 1000;
-                yield return null;
-                if (generation != eventGeneration) { activeCoroutines--; yield break; }
-            }
+            cleared = playback.HideSome(ievt, ref next, 2000);
+            yield return null;
+            if (generation != eventGeneration) { activeCoroutines--; yield break; }
         }
 
         // When done, set clearing to false to allow moving to the next event
