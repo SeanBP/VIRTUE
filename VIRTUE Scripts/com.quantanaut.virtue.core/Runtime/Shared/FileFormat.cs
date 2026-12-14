@@ -32,6 +32,7 @@ namespace VirtueCore.Shared
             { "events_file", "event_file" }, { "model_settings", "model" }, { "event_settings", "event" },
             { "camera_settings", "camera" }, { "all_components", "\"components\": \"all\"" },
             { "from", "one path per object (a new object for each piece)" },
+            { "index", "draw_order" },
         };
 
         // ---------------------------------------------------------------- common
@@ -320,31 +321,79 @@ namespace VirtueCore.Shared
             Dictionary<string, object> defaults = Section(header, "defaults", "header");
             Dictionary<string, object> groupDefaults = defaults != null ? Section(defaults, "groups", "header.defaults") : null;
             header.Remove("defaults");
+            Dictionary<string, object> shapes = Section(header, "shapes", "header");
+            header.Remove("shapes");
+
+            // Only a component names its shape; its type comes from it or its shape.
+            if (defaults != null)
+                foreach (var kv in defaults)
+                    if (kv.Key != "groups" && kv.Value is Dictionary<string, object> d)
+                        NoShapeOrType(d, "header.defaults." + kv.Key, true);
+            if (groupDefaults != null)
+                foreach (var kv in groupDefaults)
+                    if (kv.Value is Dictionary<string, object> d)
+                        NoShapeOrType(d, "header.defaults.groups." + kv.Key, true);
+            if (shapes != null)
+                foreach (var kv in shapes)
+                {
+                    if (!(kv.Value is Dictionary<string, object> d))
+                        throw new FormatException("header.shapes: \"" + kv.Key + "\" must be an object");
+                    NoShapeOrType(d, "header.shapes." + kv.Key, false);
+                }
 
             if (!(root.TryGetValue("components", out object cv) && cv is List<object> components)) return;
             for (int i = 0; i < components.Count; i++)
             {
                 if (!(components[i] is Dictionary<string, object> c)) continue;
                 string where = "component " + i;
-                Reject(c, where, "color_rgba", "euler_angles_deg");
+                Reject(c, where, "color_rgba", "euler_angles_deg", "index");
+
+                // own field, then its shape, then its group's defaults, then its type's
+                if (c.TryGetValue("shape", out object sv))
+                {
+                    c.Remove("shape");
+                    string name = (sv as string ?? "").Trim();
+                    if (shapes == null || !shapes.TryGetValue(name, out object sd))
+                    {
+                        // kept in the list (tours number parts by position), not drawn
+                        object label = c.TryGetValue("name", out object nv) && nv is string s && s != "" ? "\"" + s + "\"" : where;
+                        c.TryGetValue("group", out object keepGroup);
+                        c.Clear();
+                        if (nv is string) c["name"] = nv;
+                        if (keepGroup is string) c["group"] = keepGroup;
+                        c["skip_reason"] = "Skipped " + label + ": no shape named \"" + name + "\" in header.shapes.";
+                        c["type"] = "";
+                        c["index"] = (double)i;
+                        continue;
+                    }
+                    Fill(c, (Dictionary<string, object>)sd);
+                }
                 if (c.TryGetValue("type", out object tv) && tv is string t0 && t0.Trim().ToLowerInvariant() == "sphereoid")
                     throw new FormatException(where + ": type \"sphereoid\" is now spelled \"spheroid\"");
-
-                // own field, then its group's defaults, then its type's
                 if (groupDefaults != null && c.TryGetValue("group", out object gv) && gv is string g &&
                     groupDefaults.TryGetValue(g.Trim(), out object gd) && gd is Dictionary<string, object> gdd)
                     Fill(c, gdd);
                 if (defaults != null && c.TryGetValue("type", out object tv2) && tv2 is string type &&
                     defaults.TryGetValue(type.Trim(), out object td) && td is Dictionary<string, object> tdd)
                     Fill(c, tdd);
-                Reject(c, where, "color_rgba", "euler_angles_deg");
+                Reject(c, where, "color_rgba", "euler_angles_deg", "index");
 
                 if (c.TryGetValue("type", out object tv3) && tv3 is string t3 && t3.Trim().ToLowerInvariant() == "spheroid")
                     c["type"] = "sphereoid";   // the geometry code's name for it
                 ReadColor(c, where);
                 Angles(c, "rotation", "euler_angles_deg", rad, true, where);
+                // draw_order (internally "index"): by default the list position
+                Rename(c, "draw_order", "index");
                 if (!c.ContainsKey("index")) c["index"] = (double)i;
             }
+        }
+
+        private static void NoShapeOrType(Dictionary<string, object> d, string where, bool noType)
+        {
+            if (d.ContainsKey("shape"))
+                throw new FormatException(where + ": \"shape\" can only be set on a component");
+            if (noType && d.ContainsKey("type"))
+                throw new FormatException(where + ": \"type\" can only be set on a component or its shape");
         }
 
         // ------------------------------------------------------------------ tours
@@ -372,12 +421,36 @@ namespace VirtueCore.Shared
             }
             header["length_scale"] = metresPerUnit;
 
+            // header.defaults: scene fields every scene gets unless it sets them.
+            // Inside an object (model, event, camera, text) key by key, and
+            // only for an object the scene has: a scene with no "event" still
+            // shows none, one with no "camera" still uses the default view.
+            Dictionary<string, object> defaults = Section(header, "defaults", "header");
+            header.Remove("defaults");
+            if (defaults != null)
+            {
+                Reject(defaults, "header.defaults", "model_settings", "event_settings", "camera_settings");
+                if (defaults.TryGetValue("model", out object dm) && dm is Dictionary<string, object> dmd)
+                    Reject(dmd, "header.defaults.model", "all_components");
+            }
+
             if (!(root.TryGetValue("scenes", out object sv) && sv is List<object> scenes)) return;
             for (int i = 0; i < scenes.Count; i++)
             {
                 if (!(scenes[i] is Dictionary<string, object> scene)) continue;
                 string where = "scene " + i;
                 Reject(scene, where, "model_settings", "event_settings", "camera_settings");
+                if (defaults != null)
+                    foreach (var kv in defaults)
+                    {
+                        if (kv.Value is Dictionary<string, object> inner)
+                        {
+                            if (scene.TryGetValue(kv.Key, out object own) && own is Dictionary<string, object> ownd)
+                                Fill(ownd, inner);
+                        }
+                        else if (!scene.ContainsKey(kv.Key))
+                            scene[kv.Key] = kv.Value;
+                    }
 
                 Dictionary<string, object> model = Section(scene, "model", where);
                 if (model != null)

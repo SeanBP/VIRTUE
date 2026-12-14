@@ -116,6 +116,9 @@ public class TourMaker : MonoBehaviour
         LoadTourFilesIntoDropdown();
         SavedSettings.Register(this, SaveSettings);
         tourMenu.SetActive(false);
+        // the text box's height follows each scene's text
+        if (textPanel != null)
+            VirtueCore.Shared.TourTextFit.Attach(textPanel.transform as RectTransform, titleText, bodyText);
     }
 
     private const string TourKey = "tour.selected";

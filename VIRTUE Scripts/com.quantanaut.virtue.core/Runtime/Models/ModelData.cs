@@ -36,7 +36,11 @@ namespace VirtueCore.Models
     public class Components
     {
         public string type;
-        // Render order only (lower draws later, i.e. on top). Parts may share
+        // Set by FileFormat.NormalizeModel when the component can't be drawn
+        // (e.g. its "shape" isn't in header.shapes): the part is skipped with
+        // this as its warning, keeping its place in the list for tours.
+        public string skip_reason = "";
+        // Render order only ("draw_order" in the file) (lower draws later, i.e. on top). Parts may share
         // a value. Tours don't use it: see listPosition and group.
         public int index = -1;
         public string name = "";

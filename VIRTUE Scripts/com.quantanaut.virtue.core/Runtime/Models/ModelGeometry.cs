@@ -772,7 +772,14 @@ namespace VirtueCore.Models
                 float[] eulerAngle = data.euler_angles_deg;
                 float[] rgba = data.color_rgba;
 
-                string typeLower = data.type.ToLowerInvariant();
+                if (!string.IsNullOrEmpty(data.skip_reason))
+                {
+                    result.Warnings.Add(data.skip_reason);
+                    Debug.LogWarning(data.skip_reason);
+                    continue;
+                }
+
+                string typeLower = (data.type ?? "").ToLowerInvariant();
 
                 // Checked first: the older types below match on a single
                 // letter, so a more specific name has to win before them.

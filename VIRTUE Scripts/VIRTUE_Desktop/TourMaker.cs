@@ -90,6 +90,8 @@ public class TourMaker : MonoBehaviour
 
         tourMenu.SetActive(false);
         tourText.SetActive(false);
+        // the text box's height follows each scene's text
+        VirtueCore.Shared.TourTextFit.Attach(tourText, titleText, bodyText);
         inTour = true;
     }
 

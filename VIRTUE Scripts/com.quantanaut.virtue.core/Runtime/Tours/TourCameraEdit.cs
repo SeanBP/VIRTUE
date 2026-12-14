@@ -46,9 +46,20 @@ namespace VirtueCore.Tours
             position /= metres;
             focus /= metres;
 
-            int start = FindCameraObject(text, sceneIndex);
-            if (start < 0)
-                throw new InvalidOperationException("scene " + sceneIndex + " has no \"camera\" in the tour file");
+            int sceneStart = FindScene(text, sceneIndex);
+            if (sceneStart < 0)
+                throw new InvalidOperationException("the tour file has no scene " + sceneIndex);
+            int sceneEnd = MatchBrace(text, sceneStart);
+            int key = IndexOfKey(text, "camera", sceneStart + 1);
+            if (key < 0 || key > sceneEnd)
+            {
+                // a scene on the default view: give it a camera of its own
+                string body = text.Substring(sceneStart + 1, sceneEnd - sceneStart - 1);
+                string sep = body.Trim().Length == 0 ? "" : ",";
+                text = text.Substring(0, sceneStart + 1) + " \"camera\": {}" + sep + text.Substring(sceneStart + 1);
+                key = IndexOfKey(text, "camera", sceneStart + 1);
+            }
+            int start = text.IndexOf('{', key);
             int end = MatchBrace(text, start);
 
             string block = text.Substring(start, end - start + 1);
@@ -65,20 +76,24 @@ namespace VirtueCore.Tours
             return target;
         }
 
-        // Start (the '{') of the sceneIndex-th "camera" object, or -1.
-        private static int FindCameraObject(string text, int sceneIndex)
+        // Start (the '{') of scene sceneIndex in the "scenes" list, or -1.
+        // (Counting scenes, not "camera" keys: a header's defaults can have a
+        // camera, and a scene can have none.)
+        private static int FindScene(string text, int sceneIndex)
         {
-            int from = 0, found = -1;
-            for (int i = 0; i <= sceneIndex; i++)
+            int k = IndexOfKey(text, "scenes", 0);
+            if (k < 0) return -1;
+            int i = text.IndexOf('[', k);
+            if (i < 0) return -1;
+            for (int n = 0; ; n++)
             {
-                int k = IndexOfKey(text, "camera", from);
-                if (k < 0) return -1;
-                found = text.IndexOf('{', k);
-                from = MatchBrace(text, found) + 1;
+                i++;
+                while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == ',')) i++;
+                if (i >= text.Length || text[i] != '{') return -1;
+                if (n == sceneIndex) return i;
+                i = MatchBrace(text, i);
             }
-            return found;
         }
-
         // Index of "key" (as a JSON key, outside strings) at or after `from`.
         private static int IndexOfKey(string text, string key, int from)
         {

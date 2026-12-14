@@ -26,7 +26,7 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
     same order, as ModelGeometry.cs (so toroids keep their bore open); hits, blocks, hexahedra, clusters, jets
     and helical tracks as EventGeometry.cs. Units, header scale and the mirrored x axis as in the loaders.
   * Draw order: every part is see-through (Transparent/Diffuse: no depth writes, back faces culled), so the
-    picture is purely the order things are drawn in. Model component k (in index order) gets render queue
+    picture is purely the order things are drawn in. Model component k (in draw_order order) gets render queue
     count - k clamped to 1..2999, so earlier components draw later, i.e. on top; parts sharing a queue are
     sorted back to front above queue 2500 and front to back at or below it, as Unity does. Inside a part,
     triangles draw in mesh order. Then highlighted lines and name tags (queue 3000), then the event (3500,
@@ -385,14 +385,27 @@ def build_model(model):
     ang = u.get("angle", "deg")
     D = h.get("defaults") or {}
     groups = D.get("groups") or {}
-    # defaults: the component's own field, then its group's, then its type's (index: its place in the list)
-    comps = [(i, with_defaults(c, D.get(c.get("type")), groups.get(c.get("group"))))
-             for i, c in enumerate(model.get("components", []))]
-    comps.sort(key=lambda pc: pc[1].get("index", pc[0]) if pc[1].get("index", pc[0]) != -1 else sys.maxsize)
+    shapes = h.get("shapes") or {}
+    # a field comes from the component itself, then its shape, then its group's defaults, then its type's
+    # (draw_order: its place in the list); the type is the component's own, else its shape's
+    comps = []
+    for i, c in enumerate(model.get("components", [])):
+        if "index" in c:
+            raise SystemExit(f"component {c.get('name', i)!r}: \"index\" is now \"draw_order\" (format {FORMAT})")
+        sh = {}
+        if "shape" in c:
+            if c["shape"] not in shapes:
+                print(f"  warning: skipped component {c.get('name', i)!r}: unknown shape {c['shape']!r}")
+                continue
+            sh = shapes[c["shape"]]
+        t = c.get("type", sh.get("type"))
+        comps.append((i, with_defaults(c, D.get(t), groups.get(c.get("group")), sh)))
+    comps.sort(key=lambda pc: pc[1].get("draw_order", pc[0]) if pc[1].get("draw_order", pc[0]) != -1
+               else sys.maxsize)
     count, built, parts = len(comps), 0, []
     for file_pos, c in comps:
         typ = str(c.get("type", "")).lower()
-        idx = c.get("index", file_pos)
+        idx = c.get("draw_order", file_pos)
         queue = count - (built if idx == -1 else idx)
         rq = min(max(queue, DETECTOR_QUEUE_MIN), DETECTOR_QUEUE_MAX)
         euler = to_deg(c.get("rotation", [0.0, 0.0, 0.0]), ang)
@@ -1260,7 +1273,21 @@ def main():
     # the camera's orientation carries over from scene to scene (it matters only when looking straight down)
     rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
     cache = {}
+    TD = tour.get("header", {}).get("defaults") or {}
+
+    def with_tour_defaults(sc):
+        """a scene's own fields win; defaults fill top-level fields it lacks and keys inside the objects it has
+        (a scene without an event still shows none, one without a camera still uses the default view)"""
+        sc = dict(sc)
+        for key, v in TD.items():
+            if isinstance(v, dict):
+                if isinstance(sc.get(key), dict):
+                    sc[key] = {**v, **sc[key]}
+            elif key not in sc:
+                sc[key] = v
+        return sc
     for k, sc in enumerate(scenes):
+        sc = with_tour_defaults(sc)
         cs = sc.get("camera") or {}
         pos = tour_point(cs.get("position"), [10.0, 0.0, 0.0])          # Unity world coordinates from here on
         foc = tour_point(cs.get("focus"), [0.0, 0.0, 0.0])
