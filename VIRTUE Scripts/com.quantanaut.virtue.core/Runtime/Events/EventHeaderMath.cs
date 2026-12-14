@@ -37,6 +37,13 @@ namespace VirtueCore.Events
         public const float MaxTime = 1e20f;
         public const float MaxSpeed = 1e20f;
 
+        // While the event loop runs, each event stays on screen at least
+        // this long (real seconds): it plays at its own speed and, if that
+        // was quicker, is held complete for the rest. So a file whose times
+        // are very short doesn't flash through its events, and any
+        // time_after of 0 or more can be used.
+        public const float MinLoopSeconds = 2f;
+
         // An event file's times -- every "time" (or its older names time_ns
         // and duration_ns), path "from"
         // and formula t, segment_time/segment_ns, time_before, time_after,

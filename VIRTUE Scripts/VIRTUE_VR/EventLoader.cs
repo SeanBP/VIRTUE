@@ -52,6 +52,11 @@ public class EventLoader : MonoBehaviour
                           trackObjects[i], trackTime[i]);
     }
 
+    // While looping, an event's clock stops at its end (time after) and
+    // holds there until the loop moves on (EventHeaderMath.MinLoopSeconds).
+    private float LoopClock(float t) =>
+        looping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+
     // The speed and time fields, parsed only when their text changes, and
     // the energy scale labels, formatted once per event (Update reads both
     // every frame).
@@ -956,7 +961,7 @@ public class EventLoader : MonoBehaviour
 
             if (afterField != null)
                 timeAfterCollision = typedAfter.TryGet(afterField.text, out float typedAfterValue) ? typedAfterValue : 0.001f * 60f / totScale;
-            if (timeAfterCollision < 5 || timeAfterCollision > EventHeaderMath.MaxTime)
+            if (timeAfterCollision < 0 || timeAfterCollision > EventHeaderMath.MaxTime)
             {
                 timeAfterCollision = 0.001f * 5f / totScale;
             }
@@ -977,12 +982,13 @@ public class EventLoader : MonoBehaviour
                 {
                     float elapsedTime = (Time.time - start_time) * speed / c;
 
-                    timeText.text = hasEventContent && showTime ? EventHeaderMath.FormatTime(elapsedTime - timeBeforeCollision, timeUnit) : "";
+                    timeText.text = hasEventContent && showTime ? EventHeaderMath.FormatTime(LoopClock(elapsedTime) - timeBeforeCollision, timeUnit) : "";
 
                     if (looping)
                     {
 
-                        if ((activeCoroutines == 0) && (elapsedTime > timeBeforeCollision + timeAfterCollision))
+                        if ((activeCoroutines == 0) && (elapsedTime > timeBeforeCollision + timeAfterCollision) &&
+                            Time.time - start_time >= EventHeaderMath.MinLoopSeconds)
                         {
                             StartCoroutine(ClearHitsCoroutine(iEvt));
                             start_time = Time.time;
@@ -998,9 +1004,9 @@ public class EventLoader : MonoBehaviour
                     if (activeCoroutines == 0)
                     {
                         SyncPlayback(iEvt);
-                        playback.Advance(iEvt, elapsedTime - timeBeforeCollision);
+                        playback.Advance(iEvt, LoopClock(elapsedTime) - timeBeforeCollision);
 
-                        particles.Animate(iEvt, elapsedTime - timeBeforeCollision);
+                        particles.Animate(iEvt, LoopClock(elapsedTime) - timeBeforeCollision);
                     }
                 }
             }
