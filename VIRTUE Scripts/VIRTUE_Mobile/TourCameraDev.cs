@@ -168,9 +168,26 @@ public class TourCameraDev : MonoBehaviour
         cam.rotation = Quaternion.LookRotation(focus - cam.position, Vector3.up);
     }
 
+    // Touches on the menu/tour controls (tagged UIBlockInput, as for the
+    // normal camera in PlayerController) or on any button don't move the
+    // camera. Other UI -- the tour's text box, panels, labels -- doesn't block
+    // it: IsPointerOverGameObject counted all of those, so drags over the
+    // (large) tour text never reached the camera.
+    static readonly System.Collections.Generic.List<RaycastResult> hits = new System.Collections.Generic.List<RaycastResult>();
+
     static bool OverUi(Touch t)
     {
-        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject(t.fingerId);
+        if (EventSystem.current == null) return false;
+        var data = new PointerEventData(EventSystem.current) { position = t.position };
+        hits.Clear();
+        EventSystem.current.RaycastAll(data, hits);
+        foreach (RaycastResult r in hits)
+        {
+            if (r.gameObject == null) continue;
+            if (r.gameObject.CompareTag("UIBlockInput")) return true;
+            if (r.gameObject.GetComponentInParent<Selectable>() != null) return true;
+        }
+        return false;
     }
 
     // World (Unity) -> tour-file coordinates: x mirrored for 3.3.0+ tours.
