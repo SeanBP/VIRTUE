@@ -56,12 +56,12 @@ public class PauseMenu : MonoBehaviour
 
     public void ChangeVolume(float volume)
     {
-        AudioSource.GetComponent<AudioSource>().volume = volume;
+        VirtueCore.Shared.MusicShuffle.Volume = volume;
     }
 
     void Start()
     {
-        AudioSource.GetComponent<AudioSource>().volume = previousVolume;
+        VirtueCore.Shared.MusicShuffle.Volume = previousVolume;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
         InitializeMenuPositions();
@@ -252,16 +252,15 @@ public class PauseMenu : MonoBehaviour
 
     public void ToggleMute()
     {
-        AudioSource audio = AudioSource.GetComponent<AudioSource>();
         if (isMuted)
         {
-            audio.volume = previousVolume;
+            VirtueCore.Shared.MusicShuffle.Volume = previousVolume;
             isMuted = false;
         }
         else
         {
-            previousVolume = audio.volume;
-            audio.volume = 0f;
+            previousVolume = VirtueCore.Shared.MusicShuffle.Volume;
+            VirtueCore.Shared.MusicShuffle.Volume = 0f;
             isMuted = true;
         }
     }

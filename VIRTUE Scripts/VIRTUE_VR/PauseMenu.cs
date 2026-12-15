@@ -50,12 +50,12 @@ public class PauseMenu : MonoBehaviour
 
     public void ChangeVolume(float volume)
     {
-        AudioSource.GetComponent<AudioSource>().volume = volume;
+        VirtueCore.Shared.MusicShuffle.Volume = volume;
     }
 
     void Start()
     {
-        AudioSource.GetComponent<AudioSource>().volume = 0.5f;
+        VirtueCore.Shared.MusicShuffle.Volume = 0.5f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
         InitializeMenuPositions();

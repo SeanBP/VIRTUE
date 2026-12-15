@@ -57,7 +57,7 @@ public class PauseMenu : MonoBehaviour
 
     public void ChangeVolume(float volume)
     {
-        AudioSource.GetComponent<AudioSource>().volume = volume;
+        VirtueCore.Shared.MusicShuffle.Volume = volume;
     }
 
     void Start()
@@ -68,7 +68,7 @@ public class PauseMenu : MonoBehaviour
         // Android would otherwise run at Unity's 30 fps default.
         UnityEngine.Application.targetFrameRate = 60;
 
-        AudioSource.GetComponent<AudioSource>().volume = 0.05f;
+        VirtueCore.Shared.MusicShuffle.Volume = 0.05f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
         InitializeMenuPositions();

@@ -26,6 +26,29 @@ namespace VirtueCore.Shared
         private const string OldCredit = "Music: Josh Puddington";
         private const string NewCredit = "Music: Kevin MacLeod (CC BY 4.0)"; // one line, like the old credit; full credits in the guide
 
+        // Loudness matching, in dB per track: brings each one up to the level
+        // of the original VIRTUE track (Electric Atmosphere), so the volume
+        // slider means the same as before. Measured as the RMS of each
+        // peak-normalised track (Unity's import normalises the peak).
+        private static readonly Dictionary<string, float> TrackGainDb = new Dictionary<string, float>
+        {
+            { "Arcadia", 4.2f }, { "Beauty Flow", 4.4f }, { "Brittle Rille", 2.0f },
+            { "Clean Soul", 2.4f }, { "Deliberate Thought", 3.7f }, { "Dreams Become Real", 2.1f },
+            { "Eternal Hope", 4.3f }, { "Floating Cities", 1.0f }, { "Frost Waltz", 3.9f },
+            { "Lightless Dawn", 8.4f },
+        };
+
+        private static MusicShuffle current;
+        private static float volume = -1f; // the user's setting; -1 until set
+
+        // The user's music volume (the menu slider). The AudioSource gets
+        // this times the current track's loudness correction.
+        public static float Volume
+        {
+            get { return volume >= 0f ? volume : (current != null && current.source != null ? current.source.volume : 0f); }
+            set { volume = Mathf.Max(0f, value); if (current != null) current.ApplyVolume(); }
+        }
+
         private AudioSource source;
         private AudioClip[] clips;
         private readonly List<string> bag = new List<string>();
@@ -59,9 +82,26 @@ namespace VirtueCore.Shared
             player.clips = clips;
         }
 
+        private void OnDestroy()
+        {
+            if (current == this) current = null;
+        }
+
+        private void ApplyVolume()
+        {
+            if (source == null) return;
+            float gainDb = 0f;
+            if (source.clip != null) TrackGainDb.TryGetValue(source.clip.name, out gainDb);
+            source.volume = Mathf.Clamp01(volume * Mathf.Pow(10f, gainDb / 20f));
+        }
+
         private void Start()
         {
             if (source == null) return;
+            current = this;
+            // Whatever the scene or menu set before this took over is the
+            // user's volume.
+            if (volume < 0f) volume = source.volume;
             source.Stop();
             source.loop = false;
             LoadBag();
@@ -91,6 +131,7 @@ namespace VirtueCore.Shared
             string name = bag[0];
             bag.RemoveAt(0);
             source.clip = Find(name); // the bag only ever holds loaded names
+            ApplyVolume();
             source.Play();
             Debug.Log("[Music] Playing " + name);
 #if VIRTUE_DEV
