@@ -172,7 +172,10 @@ def build(ev, e_max):
 
     for i in range(int(ev["jet_n"])):
         pt, eta = ev["jet_pt"][i] / 1e3, float(ev["jet_eta"][i])
-        out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R": 0.8,
+        # VIRTUE's R is the cone's full opening angle: anti-kt R=0.4 in eta-phi
+        # is a half-angle of 0.4*sin(theta).
+        out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1),
+                            "R": round(0.8 * math.sin(theta_of(eta)), 4),
                             "angles": [round(theta_of(eta), 5), round(float(ev["jet_phi"][i]), 5)],
                             "position": [0.0, 0.0, 0.0], "time": 0.0, "color": COL_JET})
 

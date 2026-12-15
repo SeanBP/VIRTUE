@@ -436,7 +436,10 @@ def build(ev, label, pt_min, max_tracks):
                 continue
             if any(math.hypot(eta - o["eta"], dphi(J["phi"][i], o["phi"])) < 0.4 for o in hl if o["fl"] != "mu"):
                 continue
-            out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1), "R": 0.8,
+            # VIRTUE's R is the cone's full opening angle: anti-kt R=0.4 in eta-phi
+            # is a half-angle of 0.4*sin(theta).
+            out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1),
+                                "R": round(0.8 * math.sin(theta_of(eta)), 4),
                                 "angles": [round(theta_of(eta), 5), round(float(J["phi"][i]), 5)],
                                 "position": [round(float(v), 2) for v in pv], "time": 0.0, "color": COL_JET})
 

@@ -26,7 +26,8 @@ using VirtueCore.Shared;
 // coordinates, xmin ymin zmin xmax ymax zmax; all parts if absent) fill the
 // frame, centred, with "margin" (fraction of the frame) to spare.
 // "hideOutside" hides the parts outside fitBox (far beamline elements).
-public class StoreShotsDev : MonoBehaviour
+// With "-storeVideo <spec.json>" it renders a video instead (StoreShotsDev.Video.cs).
+public partial class StoreShotsDev : MonoBehaviour
 {
     [Serializable] private class Shot
     {
@@ -50,16 +51,19 @@ public class StoreShotsDev : MonoBehaviour
     {
         string[] args = Environment.GetCommandLineArgs();
         int i = Array.IndexOf(args, "-storeShots");
-        if (i < 0 || i + 1 >= args.Length) return;
+        int v = Array.IndexOf(args, "-storeVideo");
+        if ((i < 0 || i + 1 >= args.Length) && (v < 0 || v + 1 >= args.Length)) return;
         // Keep running when the window isn't focused (started from a script,
         // often behind other windows; the player pauses otherwise).
         Application.runInBackground = true;
         var go = new GameObject("StoreShotsDev");
         DontDestroyOnLoad(go);
-        go.AddComponent<StoreShotsDev>().specPath = args[i + 1];
+        var dev = go.AddComponent<StoreShotsDev>();
+        if (v >= 0 && v + 1 < args.Length) dev.videoPath = args[v + 1];
+        else dev.specPath = args[i + 1];
     }
 
-    private string specPath;
+    private string specPath, videoPath;
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     private ComponentMaker models;
@@ -71,6 +75,7 @@ public class StoreShotsDev : MonoBehaviour
 
     IEnumerator Start()
     {
+        if (videoPath != null) { yield return RunVideo(); yield break; }
         Debug.Log("[StoreShots] started, spec " + specPath);
         Spec spec;
         try { spec = JsonUtility.FromJson<Spec>(File.ReadAllText(specPath)); }

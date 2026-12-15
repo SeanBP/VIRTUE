@@ -273,11 +273,7 @@ public class PauseMenu : MonoBehaviour
 
     public void Manual()
     {
-        string filePath = Path.Combine(Application.streamingAssetsPath, pdfFileName);
-#if UNITY_STANDALONE_OSX
-        filePath = "file://" + filePath;
-#endif
-        Application.OpenURL(filePath);
+        VirtueCore.Shared.OpenFile.Open(Path.Combine(Application.streamingAssetsPath, pdfFileName));
     }
 
     public void ToggleHUD()

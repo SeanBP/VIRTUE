@@ -23,8 +23,9 @@ public class PauseMenu : MonoBehaviour
     public GameObject AudioSource;
     public GameObject menuText;
 
-    // Opening the manual currently breaks on macOS Steam builds; deactivate it
-    // there at startup instead of remembering to do it by hand each build.
+    // Was hidden on macOS when opening the manual failed in Steam builds; the
+    // manual now opens through VirtueCore.Shared.OpenFile. Kept so the
+    // scene's reference stays valid.
     public GameObject manualButton;
 
     public bool HUDActive = true;
@@ -85,10 +86,6 @@ public class PauseMenu : MonoBehaviour
             creditsButton != null ? creditsButton.GetComponent<Button>() : mainMenu.GetComponentInChildren<Button>(true),
             RefreshFileLists,
             message => { if (errorText != null) errorText.text = message; });
-
-#if UNITY_STANDALONE_OSX
-        if (manualButton != null) manualButton.SetActive(false);
-#endif
 
         RestoreSettings();
     }
@@ -307,11 +304,7 @@ public class PauseMenu : MonoBehaviour
 
     public void Manual()
     {
-        string filePath = Path.Combine(Application.streamingAssetsPath, pdfFileName);
-#if UNITY_STANDALONE_OSX
-        filePath = "file://" + filePath;
-#endif
-        Application.OpenURL(filePath);
+        VirtueCore.Shared.OpenFile.Open(Path.Combine(Application.streamingAssetsPath, pdfFileName));
     }
 
     public void ToggleHUD()
