@@ -24,7 +24,7 @@ namespace VirtueCore.Shared
         private const string LastKey = "music.last";
 
         private const string OldCredit = "Music: Josh Puddington";
-        private const string NewCredit = "Music: Kevin MacLeod (incompetech.com)\nLicensed under CC BY 4.0";
+        private const string NewCredit = "Music: Kevin MacLeod (CC BY 4.0)"; // one line, like the old credit; full credits in the guide
 
         private AudioSource source;
         private AudioClip[] clips;
