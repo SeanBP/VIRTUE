@@ -12,8 +12,8 @@ namespace VirtueCore.Shared
     // the event band.
     //
     // Every event object (hits, blocks, clusters, jets, particles, tracks)
-    // uses EventQueue (ordered within it by EventSortingOrder, below),
-    // which is above both the detector band and the default
+    // uses EventOpaqueQueue or EventQueue (see EventMaterials for how they
+    // draw depth-tested among themselves), which are above both the detector band and the default
     // Transparent queue (TriLib-loaded FBX detectors, wireframe lines, grid,
     // name tags), so events are always drawn after -- i.e. on top of --
     // detector geometry.
@@ -36,7 +36,16 @@ namespace VirtueCore.Shared
         public const int DetectorQueueMin = 1;
         public const int DetectorQueueMax = 2999;
         public const int TransparentBandMin = 2501;
-        public const int EventQueue = 3500;
+        public const int EventQueue = 3500;              // see-through event objects
+
+        // Events draw depth-tested among themselves (EventMaterials): first
+        // a depth reset, then solid event objects (writing depth), then the
+        // see-through ones. Both the queues and the sorting orders keep that
+        // order, whichever Unity weighs first.
+        public const int EventDepthResetQueue = 3498;
+        public const int EventOpaqueQueue = 3499;
+        public const int EventDepthResetSortingOrder = 0;
+        public const int EventOpaqueSortingOrder = 0;
 
         public static int DetectorQueue(int requested)
         {
@@ -61,13 +70,19 @@ namespace VirtueCore.Shared
         // here are >= 0, so events still draw after every detector part.
         // Objects past the end of their kind's band share its last value
         // and sort by distance among themselves.
+        //
+        // Since events became depth-tested (EventMaterials), this order is
+        // only for see-through event objects; solid ones all share
+        // EventOpaqueSortingOrder and the depth buffer decides. The bands
+        // start at 1, after the solid objects.
         public enum EventKind { Block = 0, Cluster = 1, Jet = 2, Track = 3, Particle = 4, Hit = 5 }
 
-        public const int EventBandSize = 5000;   // 6 bands: 0 .. 29999, inside short.MaxValue
+        public const int EventBandSize = 5000;   // 6 bands: 1 .. 30000, inside short.MaxValue
 
-        public static int EventSortingOrder(EventKind kind, int index)
+        public static int EventSortingOrder(EventKind kind, int index, bool opaque = false)
         {
-            return (int)kind * EventBandSize + Mathf.Clamp(index, 0, EventBandSize - 1);
+            if (opaque) return EventOpaqueSortingOrder;
+            return 1 + (int)kind * EventBandSize + Mathf.Clamp(index, 0, EventBandSize - 1);
         }
     }
 }

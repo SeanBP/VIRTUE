@@ -42,26 +42,16 @@ namespace VirtueCore.Events
             return go;
         }
 
-        public static Material MakeMaterial(float[] color_rgba)
+        public static Material MakeMaterial(float[] color_rgba) => EventMaterials.Make(color_rgba);
+
+        // An event object's material and draw order (EventMaterials,
+        // RenderOrder): solid objects are depth-sorted, see-through ones
+        // keep the fixed order of their kind and index.
+        private static void SetEventMaterial(Renderer renderer, Material material, RenderOrder.EventKind kind, int index)
         {
-            Material material = new Material(Shader.Find("Transparent/Diffuse"))
-            {
-                color = new Color(
-                        color_rgba[0],
-                        color_rgba[1],
-                        color_rgba[2],
-                        color_rgba[3]
-                    )
-            };
-            material.SetFloat("_Mode", 3);
-            material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            material.SetInt("_ZWrite", 0);
-            material.DisableKeyword("_ALPHATEST_ON");
-            material.DisableKeyword("_ALPHABLEND_ON");
-            material.EnableKeyword("_ALPHAPREMULTIPLY_ON");
-            material.renderQueue = RenderOrder.EventQueue;
-            return material;
+            EventMaterials.Prepare(material);
+            renderer.sharedMaterial = material;
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, EventMaterials.IsOpaque(material.color));
         }
 
         public static Mesh CreateConeMesh(float radius, float height)
@@ -124,10 +114,8 @@ namespace VirtueCore.Events
             particle.GetComponent<Renderer>().enabled = false;
 
             Material particleMaterial = makeMaterial(particleData.color_rgba ?? new float[] { 1f, 1f, 1f, 1f });
-            particleMaterial.renderQueue = RenderOrder.EventQueue;
-            particle.GetComponent<MeshRenderer>().sharedMaterial = particleMaterial;
             // Pooled and reused, so all share one order (copied by Instantiate).
-            particle.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
+            SetEventMaterial(particle.GetComponent<MeshRenderer>(), particleMaterial, RenderOrder.EventKind.Particle, 0);
             return particle;
         }
 
@@ -140,9 +128,7 @@ namespace VirtueCore.Events
 
             // Set particle material and color
             Material particleMaterial = makeMaterial(particleData.color_rgba);
-            particleMaterial.renderQueue = RenderOrder.EventQueue;
-            particle.GetComponent<MeshRenderer>().sharedMaterial = particleMaterial;
-            particle.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
+            SetEventMaterial(particle.GetComponent<MeshRenderer>(), particleMaterial, RenderOrder.EventKind.Particle, 0);
 
             // Store the final position and direction. ip.x is negated to match
             // the same right-handed-to-Unity-left-handed display convention
@@ -190,10 +176,7 @@ namespace VirtueCore.Events
                 hitObject.GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonHitObject.color_rgba);
-                material.renderQueue = RenderOrder.EventQueue;
-
-                hitObject.GetComponent<MeshRenderer>().sharedMaterial = material;
-                hitObject.GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Hit, j);
+                SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
@@ -223,10 +206,7 @@ namespace VirtueCore.Events
                 eventBlockObjects[j].GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonBlockObject.color_rgba);
-
-                material.renderQueue = RenderOrder.EventQueue;
-                eventBlockObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
-                eventBlockObjects[j].GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Block, j);
+                SetEventMaterial(eventBlockObjects[j].GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Block, j);
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
@@ -305,9 +285,7 @@ namespace VirtueCore.Events
                 renderer.enabled = false;
 
                 Material material = makeMaterial(data.color_rgba);
-                material.renderQueue = RenderOrder.EventQueue;
-                renderer.sharedMaterial = material;
-                renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Block, firstOrder + j);
+                SetEventMaterial(renderer, material, RenderOrder.EventKind.Block, firstOrder + j);
 
                 VanishAt.Add(hexahedron, data.time_end);
                 objects[j] = hexahedron;
@@ -355,10 +333,7 @@ namespace VirtueCore.Events
                 eventClusterObjects[j].GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonClusterObject.color_rgba);
-                material.renderQueue = RenderOrder.EventQueue;
-
-                eventClusterObjects[j].GetComponent<MeshRenderer>().sharedMaterial = material;
-                eventClusterObjects[j].GetComponent<MeshRenderer>().sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Cluster, j);
+                SetEventMaterial(eventClusterObjects[j].GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Cluster, j);
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
@@ -399,10 +374,7 @@ namespace VirtueCore.Events
                 MeshRenderer renderer = eventJetObjects[j].AddComponent<MeshRenderer>();
 
                 Material material = makeMaterial(JsonJetObject.color_rgba);
-                material.renderQueue = RenderOrder.EventQueue;
-
-                renderer.material = material;
-                renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Jet, j);
+                SetEventMaterial(renderer, material, RenderOrder.EventKind.Jet, j);
 
                 eventJetObjects[j].transform.position = new Vector3(x, y, z);
                 eventJetObjects[j].transform.rotation = Quaternion.LookRotation(direction) * Quaternion.Euler(90, 0, 0);  // Rotate 90 degrees around the X axis
@@ -597,10 +569,11 @@ namespace VirtueCore.Events
             lineRenderer.SetPosition(1, b);
             lineRenderer.startWidth = lineWidth;
             lineRenderer.endWidth = lineWidth;
-            lineRenderer.sharedMaterial = SharedMaterials.Line(RenderOrder.EventQueue);
+            lineRenderer.sharedMaterial = EventMaterials.Line(color);
             lineRenderer.startColor = color;
             lineRenderer.endColor = color;
-            lineRenderer.sortingOrder = sortingOrder;
+            // Solid tracks are depth-sorted with the other solid event objects.
+            lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
             segment.GetComponent<Renderer>().enabled = false;
             return segment;
         }

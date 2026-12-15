@@ -1,0 +1,138 @@
+using UnityEngine;
+
+namespace VirtueCore.Shared
+{
+    // How event objects draw: depth-tested among themselves, like opaque
+    // geometry, so a near track or hit hides a far one -- but always on top
+    // of every model part.
+    //
+    //  1. The models draw first (negative sorting orders, and queues below
+    //     EventQueue; see RenderOrder).
+    //  2. A screen-filling quad (Hidden/VIRTUE/DepthReset) then resets the
+    //     depth buffer to the far plane without touching colour, so nothing a
+    //     model wrote (FBX models loaded with TriLib can write depth) can hide
+    //     an event object.
+    //  3. Solid event objects (alpha >= OpaqueAlpha) draw next, writing depth.
+    //     Their order doesn't matter: the depth buffer keeps the nearest.
+    //  4. See-through event objects draw last, in RenderOrder's fixed order,
+    //     depth-tested (hidden behind nearer solid ones) but not writing depth,
+    //     so they don't hide whatever is behind them.
+    //
+    // Shaders are in this package's Resources/VirtueShaders, so every build
+    // includes them; if one were missing, the old shader is used instead
+    // (the old look: no depth among events).
+    public static class EventMaterials
+    {
+        // Alpha at or above this counts as solid.
+        public const float OpaqueAlpha = 0.99f;
+
+        public static bool IsOpaque(Color color) => color.a >= OpaqueAlpha;
+
+        private static Shader diffuse, line, depthReset;
+        private static bool loaded;
+        private static readonly Material[] lineMaterials = new Material[2];
+        private static GameObject depthResetObject;
+
+        private static void Load()
+        {
+            if (loaded) return;
+            loaded = true;
+            diffuse = Resources.Load<Shader>("VirtueShaders/EventDiffuse");
+            line = Resources.Load<Shader>("VirtueShaders/EventLine");
+            depthReset = Resources.Load<Shader>("VirtueShaders/DepthReset");
+            if (diffuse == null || line == null || depthReset == null)
+                Debug.LogWarning("[EventMaterials] Event shaders not found; events draw without depth.");
+        }
+
+        // A new event material in the given colour.
+        public static Material Make(float[] rgba)
+        {
+            Load();
+            var material = new Material(diffuse != null ? diffuse : Shader.Find("Transparent/Diffuse"))
+            {
+                color = new Color(rgba[0], rgba[1], rgba[2], rgba[3])
+            };
+            Prepare(material);
+            return material;
+        }
+
+        // Turns any event material (an edition's own, say) into one that
+        // draws as above, keeping its colour; sets its queue.
+        public static void Prepare(Material material)
+        {
+            Load();
+            EnsureDepthReset();
+            if (diffuse != null && material.shader != diffuse)
+                material.shader = diffuse;   // _Color carries over
+            bool opaque = IsOpaque(material.color);
+            if (material.HasProperty("_ZWrite")) material.SetFloat("_ZWrite", opaque ? 1f : 0f);
+            material.renderQueue = opaque ? RenderOrder.EventOpaqueQueue : RenderOrder.EventQueue;
+        }
+
+        // The shared material for event tracks of this colour's kind (lines
+        // take their colour from the LineRenderer, so two materials do).
+        public static Material Line(Color color)
+        {
+            Load();
+            EnsureDepthReset();
+            bool opaque = IsOpaque(color);
+            int i = opaque ? 1 : 0;
+            if (lineMaterials[i] == null)
+            {
+                if (line == null)
+                {
+                    lineMaterials[i] = SharedMaterials.Line(RenderOrder.EventQueue);
+                }
+                else
+                {
+                    lineMaterials[i] = new Material(line)
+                    {
+                        name = "Event Line Material (" + (opaque ? "solid" : "see-through") + ")",
+                        renderQueue = opaque ? RenderOrder.EventOpaqueQueue : RenderOrder.EventQueue,
+                        hideFlags = HideFlags.DontUnloadUnusedAsset
+                    };
+                    lineMaterials[i].SetFloat("_ZWrite", opaque ? 1f : 0f);
+                }
+            }
+            return lineMaterials[i];
+        }
+
+        // Step 2's quad: made once, kept across scene loads, drawn by every
+        // camera that renders the Default layer.
+        private static void EnsureDepthReset()
+        {
+            if (depthResetObject != null || depthReset == null) return;
+
+            var mesh = new Mesh
+            {
+                name = "Event Depth Reset",
+                vertices = new[]
+                {
+                    new Vector3(-1f, -1f, 0f), new Vector3(1f, -1f, 0f),
+                    new Vector3(-1f, 1f, 0f), new Vector3(1f, 1f, 0f)
+                },
+                triangles = new[] { 0, 2, 1, 1, 2, 3 },
+                // The shader ignores where the quad is; huge bounds keep it
+                // from ever being culled.
+                bounds = new Bounds(Vector3.zero, Vector3.one * 1e8f)
+            };
+
+            depthResetObject = new GameObject("Event Depth Reset", typeof(MeshFilter), typeof(MeshRenderer));
+            Object.DontDestroyOnLoad(depthResetObject);
+            depthResetObject.layer = 0;
+            depthResetObject.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = depthResetObject.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = new Material(depthReset)
+            {
+                name = "Event Depth Reset",
+                renderQueue = RenderOrder.EventDepthResetQueue,
+                hideFlags = HideFlags.DontUnloadUnusedAsset
+            };
+            renderer.sortingOrder = RenderOrder.EventDepthResetSortingOrder;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+        }
+    }
+}
