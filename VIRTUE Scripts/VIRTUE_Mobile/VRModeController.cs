@@ -322,15 +322,12 @@ public class VRModeController : MonoBehaviour
         }
     }
 
-    // Applies a new eyeSeparation value and shows the two calibration dots
-    // for a short hold afterward, so they read as visible "while adjusting".
+    // Applies a new eyeSeparation value. (The red calibration dots are no
+    // longer shown: the hint line gives the eye distance in mm instead.)
     public void SetEyeSeparation(float value)
     {
         eyeSeparation = value;
         UpdateStereoLayout();
-        calibrationDotLeft.gameObject.SetActive(true);
-        calibrationDotRight.gameObject.SetActive(true);
-        calibrationDotsTimer = calibrationDotsHoldSeconds;
     }
 
     // Called by the native Android plugin (VRVolumeActivity.java, under
@@ -451,11 +448,22 @@ public class VRModeController : MonoBehaviour
         if (volumeHintText == null) return;
         hintMessageTimer = 0f;
         if (!calibrationModeActive)
-            volumeHintText.text = "Volume: move / calibrate";
+            volumeHintText.text = "Volume: move";
         else if (calibrationTarget == Calibration.Lens)
             volumeHintText.text = "Volume: lens warp " + lensStrength.ToString("0.0") + "  (C: done)";
         else
-            volumeHintText.text = "Volume: eye distance  (C: " + (lensWarp != null && lensWarp.Active ? "lens warp" : "done") + ")";
+            volumeHintText.text = "Volume: eye distance " + EyeDistanceLabel() + "  (C: " + (lensWarp != null && lensWarp.Active ? "lens warp" : "done") + ")";
+    }
+
+    // The eye distance as the spacing between the two eye images' centres on
+    // the screen, in mm (the inverse of ApplyViewer's lens-spacing formula);
+    // the raw setting if the screen size is unknown.
+    private string EyeDistanceLabel()
+    {
+        float screenWidthMeters = Screen.width / VRLensWarp.ScreenDpi.x * 0.0254f;
+        if (screenWidthMeters > 0.01f)
+            return ((eyeSeparation + 0.25f) * 2f * screenWidthMeters * 1000f).ToString("0") + " mm";
+        return eyeSeparation.ToString("0.00");
     }
 
     // A short message in the hint line, for a few seconds.
@@ -650,8 +658,8 @@ public class VRModeController : MonoBehaviour
     {
         calibrationModeActive = active;
         calibrationDotsTimer = 0f;
-        calibrationDotLeft.gameObject.SetActive(active);
-        calibrationDotRight.gameObject.SetActive(active);
+        calibrationDotLeft.gameObject.SetActive(false);
+        calibrationDotRight.gameObject.SetActive(false);
         UpdateVolumeHint();
     }
 
@@ -660,6 +668,7 @@ public class VRModeController : MonoBehaviour
     {
         float newValue = Mathf.Clamp(eyeSeparation + delta, eyeSeparationMin, eyeSeparationMax);
         SetEyeSeparation(newValue);
+        UpdateVolumeHint();
     }
 
     // Moves the shared head position (which both eye cameras are offset

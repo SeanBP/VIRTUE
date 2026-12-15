@@ -77,12 +77,18 @@ namespace VirtueCore.Shared
         // start at 1, after the solid objects.
         public enum EventKind { Block = 0, Cluster = 1, Jet = 2, Track = 3, Particle = 4, Hit = 5 }
 
-        public const int EventBandSize = 5000;   // 6 bands: 1 .. 30000, inside short.MaxValue
+        public const int EventBandSize = 4000;   // 6 bands: 1 .. 24000, inside short.MaxValue
 
         public static int EventSortingOrder(EventKind kind, int index, bool opaque = false)
         {
             if (opaque) return EventOpaqueSortingOrder;
             return 1 + (int)kind * EventBandSize + Mathf.Clamp(index, 0, EventBandSize - 1);
         }
+
+        // Things held in the hand in VR (the menus on the controller) draw
+        // after every event, so a nearby event never covers them. This sits
+        // above the event bands and below the 30000 Unity gives an open
+        // dropdown list, so dropdowns still open on top of their menu.
+        public const int HandHeldSortingOrder = 29000;
     }
 }
