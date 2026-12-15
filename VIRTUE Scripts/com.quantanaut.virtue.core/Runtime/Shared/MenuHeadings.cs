@@ -48,7 +48,69 @@ namespace VirtueCore.Shared
                 rect.pivot = new Vector2(0.5f, rect.pivot.y);
                 rect.offsetMin = new Vector2(0f, rect.offsetMin.y);
                 rect.offsetMax = new Vector2(0f, rect.offsetMax.y);
+
+                // Another label on the title's line (Mobile's Model Menu has
+                // the "Expand" slider label top left): centre the title in
+                // the space beside it instead, so the two don't overlap.
+                float left = 0f, right = 0f;
+                Rect title = LocalRect(panel, rect, t.preferredWidth, t.preferredHeight, t.alignment);
+                foreach (var other in panel.GetComponentsInChildren<Text>(true))
+                {
+                    if (other == t || other.GetComponentInParent<Button>(true) != null) continue;
+                    if (string.IsNullOrWhiteSpace(other.text)) continue;
+                    Rect r = LocalRect(panel, other.rectTransform, other.preferredWidth, other.preferredHeight, other.alignment);
+                    // On the title's line: the text (not just its box) overlaps the
+                    // title's by half the smaller height (the Settings panel's version
+                    // line sits just under its title and doesn't count).
+                    float shared = Mathf.Min(r.yMax, title.yMax) - Mathf.Max(r.yMin, title.yMin);
+                    if (shared < 0.5f * Mathf.Min(r.height, title.height)) continue;
+                    if (r.xMax <= title.xMin || r.xMin >= title.xMax) continue;     // no overlap
+                    float pad = t.fontSize * 0.4f;
+                    if (r.center.x < panel.rect.center.x)
+                        left = Mathf.Max(left, r.xMax - panel.rect.xMin + pad);
+                    else
+                        right = Mathf.Max(right, panel.rect.xMax - r.xMin + pad);
+                }
+                if (left > 0f || right > 0f)
+                {
+                    rect.offsetMin = new Vector2(left, rect.offsetMin.y);
+                    rect.offsetMax = new Vector2(-right, rect.offsetMax.y);
+                }
             }
+        }
+
+        // The part of `rt` its text actually covers (preferred size, placed
+        // by the alignment), in `panel`'s local coordinates.
+        private static Rect LocalRect(RectTransform panel, RectTransform rt, float textWidth, float textHeight, TextAnchor alignment)
+        {
+            var corners = new Vector3[4];
+            rt.GetWorldCorners(corners);
+            Vector3 a = panel.InverseTransformPoint(corners[0]), b = panel.InverseTransformPoint(corners[2]);
+            float xMin = Mathf.Min(a.x, b.x), xMax = Mathf.Max(a.x, b.x);
+            float yMin = Mathf.Min(a.y, b.y), yMax = Mathf.Max(a.y, b.y);
+            float scale = rt.rect.width > 0f ? (xMax - xMin) / rt.rect.width : 1f;
+            float w = Mathf.Min(xMax - xMin, textWidth * scale);
+            float scaleY = rt.rect.height > 0f ? (yMax - yMin) / rt.rect.height : 1f;
+            float h = Mathf.Min(yMax - yMin, textHeight * scaleY);
+            switch (alignment)
+            {
+                case TextAnchor.UpperLeft: case TextAnchor.UpperCenter: case TextAnchor.UpperRight:
+                    yMin = yMax - h; break;
+                case TextAnchor.LowerLeft: case TextAnchor.LowerCenter: case TextAnchor.LowerRight:
+                    yMax = yMin + h; break;
+                default:
+                    float m = (yMin + yMax) * 0.5f; yMin = m - h * 0.5f; yMax = m + h * 0.5f; break;
+            }
+            switch (alignment)
+            {
+                case TextAnchor.UpperLeft: case TextAnchor.MiddleLeft: case TextAnchor.LowerLeft:
+                    xMax = xMin + w; break;
+                case TextAnchor.UpperRight: case TextAnchor.MiddleRight: case TextAnchor.LowerRight:
+                    xMin = xMax - w; break;
+                default:
+                    float c = (xMin + xMax) * 0.5f; xMin = c - w * 0.5f; xMax = c + w * 0.5f; break;
+            }
+            return Rect.MinMaxRect(xMin, yMin, xMax, yMax);
         }
     }
 }

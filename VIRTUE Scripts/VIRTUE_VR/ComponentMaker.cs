@@ -389,6 +389,8 @@ public class ComponentMaker : MonoBehaviour
         var myLoadedGameObject = assetLoaderContext.RootGameObject;
         myLoadedGameObject.SetActive(true);
         myLoadedGameObject.tag = "Detector";
+        // An uploaded FBX is solid: it hides the events behind it.
+        VirtueCore.Shared.SolidModel.Mark(myLoadedGameObject);
         int acceptLightLayer = LayerMask.NameToLayer("Accept Light");
         SetLayerRecursively(myLoadedGameObject, acceptLightLayer);
     }

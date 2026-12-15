@@ -11,7 +11,8 @@ namespace VirtueCore.Shared
     //  2. A screen-filling quad (Hidden/VIRTUE/DepthReset) then resets the
     //     depth buffer to the far plane without touching colour, so nothing a
     //     model wrote (FBX models loaded with TriLib can write depth) can hide
-    //     an event object.
+    //     an event object -- except while a solid scene model is shown
+    //     (ModelsHideEvents), which hides events like the solid object it is.
     //  3. Solid event objects (alpha >= OpaqueAlpha) draw next, writing depth.
     //     Their order doesn't matter: the depth buffer keeps the nearest.
     //  4. See-through event objects draw last, in RenderOrder's fixed order,
@@ -30,6 +31,23 @@ namespace VirtueCore.Shared
 
         private static Shader diffuse, line, depthReset;
         private static bool loaded;
+        private static bool modelsHideEvents;
+
+        // True while a solid model is shown (the FBX scene models, such as
+        // the ePIC IP6 Menagerie: halls, magnets, a cut-away detector). Step 2
+        // is then skipped, so the model's own depth hides the event objects
+        // behind its walls and parts, as a solid object would. Models built
+        // from files are see-through and don't write depth, so this changes
+        // nothing for them.
+        public static bool ModelsHideEvents
+        {
+            get => modelsHideEvents;
+            set
+            {
+                modelsHideEvents = value;
+                if (depthResetObject != null) depthResetObject.GetComponent<MeshRenderer>().enabled = !value;
+            }
+        }
         private static readonly Material[] lineMaterials = new Material[2];
         private static GameObject depthResetObject;
 
@@ -133,6 +151,7 @@ namespace VirtueCore.Shared
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            renderer.enabled = !modelsHideEvents;
         }
     }
 }
