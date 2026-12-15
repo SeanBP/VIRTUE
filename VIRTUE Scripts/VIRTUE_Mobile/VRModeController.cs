@@ -1,6 +1,7 @@
 using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
+using VirtueCore.Shared;
 
 // VR mode (split-screen stereo for a cardboard-style viewer) and gyro mode
 // (the same phone-motion camera and volume-key movement, in a single normal
@@ -52,10 +53,9 @@ public class VRModeController : MonoBehaviour
     // Vertical field of view (degrees) used for both eye cameras while in
     // VR mode, wider than the normal (non-VR) FOV to better fill a
     // cardboard-style viewer's field of vision. mainCamera's normal-mode
-    // FOV is captured on entry and restored on exit. Unverified: 90 is a
-    // guessed starting point, needs on-device tuning -- too wide will
-    // distort the edges of the view since there's no lens-distortion
-    // correction being applied to compensate.
+    // FOV is captured on entry and restored on exit. Only used without the
+    // lens correction (VRLensWarp), which sets the eye cameras' FOV from the
+    // lens and the screen's physical size instead.
     public float vrFieldOfView = 90f;
 
     // Hold-to-move along the gaze direction while in VR mode: volume-up
@@ -93,6 +93,37 @@ public class VRModeController : MonoBehaviour
     // slider's min/max, which was removed -- kept as the same values here.
     private const float eyeSeparationMin = -0.2f;
     private const float eyeSeparationMax = 0.05f;
+
+    // Lens correction (VRLensWarp): the barrel warp that a viewer's lenses
+    // straighten out. lensStrength scales the default lens's distortion
+    // (0 = none, 1 = default); tuned with the volume keys in the C button's
+    // second calibration step.
+    public float lensStrength = 1f;
+    private const float lensStrengthStep = 0.1f;
+    private const float lensStrengthMax = 2f;
+    private VRLensWarp lensWarp;
+
+    // What the volume keys adjust while calibrating (C cycles off -> eye
+    // distance -> lens warp -> off).
+    private enum Calibration { EyeDistance, Lens }
+    private Calibration calibrationTarget = Calibration.EyeDistance;
+
+    // Saved between launches.
+    private const string EyeSeparationKey = "vr.eyeSeparation";
+    private const string LensStrengthKey = "vr.lensStrength";
+    private const string ViewerKey = "vr.viewer";   // the scanned viewer's settings (base64)
+
+    // The scan-viewer button (Cardboard icon, above C): reads the QR code on
+    // a Cardboard viewer and sets the lens warp and eye distance from it.
+    // See ViewerScanner.java and CardboardViewerProfile.cs.
+    private Button scanButton;
+    private const string ScanIconResource = "UI/CardboardViewerIcon";
+    // Scan results arrive on an Android thread; handled in Update.
+    private readonly System.Collections.Generic.Queue<string[]> scanResults = new System.Collections.Generic.Queue<string[]>();
+    private bool scanning = false;
+    // A short message in the hint line (scan results), then back to the usual hint.
+    private float hintMessageTimer = 0f;
+    private const float HintMessageSeconds = 5f;
 
     private bool vrModeActive = false;
     // Gyro mode: vrModeActive with a single full-screen view (no stereo, no
@@ -146,6 +177,20 @@ public class VRModeController : MonoBehaviour
 
     void Start()
     {
+        lensWarp = gameObject.AddComponent<VRLensWarp>();
+
+        // The eye distance and lens strength are remembered between launches.
+        eyeSeparation = Mathf.Clamp(SavedSettings.GetFloat(EyeSeparationKey, eyeSeparation), eyeSeparationMin, eyeSeparationMax);
+        lensStrength = Mathf.Clamp(SavedSettings.GetFloat(LensStrengthKey, lensStrength), 0f, lensStrengthMax);
+        if (SavedSettings.TryGetString(ViewerKey, out string savedViewer)
+            && CardboardViewerProfile.TryFromSaved(savedViewer, out CardboardViewerProfile viewer))
+            lensWarp.ApplyViewer(viewer);
+        SavedSettings.Register(this, () =>
+        {
+            SavedSettings.SetFloat(EyeSeparationKey, eyeSeparation);
+            SavedSettings.SetFloat(LensStrengthKey, lensStrength);
+        });
+
         // The C (calibrate) button: a copy of the R button, just above it.
         Transform reset = vrOverlay.transform.Find("VR Reset View Button");
         if (reset != null)
@@ -160,11 +205,14 @@ public class VRModeController : MonoBehaviour
             rect.anchoredPosition = resetRect.anchoredPosition + new Vector2(0f, 30f);
             Text label = calibrateButton.GetComponentInChildren<Text>(true);
             if (label != null) label.text = "C";
+
+            scanButton = BuildScanButton(resetButton, resetRect.anchoredPosition + new Vector2(0f, 60f));
         }
         else
         {
             Debug.LogWarning("[VRMode] VR Reset View Button not found; no calibrate button added.");
         }
+        CreditScanIcon();
 
         if (reset != null)
         {
@@ -210,7 +258,24 @@ public class VRModeController : MonoBehaviour
 
     void Update()
     {
+        while (true)
+        {
+            string[] r;
+            lock (scanResults)
+            {
+                if (scanResults.Count == 0) break;
+                r = scanResults.Dequeue();
+            }
+            OnScanResult(r[0], r[1]);
+        }
+
         if (!vrModeActive) return;
+
+        if (hintMessageTimer > 0f)
+        {
+            hintMessageTimer -= Time.deltaTime;
+            if (hintMessageTimer <= 0f) UpdateVolumeHint();
+        }
 
         // Gyro mode's d-pad: left/right turn the view about the vertical.
         if (monoMode && dpad != null)
@@ -298,7 +363,7 @@ public class VRModeController : MonoBehaviour
         if (!volumeUpHeld) return;
         volumeUpHeld = false;
         if (vrModeActive && calibrationModeActive && !volumeChordActive)
-            AdjustEyeSeparation(eyeSeparationStep);
+            AdjustCalibration(+1);
         EndChordIfReleased();
     }
 
@@ -307,7 +372,7 @@ public class VRModeController : MonoBehaviour
         if (!volumeDownHeld) return;
         volumeDownHeld = false;
         if (vrModeActive && calibrationModeActive && !volumeChordActive)
-            AdjustEyeSeparation(-eyeSeparationStep);
+            AdjustCalibration(-1);
         EndChordIfReleased();
     }
 
@@ -346,10 +411,206 @@ public class VRModeController : MonoBehaviour
     // calibration. Bind to a button on the VR overlay; also triggered by
     // pressing both volume keys together. Calibration mode stays on until
     // toggled off again (or VR mode is exited).
+    // C cycles: off -> eye distance -> lens warp (when the lens correction
+    // is on) -> off.
     public void ToggleCalibrationMode()
     {
         if (!vrModeActive || monoMode) return;
-        SetCalibrationMode(!calibrationModeActive);
+        if (!calibrationModeActive)
+        {
+            calibrationTarget = Calibration.EyeDistance;
+            SetCalibrationMode(true);
+        }
+        else if (calibrationTarget == Calibration.EyeDistance && lensWarp != null && lensWarp.Active)
+        {
+            calibrationTarget = Calibration.Lens;
+            SetCalibrationMode(true);
+        }
+        else
+        {
+            SetCalibrationMode(false);
+        }
+    }
+
+    private void AdjustCalibration(int direction)
+    {
+        if (calibrationTarget == Calibration.Lens)
+        {
+            lensStrength = Mathf.Clamp(Mathf.Round((lensStrength + direction * lensStrengthStep) * 10f) / 10f, 0f, lensStrengthMax);
+            UpdateStereoLayout();
+            UpdateVolumeHint();
+        }
+        else
+        {
+            AdjustEyeSeparation(direction * eyeSeparationStep);
+        }
+    }
+
+    private void UpdateVolumeHint()
+    {
+        if (volumeHintText == null) return;
+        hintMessageTimer = 0f;
+        if (!calibrationModeActive)
+            volumeHintText.text = "Volume: move / calibrate";
+        else if (calibrationTarget == Calibration.Lens)
+            volumeHintText.text = "Volume: lens warp " + lensStrength.ToString("0.0") + "  (C: done)";
+        else
+            volumeHintText.text = "Volume: eye distance  (C: " + (lensWarp != null && lensWarp.Active ? "lens warp" : "done") + ")";
+    }
+
+    // A short message in the hint line, for a few seconds.
+    private void ShowHintMessage(string message)
+    {
+        if (volumeHintText == null) return;
+        volumeHintText.text = message;
+        hintMessageTimer = HintMessageSeconds;
+    }
+
+    // The scan button: a copy of the R button showing a Cardboard viewer
+    // icon (Font Awesome Free's "vr-cardboard", CC BY 4.0; credited in the
+    // app's credits) instead of a letter.
+    private Button BuildScanButton(Button template, Vector2 position)
+    {
+        Button button = Instantiate(template, template.transform.parent);
+        button.name = "VR Scan Viewer Button";
+        button.onClick = new Button.ButtonClickedEvent();
+        button.onClick.AddListener(ScanViewer);
+        ((RectTransform)button.transform).anchoredPosition = position;
+
+        Text label = button.GetComponentInChildren<Text>(true);
+        Sprite icon = Resources.Load<Sprite>(ScanIconResource);
+        if (icon == null)
+        {
+            Debug.LogWarning("[VRMode] Scan icon " + ScanIconResource + " not found; using text.");
+            if (label != null) label.text = "QR";
+            return button;
+        }
+        if (label != null) label.gameObject.SetActive(false);
+
+        var iconObject = new GameObject("Icon", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        iconObject.layer = button.gameObject.layer;
+        var iconRect = (RectTransform)iconObject.transform;
+        iconRect.SetParent(button.transform, false);
+        iconRect.anchorMin = Vector2.zero;
+        iconRect.anchorMax = Vector2.one;
+        iconRect.offsetMin = new Vector2(2.5f, 2.5f);
+        iconRect.offsetMax = new Vector2(-2.5f, -2.5f);
+        var image = iconObject.GetComponent<Image>();
+        image.sprite = icon;
+        image.preserveAspect = true;
+        image.raycastTarget = false;
+        return button;
+    }
+
+    // The scan icon's licence (CC BY 4.0) asks for credit: one line in the
+    // credits panel, after TriLib's (added here, so the scene is untouched).
+    private void CreditScanIcon()
+    {
+        const string after = "TriLib 2: Ricardo Reis";
+        const string credit = "Viewer icon: Font Awesome Free (CC BY 4.0)";
+        if (pauseMenu == null || pauseMenu.credits == null) return;
+        foreach (Text t in pauseMenu.credits.GetComponentsInChildren<Text>(true))
+        {
+            int i = t.text.IndexOf(after, System.StringComparison.Ordinal);
+            if (i < 0 || t.text.Contains(credit)) continue;
+            int end = i + after.Length;
+            while (end < t.text.Length && t.text[end] == ' ') end++;   // the scene has a trailing space
+            t.text = t.text.Substring(0, i) + after + "\n" + credit + t.text.Substring(end);
+            return;
+        }
+        Debug.LogWarning("[VRMode] Credits text not found; scan icon not credited.");
+    }
+
+    // Opens Google's code scanner for the viewer's QR code (Android only).
+    public void ScanViewer()
+    {
+        if (!vrModeActive || monoMode || scanning) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            scanning = true;
+            ShowHintMessage("Point the camera at the QR code on your viewer");
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var scanner = new AndroidJavaClass("com.Quantanaut.VIRTUE.viewer.ViewerScanner"))
+            {
+                scanner.CallStatic("scan", activity, new ScanCallback(this));
+            }
+        }
+        catch (System.Exception e)
+        {
+            scanning = false;
+            Debug.LogWarning("[VRMode] Couldn't start the viewer scan: " + e.Message);
+            ShowHintMessage("Couldn't open the code scanner");
+        }
+#else
+        ShowHintMessage("Scanning a viewer needs the Android app");
+#endif
+    }
+
+    private class ScanCallback : AndroidJavaProxy
+    {
+        private readonly VRModeController owner;
+        public ScanCallback(VRModeController owner) : base("com.Quantanaut.VIRTUE.viewer.ViewerScanner$Callback")
+        {
+            this.owner = owner;
+        }
+
+        // Called on an Android thread: hand over to Update.
+        public void onResult(string status, string value)
+        {
+            lock (owner.scanResults) owner.scanResults.Enqueue(new[] { status ?? "", value ?? "" });
+        }
+    }
+
+    private void OnScanResult(string status, string value)
+    {
+        scanning = false;
+        if (status == "cancelled")
+        {
+            ShowHintMessage("Scan cancelled");
+            return;
+        }
+        if (status == "network")
+        {
+            ShowHintMessage("Couldn't follow the viewer code's link (no internet?)");
+            return;
+        }
+        if (status != "ok")
+        {
+            Debug.LogWarning("[VRMode] Viewer scan failed: " + value);
+            ShowHintMessage("Scan failed");
+            return;
+        }
+
+        if (!CardboardViewerProfile.TryFromUrl(value, out CardboardViewerProfile viewer, out string error))
+        {
+            Debug.Log("[VRMode] Scanned code not used (" + error + "): " + value);
+            ShowHintMessage(error);
+            return;
+        }
+        ApplyViewer(viewer);
+        ShowHintMessage("Viewer set: " + viewer.Name);
+    }
+
+    // Lens settings to the warp; the lens spacing to the eye distance; saved.
+    private void ApplyViewer(CardboardViewerProfile viewer)
+    {
+        lensWarp.ApplyViewer(viewer);
+        lensStrength = 1f;
+
+        // Lens centres are inter_lens_distance apart, centred on the screen:
+        // leftCenterX = 0.25 - eyeSeparation = 0.5 - (IPD / 2) / screen width.
+        float screenWidthMeters = Screen.width / VRLensWarp.ScreenDpi.x * 0.0254f;
+        if (screenWidthMeters > 0.01f)
+            eyeSeparation = Mathf.Clamp(viewer.InterLens * 0.5f / screenWidthMeters - 0.25f, eyeSeparationMin, eyeSeparationMax);
+
+        SavedSettings.SetString(ViewerKey, viewer.ToSaved());
+        SavedSettings.CaptureAndSave();
+        Debug.Log($"[VRMode] Viewer {viewer.Name}: lens {viewer.ScreenToLens:0.000} m, IPD {viewer.InterLens:0.000} m, " +
+                  $"tray {viewer.TrayToLens:0.000} m ({viewer.VerticalAlignment}), k {string.Join(",", viewer.Distortion)}, " +
+                  $"fov {string.Join(",", viewer.FieldOfView)}; eye separation {eyeSeparation:0.000}");
+        if (vrModeActive && !monoMode) UpdateStereoLayout();
     }
 
     // Gyro mode's G button: stop or resume following the phone's motion. On
@@ -391,6 +652,7 @@ public class VRModeController : MonoBehaviour
         calibrationDotsTimer = 0f;
         calibrationDotLeft.gameObject.SetActive(active);
         calibrationDotRight.gameObject.SetActive(active);
+        UpdateVolumeHint();
     }
 
     // Volume-button shortcut for SetEyeSeparation.
@@ -471,6 +733,16 @@ public class VRModeController : MonoBehaviour
 
         float leftCenterX = 0.25f - eyeSeparation;
         float rightCenterX = 0.75f + eyeSeparation;
+
+        // With the lens correction, each eye's warped image is centred on its
+        // lens; the eye cameras render to textures, not screen viewports.
+        if (lensWarp != null && lensWarp.Active)
+        {
+            lensWarp.SetLayout(leftCenterX, rightCenterX, lensStrength);
+            SetDotCenterX(calibrationDotLeft, leftCenterX);
+            SetDotCenterX(calibrationDotRight, rightCenterX);
+            return;
+        }
 
         float leftMin = leftCenterX - halfSquare;
         float leftMax = leftCenterX + halfSquare;
@@ -588,16 +860,21 @@ public class VRModeController : MonoBehaviour
         {
             vrCamera.CopyFrom(mainCamera);
             vrCamera.gameObject.SetActive(true);
-            backgroundCamera.gameObject.SetActive(true);
+            // The lens correction's own camera clears the screen; without it
+            // (no free layer), the plain side-by-side squares need the
+            // background camera.
+            if (lensWarp != null) lensWarp.Begin(mainCamera, vrCamera);
+            backgroundCamera.gameObject.SetActive(lensWarp == null || !lensWarp.Active);
             UpdateStereoLayout();
         }
 
         navigationContainer.SetActive(false);
         vrOverlay.SetActive(true);
         if (calibrateButton != null) calibrateButton.gameObject.SetActive(!mono);
+        if (scanButton != null) scanButton.gameObject.SetActive(!mono);
         if (volumeHintText != null)
         {
-            volumeHintText.text = "Volume: move / calibrate";
+            UpdateVolumeHint();
             volumeHintText.gameObject.SetActive(!mono);
         }
         foreach (GyroDpad pad in new[] { dpad, strafePad })
@@ -661,6 +938,7 @@ public class VRModeController : MonoBehaviour
         moveVelocity = 0f;
         calibrationModeActive = false;
 
+        if (lensWarp != null) lensWarp.End();
         vrCamera.gameObject.SetActive(false);
         backgroundCamera.gameObject.SetActive(false);
         mainCamera.rect = new Rect(0f, 0f, 1f, 1f);
