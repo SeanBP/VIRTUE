@@ -135,7 +135,8 @@ public class VRModeController : MonoBehaviour
     private Text volumeHintText;
     private GyroDpad dpad;                       // gyro mode's on-screen d-pad (built in Start)
     private GyroDpad strafePad;                  // gyro mode's left d-pad: up/down/left/right moves
-    private Button gyroToggleButton;             // gyro mode's G button: phone motion on/off
+    private Button gyroToggleButton;             // G button (gyro and VR modes): phone motion on/off
+    private Vector2 resetButtonPosition;         // R's place; G is positioned from it
     private bool gyroFollow = true;
     private Quaternion frozenGyroRotation = Quaternion.identity;
     private Vector2 strafeVelocity = Vector2.zero;
@@ -222,13 +223,13 @@ public class VRModeController : MonoBehaviour
             strafePad = GyroDpad.Build(resetButton, reset.parent, true);
             strafePad.root.SetActive(false);
 
-            // G: in C's place above R (C is VR-only), toggles following the phone's motion.
+            // G toggles following the phone's motion. Gyro mode: in C's place above R
+            // (C is VR-only). VR mode: left of C (placed in EnterMode).
             gyroToggleButton = Instantiate(resetButton, reset.parent);
             gyroToggleButton.name = "Gyro Toggle Button";
             gyroToggleButton.onClick = new Button.ButtonClickedEvent();
             gyroToggleButton.onClick.AddListener(ToggleGyroFollow);
-            ((RectTransform)gyroToggleButton.transform).anchoredPosition =
-                ((RectTransform)reset).anchoredPosition + new Vector2(0f, 30f);
+            resetButtonPosition = ((RectTransform)reset).anchoredPosition;
             Text g = gyroToggleButton.GetComponentInChildren<Text>(true);
             if (g != null) g.text = "G";
             gyroToggleButton.gameObject.SetActive(false);
@@ -284,9 +285,9 @@ public class VRModeController : MonoBehaviour
             dpadYaw += turn * dpadTurnDegreesPerSecond * Time.deltaTime;
         }
 
-        if (monoMode && !gyroFollow)
+        if (!gyroFollow)
         {
-            // G toggled off: the view holds still; only the d-pads move it.
+            // G toggled off: the view holds still; only the d-pads (gyro mode) turn it.
             mainCamera.transform.rotation = Quaternion.AngleAxis(dpadYaw, Vector3.up) * frozenGyroRotation;
         }
         else if (SystemInfo.supportsGyroscope && Input.gyro.enabled && !IsZeroQuaternion(Input.gyro.attitude))
@@ -621,11 +622,11 @@ public class VRModeController : MonoBehaviour
         if (vrModeActive && !monoMode) UpdateStereoLayout();
     }
 
-    // Gyro mode's G button: stop or resume following the phone's motion. On
-    // resume the view carries on from where it was held, not where the phone points.
+    // The G button (gyro and VR modes): stop or resume following the phone's motion.
+    // On resume the view carries on from where it was held, not where the phone points.
     public void ToggleGyroFollow()
     {
-        if (!vrModeActive || !monoMode) return;
+        if (!vrModeActive) return;
         SetGyroFollow(!gyroFollow);
     }
 
@@ -894,7 +895,12 @@ public class VRModeController : MonoBehaviour
         }
         strafeVelocity = Vector2.zero;
         SetGyroFollowFlagOnly(true);
-        if (gyroToggleButton != null) gyroToggleButton.gameObject.SetActive(mono);
+        if (gyroToggleButton != null)
+        {
+            ((RectTransform)gyroToggleButton.transform).anchoredPosition =
+                resetButtonPosition + (mono ? new Vector2(0f, 30f) : new Vector2(-30f, 30f));
+            gyroToggleButton.gameObject.SetActive(true);
+        }
 
         hudWasActiveBeforeVR = pauseMenu.HUDActive;
         pauseMenu.SetHUDActive(false);
@@ -923,7 +929,7 @@ public class VRModeController : MonoBehaviour
         vrHeadPosition = entryHeadPosition;
         moveVelocity = 0f;
         strafeVelocity = Vector2.zero;
-        if (monoMode && !gyroFollow)
+        if (!gyroFollow)
         {
             frozenGyroRotation = lookRotation;
         }
