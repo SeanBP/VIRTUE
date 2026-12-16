@@ -11,8 +11,10 @@ namespace VirtueCore.Shared
     // don't change.
     public sealed class DataFolderPanel : MonoBehaviour
     {
-        // The row's height, in the menu's own units.
-        private const float RowHeight = 33f;
+        // In the menu's own units: the buttons as tall as the menu's other
+        // buttons, the path line above them, and the margin at the sides.
+        private const float ButtonHeight = 30f, LabelHeight = 14f, Bottom = 5f, Side = 7.5f;
+        private const float RowHeight = ButtonHeight + LabelHeight + 4f;
 
         private Text label;
         private Action changed;
@@ -58,34 +60,34 @@ namespace VirtueCore.Shared
             panel.changed = changed;
             panel.showError = showError;
 
-            // Positions from the menu's bottom-right corner: the label under
-            // the sliders on the left, the buttons under the right column
-            // (together as wide as its grid of buttons), as far above the
-            // menu's bottom edge as that grid is from its right edge.
-            const float y = 20f, h = 24f, labelH = 28f;
+            // From the menu's bottom-right corner: the three buttons side by
+            // side across the menu, like its grid of buttons, and the folder
+            // on one line above them.
+            float across = menu.rect.width - 2f * Side;
+            float w = across / 3f, y = Bottom + ButtonHeight / 2f;
             if (style != null)
             {
                 var go = new GameObject("Folder", typeof(RectTransform), typeof(Text));
-                Place(go, rowRect, -205f, y, LabelWidth, labelH);
+                Place(go, rowRect, -Side - across / 2f, Bottom + ButtonHeight + 2f + LabelHeight / 2f, across, LabelHeight);
                 Text text = go.GetComponent<Text>();
                 text.font = style.font;
                 text.fontStyle = FontStyle.Normal;
                 text.color = style.color;
-                text.alignment = TextAnchor.MiddleLeft;
-                // Two lines, never wrapped: the path is shortened to fit (UpdateLabel).
+                text.alignment = TextAnchor.MiddleCenter;
+                // One line, never wrapped: the path is shortened to fit (UpdateLabel).
                 text.horizontalOverflow = HorizontalWrapMode.Overflow;
                 text.verticalOverflow = VerticalWrapMode.Overflow;
                 text.resizeTextForBestFit = false;
-                text.fontSize = Mathf.Max(1, Mathf.Min(Mathf.RoundToInt(style.fontSize * 0.8f), Mathf.FloorToInt(labelH / 2.4f)));
+                text.fontSize = style.fontSize;
                 text.raycastTarget = false;
                 panel.label = text;
             }
 
             Text[] captions =
             {
-                panel.AddButton(template, rowRect, "Browse", -116.5f, y, h, panel.Browse),
-                panel.AddButton(template, rowRect, "Open", -72.5f, y, h, panel.Open),
-                panel.AddButton(template, rowRect, "Default", -28.5f, y, h, panel.UseDefault)
+                panel.AddButton(template, rowRect, "Browse", -Side - w * 2.5f, y, w, ButtonHeight, panel.Browse),
+                panel.AddButton(template, rowRect, "Open", -Side - w * 1.5f, y, w, ButtonHeight, panel.Open),
+                panel.AddButton(template, rowRect, "Default", -Side - w * 0.5f, y, w, ButtonHeight, panel.UseDefault)
             };
             SameFittingSize(captions);
 
@@ -107,14 +109,12 @@ namespace VirtueCore.Shared
             return rt;
         }
 
-        private const float ButtonWidth = 42f, LabelWidth = 124f;
-
-        private Text AddButton(Button template, RectTransform parent, string caption, float x, float y, float h, Action click)
+        private Text AddButton(Button template, RectTransform parent, string caption, float x, float y, float w, float h, Action click)
         {
             GameObject go = Instantiate(template.gameObject);
             go.name = caption;
             go.SetActive(true);
-            Place(go, parent, x, y, ButtonWidth, h);
+            Place(go, parent, x, y, w, h);
             Button button = go.GetComponent<Button>();
             button.onClick = new Button.ButtonClickedEvent();
             button.onClick.AddListener(() => click());
@@ -142,7 +142,7 @@ namespace VirtueCore.Shared
                 {
                     if (t == null) continue;
                     t.fontSize = size;
-                    float room = Mathf.Min(t.rectTransform.rect.width, ButtonWidth) - 6f;
+                    float room = t.rectTransform.rect.width - 6f;
                     if (t.preferredWidth > room) { fits = false; break; }
                 }
                 if (fits) break;
@@ -150,22 +150,18 @@ namespace VirtueCore.Shared
             foreach (Text t in captions) if (t != null) t.fontSize = size;
         }
 
-        // "Data folder:" and the path under it, shortened from the start
-        // ("…/Documents/VIRTUE") if it's wider than the label.
+        // "Data folder: " and the path, shortened from the start
+        // ("...Documents/VIRTUE") if the line is wider than the label.
         private void UpdateLabel()
         {
             if (label == null) return;
+            const string prefix = "Data folder: ";
             string path = UserDataFolder.Folder;
-            float room = label.rectTransform.rect.width > 1f ? label.rectTransform.rect.width : LabelWidth;
-            string shown = path;
-            label.text = shown;
-            for (int cut = 1; cut < path.Length && label.preferredWidth > room; cut++)
-            {
+            float room = label.rectTransform.rect.width;
+            label.text = prefix + path;
+            for (int cut = 1; cut < path.Length && room > 1f && label.preferredWidth > room; cut++)
                 // Three dots: the menu font may have no "…".
-                shown = "..." + path.Substring(cut);
-                label.text = shown;
-            }
-            label.text = "Data folder:\n" + shown;
+                label.text = prefix + "..." + path.Substring(cut);
         }
 
         private void Browse()

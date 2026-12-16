@@ -48,6 +48,8 @@ public class PauseMenu : MonoBehaviour
     private string pdfFileName = "VIRTUE_User_Guide_V4_0_0.pdf";
 
     private bool isMuted = false;
+    private const float MaxMoveSpeed = 20f;
+
     private float previousVolume = 0.05f;
 
     private TourMaker tourMaker;
@@ -75,32 +77,21 @@ public class PauseMenu : MonoBehaviour
         ErrorMessage.EnableClickToDismiss(errorText);
         VirtueCore.Shared.CreditsView.Attach(credits, "platformer");
 
-        // The settings menu's title sits in its own row along the top, across
-        // the menu: in the scene it shares the top row with the Volume slider,
-        // which runs into it. Everything else is anchored to the menu's
-        // bottom, so growing the menu upward leaves it where it is.
-        Transform settingsTitle = mainMenu.transform.Find("Menu Text");
-        if (settingsTitle is RectTransform titleRect)
-        {
-            const float titleRow = 30f;
-            RectTransform menuRect = mainMenu.GetComponent<RectTransform>();
-            menuRect.sizeDelta += new Vector2(0f, titleRow);
-            titleRect.anchorMin = new Vector2(0f, 1f);
-            titleRect.anchorMax = new Vector2(1f, 1f);
-            titleRect.pivot = new Vector2(0.5f, 1f);
-            titleRect.sizeDelta = new Vector2(0f, titleRow);
-            titleRect.anchoredPosition = new Vector2(0f, -4f);
-            Text titleText = settingsTitle.GetComponent<Text>();
-            if (titleText != null) titleText.alignment = TextAnchor.MiddleCenter;
-        }
         // The data folder row (Browse / Open / Default) along the bottom of
-        // the settings menu, its buttons made like the Credits button.
+        // the settings menu, its buttons made like the Credits button; then
+        // the rest of the menu laid out above it (SettingsMenuLayout).
         Transform creditsButton = mainMenu.transform.Find("Credits");
         DataFolderPanel.Install(mainMenu.GetComponent<RectTransform>(),
             creditsButton != null ? creditsButton.GetComponent<Button>() : mainMenu.GetComponentInChildren<Button>(true),
             RefreshFileLists,
             message => { if (errorText != null) errorText.text = message; });
+        VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>());
 
+        // The models are scaled-down complexes, not full-size sites, so the
+        // movement speed tops out lower than the scene's 100. Before the
+        // saved settings are restored, so a saved speed is clamped to it.
+        Slider speedSlider = mainMenu.transform.Find("Speed")?.GetComponent<Slider>();
+        if (speedSlider != null) speedSlider.maxValue = MaxMoveSpeed;
         RestoreSettings();
     }
 
