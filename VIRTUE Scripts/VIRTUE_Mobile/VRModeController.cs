@@ -207,7 +207,7 @@ public class VRModeController : MonoBehaviour
             Text label = calibrateButton.GetComponentInChildren<Text>(true);
             if (label != null) label.text = "C";
 
-            scanButton = BuildScanButton(resetButton, resetRect.anchoredPosition + new Vector2(0f, 60f));
+            scanButton = BuildScanButton(resetButton, resetRect.anchoredPosition + new Vector2(0f, 90f));
         }
         else
         {
@@ -223,8 +223,9 @@ public class VRModeController : MonoBehaviour
             strafePad = GyroDpad.Build(resetButton, reset.parent, true);
             strafePad.root.SetActive(false);
 
-            // G toggles following the phone's motion. Gyro mode: in C's place above R
-            // (C is VR-only). VR mode: left of C (placed in EnterMode).
+            // G toggles following the phone's motion, in the X/R/C column (placed in
+            // EnterMode). Gyro mode: in C's place above R (C is VR-only). VR mode: above
+            // C, below the scan-viewer button at the top.
             gyroToggleButton = Instantiate(resetButton, reset.parent);
             gyroToggleButton.name = "Gyro Toggle Button";
             gyroToggleButton.onClick = new Button.ButtonClickedEvent();
@@ -898,7 +899,7 @@ public class VRModeController : MonoBehaviour
         if (gyroToggleButton != null)
         {
             ((RectTransform)gyroToggleButton.transform).anchoredPosition =
-                resetButtonPosition + (mono ? new Vector2(0f, 30f) : new Vector2(-30f, 30f));
+                resetButtonPosition + new Vector2(0f, mono ? 30f : 60f);
             gyroToggleButton.gameObject.SetActive(true);
         }
 
