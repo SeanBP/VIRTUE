@@ -97,6 +97,8 @@ public class ComponentMaker : MonoBehaviour
         {
             Permission.RequestUserPermission(Permission.ExternalStorageRead);
         }
+        // Event objects stay hidden behind the figures (EventMaterials).
+        VirtueCore.Shared.EventMaterials.AddOccluders(figures);
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);

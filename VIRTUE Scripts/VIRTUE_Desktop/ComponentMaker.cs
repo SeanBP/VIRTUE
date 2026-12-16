@@ -103,6 +103,8 @@ public class ComponentMaker : MonoBehaviour
     {
         eventLoader = FindAnyObjectByType<EventLoader>();
 
+        // Event objects stay hidden behind the figures (EventMaterials).
+        VirtueCore.Shared.EventMaterials.AddOccluders(figures);
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);

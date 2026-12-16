@@ -39,12 +39,15 @@ namespace VirtueCore.Shared
         public const int EventQueue = 3500;              // see-through event objects
 
         // Events draw depth-tested among themselves (EventMaterials): first
-        // a depth reset, then solid event objects (writing depth), then the
-        // see-through ones. Both the queues and the sorting orders keep that
-        // order, whichever Unity weighs first.
-        public const int EventDepthResetQueue = 3498;
+        // a depth reset, then the depth of the things that should still hide
+        // events (the human figures), then solid event objects (writing
+        // depth), then the see-through ones. Both the queues and the sorting
+        // orders keep that order, whichever Unity weighs first.
+        public const int EventDepthResetQueue = 3497;
+        public const int EventOccluderQueue = 3498;
         public const int EventOpaqueQueue = 3499;
         public const int EventDepthResetSortingOrder = 0;
+        public const int EventOccluderSortingOrder = 0;
         public const int EventOpaqueSortingOrder = 0;
 
         public static int DetectorQueue(int requested)

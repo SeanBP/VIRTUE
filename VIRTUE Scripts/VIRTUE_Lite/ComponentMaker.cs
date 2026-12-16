@@ -105,6 +105,8 @@ public class ComponentMaker : MonoBehaviour
         if (sceneModels != null)
             WorldOrigin.Register(sceneModels.transform, WorldOrigin.ToWorld(sceneModels.transform.position));
 
+        // Event objects stay hidden behind the figures (EventMaterials).
+        VirtueCore.Shared.EventMaterials.AddOccluders(figures);
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);

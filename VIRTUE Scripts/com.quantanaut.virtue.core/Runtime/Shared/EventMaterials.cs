@@ -13,6 +13,8 @@ namespace VirtueCore.Shared
     //     model wrote (FBX models loaded with TriLib can write depth) can hide
     //     an event object -- except while a solid scene model is shown
     //     (ModelsHideEvents), which hides events like the solid object it is.
+    //  2b. The human figures (AddOccluders) write their depth again, so
+    //     they still hide the event objects behind them.
     //  3. Solid event objects (alpha >= OpaqueAlpha) draw next, writing depth.
     //     Their order doesn't matter: the depth buffer keeps the nearest.
     //  4. See-through event objects draw last, in RenderOrder's fixed order,
@@ -29,7 +31,8 @@ namespace VirtueCore.Shared
 
         public static bool IsOpaque(Color color) => color.a >= OpaqueAlpha;
 
-        private static Shader diffuse, line, depthReset;
+        private static Shader diffuse, line, depthReset, depthOnly;
+        private static Material occluderMaterial;
         private static bool loaded;
         private static bool modelsHideEvents;
 
@@ -58,8 +61,57 @@ namespace VirtueCore.Shared
             diffuse = Resources.Load<Shader>("VirtueShaders/EventDiffuse");
             line = Resources.Load<Shader>("VirtueShaders/EventLine");
             depthReset = Resources.Load<Shader>("VirtueShaders/DepthReset");
+            depthOnly = Resources.Load<Shader>("VirtueShaders/DepthOnly");
             if (diffuse == null || line == null || depthReset == null)
                 Debug.LogWarning("[EventMaterials] Event shaders not found; events draw without depth.");
+        }
+
+        // Step 2b: every mesh under `root` (the human figures) gets a child
+        // that draws the same mesh again just after the depth reset, writing
+        // only depth, so event objects behind it are hidden as by a solid
+        // object. The children go with their meshes: hiding `root` hides
+        // them too. Safe to call more than once.
+        public static void AddOccluders(GameObject root)
+        {
+            if (root == null) return;
+            Load();
+            if (depthOnly == null) return;
+            if (occluderMaterial == null)
+                occluderMaterial = new Material(depthOnly)
+                {
+                    name = "Event Occluder",
+                    renderQueue = RenderOrder.EventOccluderQueue,
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+
+            foreach (Renderer source in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (source.name == "Event Occluder" || source.transform.Find("Event Occluder") != null) continue;
+                Mesh mesh = null;
+                if (source is SkinnedMeshRenderer skinned)
+                {
+                    // The pose it's in now; the figures don't move.
+                    mesh = new Mesh { name = skinned.name + " (occluder)" };
+                    skinned.BakeMesh(mesh);   // in its own space; the child takes its transform
+                }
+                else if (source is MeshRenderer && source.TryGetComponent(out MeshFilter filter))
+                    mesh = filter.sharedMesh;
+                if (mesh == null) continue;
+
+                var go = new GameObject("Event Occluder", typeof(MeshFilter), typeof(MeshRenderer));
+                go.layer = source.gameObject.layer;
+                go.transform.SetParent(source.transform, false);
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.GetComponent<MeshRenderer>();
+                var materials = new Material[Mathf.Max(1, mesh.subMeshCount)];
+                for (int i = 0; i < materials.Length; i++) materials[i] = occluderMaterial;
+                renderer.sharedMaterials = materials;
+                renderer.sortingOrder = RenderOrder.EventOccluderSortingOrder;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+                renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            }
         }
 
         // A new event material in the given colour.
