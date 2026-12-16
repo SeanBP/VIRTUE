@@ -13,8 +13,12 @@ namespace VirtueCore.Shared
     {
         // In the menu's own units: the buttons as tall as the menu's other
         // buttons, the path line above them, and the margin at the sides.
+        // The row is two of the menu's 30-unit rows (the navigation menu's
+        // too), so the grid above stays on the navigation menu's rows: the
+        // buttons, then the path along the bottom of the next row (the top of
+        // that row is left for the version, SettingsMenuLayout).
         private const float ButtonHeight = 30f, LabelHeight = 14f, Bottom = 5f, Side = 7.5f;
-        private const float RowHeight = ButtonHeight + LabelHeight + 4f;
+        public const float RowHeight = 2f * ButtonHeight;
 
         private Text label;
         private Action changed;
@@ -23,7 +27,7 @@ namespace VirtueCore.Shared
 
         // Adds the row along the bottom of `menu`, a panel laid out from its
         // bottom-right corner (as the Desktop and Lite settings menus are):
-        // the menu grows upward by a row and what's anchored to its bottom
+        // the menu grows upward by two rows and what's anchored to its bottom
         // moves up with it. The buttons are copies of `template`; the label
         // takes the style of the menu's "Version" text (or another text
         // directly in it). `changed` runs after the folder changes, and
@@ -68,7 +72,7 @@ namespace VirtueCore.Shared
             if (style != null)
             {
                 var go = new GameObject("Folder", typeof(RectTransform), typeof(Text));
-                Place(go, rowRect, -Side - across / 2f, Bottom + ButtonHeight + 2f + LabelHeight / 2f, across, LabelHeight);
+                Place(go, rowRect, -Side - across / 2f, Bottom + ButtonHeight + 1f + LabelHeight / 2f, across, LabelHeight);
                 Text text = go.GetComponent<Text>();
                 text.font = style.font;
                 text.fontStyle = FontStyle.Normal;

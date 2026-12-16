@@ -7,21 +7,23 @@ namespace VirtueCore.Shared
     // Lays out the Desktop and Lite settings menus at run time (the scenes
     // stay as they are). The menu is anchored at its bottom-right corner and
     // so are its controls. From the bottom up:
-    //   - the data-folder row (DataFolderPanel, installed first);
+    //   - the data-folder row (DataFolderPanel, installed first): its
+    //     buttons, then the folder with the version just above it;
     //   - the scene's grid of buttons on the right (Manual/Reset,
     //     Controls/Credits, fullscreen), and on the left the sliders, sharing
     //     the grid's height between them, each with its caption under it;
-    //   - the version, centred under the title;
     //   - the title, across the top.
-    // Given a height (the navigation menu's), the menu is made that tall, or
-    // as close as its contents allow.
+    // Given the navigation menu beside it, the menu is made exactly as tall
+    // and moved level with it, so its edges and its rows of buttons line up
+    // with the navigation menu's (both use 30-unit rows).
     public static class SettingsMenuLayout
     {
-        private const float Margin = 7.5f, Gap = 3f, VersionRow = 16f, TitleRow = 30f;
+        private const float Margin = 7.5f, VersionRow = 16f, TitleRow = 30f, TopMargin = 2f;
 
-        public static void Arrange(RectTransform menu, float height = 0f)
+        // Returns how far the menu was moved up (to save with its position).
+        public static float Arrange(RectTransform menu, RectTransform matchTo = null)
         {
-            if (menu == null) return;
+            if (menu == null) return 0f;
 
             float bottom = float.MaxValue, top = float.MinValue, gridLeft = 0f;
             var sliders = new List<Slider>();
@@ -35,7 +37,7 @@ namespace VirtueCore.Shared
                 top = Mathf.Max(top, y + h / 2f);
                 gridLeft = Mathf.Min(gridLeft, child.anchoredPosition.x - child.sizeDelta.x / 2f);
             }
-            if (bottom > top) return;   // no grid of buttons: not the menu this expects
+            if (bottom > top) return 0f;   // no grid of buttons: not the menu this expects
 
             // The sliders, top to bottom as in the scene, in the column left
             // of the grid.
@@ -47,16 +49,36 @@ namespace VirtueCore.Shared
             for (int i = 0; i < sliders.Count; i++)
                 PlaceSlider(sliders[i], columnX, top - i * block, block);
 
-            // Title and version at the top of the menu, which is `height` tall
-            // if given (to match the navigation menu beside it; the gap above
-            // the grid takes up the difference), otherwise just tall enough.
-            bool hasVersion = menu.Find("Version") != null;
-            float natural = top + Gap + (hasVersion ? VersionRow : 0f) + TitleRow + 2f;
-            float menuHeight = height > 0f ? Mathf.Max(height, natural - Gap) : natural;
-            float titleBottom = menuHeight - 2f - TitleRow;
-            Stretch(menu.Find("Version"), titleBottom - VersionRow / 2f, VersionRow);
-            Stretch(menu.Find("Menu Text"), titleBottom + TitleRow / 2f, TitleRow);
+            // The version just under the grid (the top of the data-folder
+            // row's second row), the title in the space above the grid.
+            Stretch(menu.Find("Version"), bottom - VersionRow / 2f, VersionRow);
+
+            float menuHeight = top + TitleRow + TopMargin;
+            Transform parent = menu.parent;
+            float matchBottom = 0f;
+            if (matchTo != null && parent != null)
+            {
+                var corners = new Vector3[4];
+                matchTo.GetWorldCorners(corners);
+                matchBottom = parent.InverseTransformPoint(corners[0]).y;
+                float matchTop = parent.InverseTransformPoint(corners[1]).y;
+                menuHeight = (matchTop - matchBottom) / menu.localScale.y;
+            }
+            float titleHeight = Mathf.Min(TitleRow, menuHeight - top);
+            Stretch(menu.Find("Menu Text"), (top + menuHeight) / 2f, titleHeight);
             menu.sizeDelta = new Vector2(menu.sizeDelta.x, menuHeight);
+
+            // Level with the navigation menu: move the menu so its bottom
+            // edge is on the navigation menu's (then the tops match too).
+            if (matchTo != null && parent != null)
+            {
+                var corners = new Vector3[4];
+                menu.GetWorldCorners(corners);
+                float shift = matchBottom - parent.InverseTransformPoint(corners[0]).y;
+                menu.anchoredPosition += new Vector2(0f, shift);
+                return shift;
+            }
+            return 0f;
         }
 
         // A slider and its caption in a block `height` tall whose top is at

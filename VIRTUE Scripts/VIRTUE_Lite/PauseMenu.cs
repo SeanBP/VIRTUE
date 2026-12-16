@@ -85,8 +85,10 @@ public class PauseMenu : MonoBehaviour
             creditsButton != null ? creditsButton.GetComponent<Button>() : mainMenu.GetComponentInChildren<Button>(true),
             RefreshFileLists,
             message => { if (errorText != null) errorText.text = message; });
-        VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
-            navigationMenu.GetComponent<RectTransform>().rect.height);
+        // Level with the navigation menu; the slide-in position moves with it.
+        float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>());
+        initialMenuPositions[mainMenu] += new Vector3(0f, settingsShift, 0f);
 
         // The models are scaled-down complexes, not full-size sites, so the
         // movement speed tops out lower than the scene's 100. Before the
