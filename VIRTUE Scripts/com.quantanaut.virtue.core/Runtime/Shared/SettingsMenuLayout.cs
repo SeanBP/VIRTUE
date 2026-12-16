@@ -13,11 +13,13 @@ namespace VirtueCore.Shared
     //     the grid's height between them, each with its caption under it;
     //   - the version, centred under the title;
     //   - the title, across the top.
+    // Given a height (the navigation menu's), the menu is made that tall, or
+    // as close as its contents allow.
     public static class SettingsMenuLayout
     {
         private const float Margin = 7.5f, Gap = 3f, VersionRow = 16f, TitleRow = 30f;
 
-        public static void Arrange(RectTransform menu)
+        public static void Arrange(RectTransform menu, float height = 0f)
         {
             if (menu == null) return;
 
@@ -45,10 +47,16 @@ namespace VirtueCore.Shared
             for (int i = 0; i < sliders.Count; i++)
                 PlaceSlider(sliders[i], columnX, top - i * block, block);
 
-            Text version = Stretch(menu.Find("Version"), top + Gap + VersionRow / 2f, VersionRow);
-            float titleBottom = top + Gap + (version != null ? VersionRow : 0f);
+            // Title and version at the top of the menu, which is `height` tall
+            // if given (to match the navigation menu beside it; the gap above
+            // the grid takes up the difference), otherwise just tall enough.
+            bool hasVersion = menu.Find("Version") != null;
+            float natural = top + Gap + (hasVersion ? VersionRow : 0f) + TitleRow + 2f;
+            float menuHeight = height > 0f ? Mathf.Max(height, natural - Gap) : natural;
+            float titleBottom = menuHeight - 2f - TitleRow;
+            Stretch(menu.Find("Version"), titleBottom - VersionRow / 2f, VersionRow);
             Stretch(menu.Find("Menu Text"), titleBottom + TitleRow / 2f, TitleRow);
-            menu.sizeDelta = new Vector2(menu.sizeDelta.x, titleBottom + TitleRow + 2f);
+            menu.sizeDelta = new Vector2(menu.sizeDelta.x, menuHeight);
         }
 
         // A slider and its caption in a block `height` tall whose top is at
