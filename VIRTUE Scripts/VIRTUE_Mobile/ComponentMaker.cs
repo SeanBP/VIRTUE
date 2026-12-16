@@ -937,18 +937,9 @@ public class ComponentMaker : MonoBehaviour
                 string unit = componentListWrapper.header.length_unit;
                 detectorText.text = LegacyField.Resolve(componentListWrapper.header.title, componentListWrapper.header.detector);
 
-                if (string.Equals(unit, "m"))
-                {
-                    scale = 1.0f;
-                }
-                else if (string.Equals(unit, "cm"))
-                {
-                    scale = 0.01f;
-                }
-                else if (string.Equals(unit, "mm"))
-                {
-                    scale = 0.001f;
-                }
+                // An unrecognized unit leaves scale as the previous model set it.
+                if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(unit, out double metresPerUnit))
+                    scale = (float)metresPerUnit;
                 scale = scale * componentListWrapper.header.scale;
 
                 if (chaseCompanion && !string.IsNullOrEmpty(componentListWrapper.header.event_file) && eventLoader != null)

@@ -80,7 +80,9 @@ namespace VirtueCore.Shared
         public static bool IsHiddenJson(string json)
         {
             string header = ExtractHeaderObject(json);
-            if (header == null) return false;
+            // A header longer than what was read (tour models carry large
+            // "defaults"): look for the flag among the header's own keys.
+            if (header == null) return ScanPartialHeader(json);
 
             try
             {
@@ -101,24 +103,75 @@ namespace VirtueCore.Shared
             }
         }
 
-        // Returns the text of the top-level "header": { ... } object, or
-        // null if it isn't found complete in `json`.
-        private static string ExtractHeaderObject(string json)
+        // Index of the '{' opening the top-level "header" object, or -1.
+        private static int HeaderStart(string json)
         {
-            if (string.IsNullOrEmpty(json)) return null;
+            if (string.IsNullOrEmpty(json)) return -1;
 
             int key = json.IndexOf("\"header\"", StringComparison.Ordinal);
-            if (key < 0) return null;
+            if (key < 0) return -1;
 
             int start = json.IndexOf('{', key + 8);
-            if (start < 0) return null;
+            if (start < 0) return -1;
 
             // Only whitespace and the ':' may sit between the key and '{'.
             for (int i = key + 8; i < start; i++)
             {
                 char c = json[i];
-                if (c != ':' && !char.IsWhiteSpace(c)) return null;
+                if (c != ':' && !char.IsWhiteSpace(c)) return -1;
             }
+            return start;
+        }
+
+        // The "hidden" flag from a header that's cut off: walks the header's
+        // text, and at its own level (not inside nested objects or arrays)
+        // reads the value after a "hidden" key. False if not reached.
+        private static bool ScanPartialHeader(string json)
+        {
+            int start = HeaderStart(json);
+            if (start < 0) return false;
+
+            int depth = 0;
+            for (int i = start; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (c == '"')
+                {
+                    int end = i + 1;
+                    while (end < json.Length && json[end] != '"')
+                        end += json[end] == '\\' ? 2 : 1;
+                    if (end >= json.Length) return false;
+
+                    if (depth == 1 && end - i - 1 == 6 && string.CompareOrdinal(json, i + 1, "hidden", 0, 6) == 0)
+                    {
+                        int v = end + 1;
+                        while (v < json.Length && char.IsWhiteSpace(json[v])) v++;
+                        if (v < json.Length && json[v] == ':')   // a key, not a value
+                        {
+                            v++;
+                            while (v < json.Length && char.IsWhiteSpace(json[v])) v++;
+                            return string.CompareOrdinal(json, v, "true", 0, 4) == 0 ||
+                                   string.CompareOrdinal(json, v, "\"true\"", 0, 6) == 0;
+                        }
+                    }
+                    i = end;
+                }
+                else if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']')
+                {
+                    depth--;
+                    if (depth == 0) return false;
+                }
+            }
+            return false;
+        }
+
+        // Returns the text of the top-level "header": { ... } object, or
+        // null if it isn't found complete in `json`.
+        private static string ExtractHeaderObject(string json)
+        {
+            int start = HeaderStart(json);
+            if (start < 0) return null;
 
             int depth = 0;
             bool inString = false;

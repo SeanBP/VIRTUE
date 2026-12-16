@@ -78,7 +78,10 @@ TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
 TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
 FORMAT = "4.0.0"                   # the only file format VIRTUE (and this preview) reads
-LENGTH_M = {"um": 1e-6, "µm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3}
+LENGTH_M = {"um": 1e-6, "µm": 1e-6, "μm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
+            # large systems (a solar system in au, ...); with a small header scale
+            "au": 1.495978707e11, "ly": 9.4607304725808e15, "pc": 3.0856775814913673e16,
+            "kpc": 3.0856775814913673e19, "mpc": 3.0856775814913673e22}
 
 # Tour text box (Canvas/TourTextContainer), in reference-canvas units (800 x 600, CanvasScaler "shrink"),
 # origin at the bottom left of the screen: panel rectangle, title and body text rectangles.

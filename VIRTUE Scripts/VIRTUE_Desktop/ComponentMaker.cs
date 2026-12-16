@@ -779,21 +779,11 @@ public class ComponentMaker : MonoBehaviour
                     string modelTitle = LegacyField.Resolve(componentListWrapper.header.title, componentListWrapper.header.detector);
                     detectorText.text = modelTitle;
 
-                    // NOTE: no default case, intentionally -- an unrecognized
-                    // length_unit leaves scale at whatever the previously
-                    // loaded model set it to, rather than resetting to 1.0.
-                    switch (componentListWrapper.header.length_unit)
-                    {
-                        case "m":
-                            scale = 1.0f;
-                            break;
-                        case "cm":
-                            scale = 0.01f;
-                            break;
-                        case "mm":
-                            scale = 0.001f;
-                            break;
-                    }
+                    // An unrecognized length_unit leaves scale at whatever the
+                    // previously loaded model set it to, rather than resetting
+                    // to 1.0 (EventHeaderMath lists the units).
+                    if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(componentListWrapper.header.length_unit, out double metresPerUnit))
+                        scale = (float)metresPerUnit;
 
                     scale *= componentListWrapper.header.scale;
 

@@ -853,6 +853,8 @@ public class EventLoader : MonoBehaviour
 
         energy_unit = eventDataWrapper.header.energy_unit;
         timeUnit = eventDataWrapper.header.time_unit;
+        // The clock stays on one line, however long its unit's readings.
+        VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, Mathf.Max(eventDataWrapper.header.time_before, eventDataWrapper.header.time_after)));
         showTime = eventDataWrapper.header.show_time;
         nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
         UpdateTimeUnitLabels();
@@ -1076,14 +1078,15 @@ public class EventLoader : MonoBehaviour
                         if ((activeCoroutines == 0) && (elapsedTime > timeBeforeCollision + timeAfterCollision) &&
                             Time.time - start_time >= EventHeaderMath.MinLoopSeconds)
                         {
-                            StartCoroutine(ClearHitsCoroutine(iEvt));
+                            // Round to the same event (a one-event file): start
+                            // it again in place, without the clear that takes
+                            // frames and blanks the screen (RestartEventInPlace).
+                            int nextEvt = (iEvt + 1) % hitObjects.Length;
+                            if (nextEvt == iEvt) RestartEventInPlace(iEvt);
+                            else StartCoroutine(ClearHitsCoroutine(iEvt));
                             start_time = Time.time;
                             elapsedTime = (Time.time - start_time) * speed / c;
-                            iEvt++;
-                            if (iEvt == hitObjects.Length)
-                            {
-                                iEvt = 0;
-                            }
+                            iEvt = nextEvt;
                         }
                     }
 
@@ -1369,5 +1372,17 @@ public class EventLoader : MonoBehaviour
 
         clearingiEvt = ievt;
         activeCoroutines--;
+    }
+
+    // The loop going round to the same event: its objects hidden and its
+    // clock started again within this frame, so the frame shows the event at
+    // its start rather than nothing. Particles are placed afresh from the
+    // clock each frame, so they need no hiding.
+    private void RestartEventInPlace(int ievt)
+    {
+        SyncPlayback(ievt);
+        playback.Restart(ievt);
+        int next = 0;
+        playback.HideSome(ievt, ref next, playback.Count(ievt));
     }
 }

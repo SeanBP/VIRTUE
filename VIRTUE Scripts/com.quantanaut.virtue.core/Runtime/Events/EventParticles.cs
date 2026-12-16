@@ -221,10 +221,22 @@ namespace VirtueCore.Events
             return look.renderers[look.used++];
         }
 
+#if VIRTUE_DEV
+        private static readonly float FrozenTime =
+            float.TryParse(Environment.GetEnvironmentVariable("VIRTUE_FREEZE_EVENT_T"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float frozen)
+                ? frozen : float.NaN;
+#endif
+
         // Shows the header's and event eventIndex's particles at event time t
         // (in the file's time unit after the collision; negative before it).
         public void Animate(int eventIndex, float t)
         {
+#if VIRTUE_DEV
+            // Development builds: VIRTUE_FREEZE_EVENT_T holds every particle
+            // at that event time (frame-for-frame comparisons of builds).
+            if (!float.IsNaN(FrozenTime)) t = FrozenTime;
+#endif
             EventClock.Now = t;   // for VanishAt
             foreach (Look look in looks) look.used = 0;
             Place(header, t);

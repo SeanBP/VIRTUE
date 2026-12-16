@@ -5,15 +5,36 @@ namespace VirtueCore.Events
 {
     public static class EventHeaderMath
     {
+        // Metres per length unit, for events, models and tours. Case doesn't
+        // matter ("Mpc" or "mpc"). Large units are for scenes far bigger than
+        // a detector (a solar system in au, say); give the file a small
+        // header scale too, so it's shown at a size that can be explored.
+        // Returns false (and 1) for an unknown unit.
+        public static bool TryLengthUnitToMetres(string unit, out double metres)
+        {
+            switch ((unit ?? "").Trim().ToLowerInvariant())
+            {
+                case "um":
+                case "µm":
+                case "μm": metres = 1e-6; return true;
+                case "mm": metres = 1e-3; return true;
+                case "cm": metres = 1e-2; return true;
+                case "m": metres = 1.0; return true;
+                case "km": metres = 1e3; return true;
+                case "au": metres = 1.495978707e11; return true;
+                case "ly": metres = 9.4607304725808e15; return true;
+                case "pc": metres = 3.0856775814913673e16; return true;
+                case "kpc": metres = 3.0856775814913673e19; return true;
+                case "mpc": metres = 3.0856775814913673e22; return true;
+                default: metres = 1.0; return false;
+            }
+        }
+
+        // Metres per length unit; 1 (metres) for an unknown one.
         public static float LengthUnitToScale(string unit)
         {
-            return unit switch
-            {
-                "m" => 1.0f,
-                "cm" => 0.01f,
-                "mm" => 0.001f,
-                _ => 1.0f,
-            };
+            TryLengthUnitToMetres(unit, out double metres);
+            return (float)metres;
         }
 
         public static double EnergyUnitToScale(string unit)
@@ -71,6 +92,10 @@ namespace VirtueCore.Events
                 case "day": nsPerUnit = 86400e9; return true;
                 case "yr":
                 case "y": nsPerUnit = 365.25 * 86400e9; return true;
+                // Astronomical spans (star clusters, galaxies).
+                case "kyr": nsPerUnit = 365.25 * 86400e12; return true;
+                case "Myr": nsPerUnit = 365.25 * 86400e15; return true;
+                case "Gyr": nsPerUnit = 365.25 * 86400e18; return true;
                 default: nsPerUnit = 1.0; return false;
             }
         }
