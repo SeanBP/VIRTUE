@@ -94,3 +94,8 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>IceCube:</b> real data, IceCube open data, runs 121585 and 122252 (2013)
 > <b>NOvA:</b> real data digitised from NOvA's public event displays (nova-nusoft.fnal.gov/public, news.fnal.gov)
 > <b>OPERA:</b> real data, CERN Open Data, doi:10.7483/OPENDATA.OPERA.*
+# Space
+## Events
+> <b>Milky Way:</b> simplified model
+> <b>Milky Way + Andromeda:</b> simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9
+> <b>Cygnus X-1, Cygnus X-1 System:</b> simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
