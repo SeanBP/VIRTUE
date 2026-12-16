@@ -55,10 +55,19 @@ public static class ResourceFolders
         }
     }
 
-    // The dropdown label for a file: just its name. Mobile leaves the
-    // folder out so names fit the narrow dropdown fields at a readable size;
-    // the folder still orders the list (SortKey).
-    public static string DisplayName(string category, string name) => name;
+    // The dropdown label for a file: its innermost folder (the facility,
+    // e.g. "LHC/ATLAS", "EIC/ePIC", "DESY/H1") and its name. Mobile leaves
+    // the lab out ("CERN/LHC/ATLAS" on desktop) so names fit the narrow
+    // dropdown fields at a readable size; the full path still orders the
+    // list (SortKey).
+    public static string DisplayName(string category, string name)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrEmpty(name) || !folders.TryGetValue(category + "/" + name, out string folder))
+            return name;
+        int slash = folder.LastIndexOf('/');
+        return (slash >= 0 ? folder.Substring(slash + 1) : folder) + "/" + name;
+    }
 
     // The file's folder path, "CERN/ATLAS" if it's in a subfolder, otherwise
     // just its name -- what the desktop editions show, used here to keep the

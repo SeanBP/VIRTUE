@@ -6,8 +6,8 @@ using UnityEngine.SceneManagement;
 // (caption) and each name in the open list (item template) stay on one line
 // and shrink to fit their field if they must, down to MinScale of the scene's
 // font size; a name still too long after that ends in an ellipsis. Labels are
-// file names without folders (ResourceFolders.DisplayName), so most fit at
-// full size. Done in code at startup so the scenes don't need editing.
+// "facility/name" without the lab (ResourceFolders.DisplayName), so most fit
+// at full size. Done in code at startup so the scenes don't need editing.
 public static class DropdownTextFit
 {
     private const float MinScale = 0.5f;
