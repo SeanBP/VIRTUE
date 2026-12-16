@@ -79,6 +79,7 @@ public class PauseMenu : MonoBehaviour
         GameIsPaused = false;
 
         ErrorMessage.EnableClickToDismiss(errorText);
+        VirtueCore.Shared.CreditsView.Attach(credits);
 
         RestoreSettings();
     }
@@ -191,8 +192,16 @@ public class PauseMenu : MonoBehaviour
     void Update()
     {
         // Android's back button arrives as KeyCode.Escape.
-        if (Input.GetKeyDown(KeyCode.Escape))
-            ErrorMessage.TryDismiss(errorText);
+        if (Input.GetKeyDown(KeyCode.Escape) && !ErrorMessage.TryDismiss(errorText))
+            VirtueCore.Shared.CreditsView.TryClose(credits);
+
+        // Swipes on the credits scroll them; they don't pause or resume.
+        if (VirtueCore.Shared.CreditsView.IsOpen)
+        {
+            isSwiping = false;
+            hudTapCandidate = false;
+            return;
+        }
 
         HandleHudCornerTap();
 

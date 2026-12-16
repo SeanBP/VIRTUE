@@ -1,0 +1,415 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace VirtueCore.Shared
+{
+    // The credits, as a scrollable panel over everything else: the logos
+    // along the top, then the full credits (acknowledgments, music and the
+    // data sources) from Resources/VirtueCredits/Credits.txt.
+    //
+    // Built at runtime from the scene's "Credit Display" object, so the
+    // scenes stay as they are: Attach moves that object onto its own overlay
+    // canvas, takes the logo sprites from its images and replaces the rest.
+    // The PauseMenu's Credits() still shows and hides the same object; the
+    // panel's Close button, a click outside it, or Escape (Android's back
+    // button, through the PauseMenu's TryClose) hide it too.
+    //
+    // Credits.txt markup, one block per line: "# " a section heading, "## "
+    // an entry, "> " a line under an entry, anything else a paragraph;
+    // Unity rich text allowed; "?tag " in front of a line shows it only for
+    // that tag (see Attach). The user guide's Acknowledgments, Music and
+    // Data Sources sections are made from this file (untagged lines only).
+    public sealed class CreditsView : MonoBehaviour
+    {
+        private const string Resource = "VirtueCredits/Credits";
+
+        // The canvas is 720 units tall on every screen; the panel is at most
+        // this wide, so lines stay readable on wide screens.
+        private const float CanvasHeight = 720f;
+        private const float MaxPanelWidth = 1120f;
+        private const float Margin = 28f;
+
+        // Logo order along the top, by the scene's image names (others after).
+        private static readonly string[] LogoOrder = { "Riverside", "UCOP", "Cali", "Cal EIC", "ePIC" };
+
+        private static readonly Color Accent = new Color(0.55f, 0.8f, 1f, 1f);
+        private static readonly Color Body = new Color(0.88f, 0.9f, 0.93f, 1f);
+
+        private RectTransform canvasRect, panel;
+        private ScrollRect scroll;
+        private float lastWidth = -1f;
+        private readonly List<(LayoutElement element, Vector2 size)> logoSizes = new List<(LayoutElement, Vector2)>();
+        private float logoInsets;
+
+        // Turns the scene's credits object into the panel. Safe to call more
+        // than once. A Credits.txt line starting "?tag " shows only when
+        // `tags` includes that tag (e.g. "platformer" for Desktop and Lite).
+        public static void Attach(GameObject credits, params string[] tags)
+        {
+            if (credits == null || credits.GetComponent<CreditsView>() != null) return;
+
+            // What to keep from the old panel: its font and its logo sprites.
+            Font font = null;
+            foreach (Text t in credits.GetComponentsInChildren<Text>(true))
+                if (t.font != null) { font = t.font; break; }
+            if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var logos = new List<(string name, Sprite sprite)>();
+            foreach (Image im in credits.GetComponentsInChildren<Image>(true))
+                if (im.sprite != null && im.gameObject != credits && im.name != "Background")
+                    logos.Add((im.name, im.sprite));
+            logos.Sort((a, b) => Rank(a.name).CompareTo(Rank(b.name)));
+
+            bool wasActive = credits.activeSelf;
+            credits.SetActive(false);
+            for (int i = credits.transform.childCount - 1; i >= 0; i--)
+                Destroy(credits.transform.GetChild(i).gameObject);
+            foreach (Graphic g in credits.GetComponents<Graphic>()) Destroy(g);
+
+            // Its own overlay canvas, above the menus.
+            var root = new GameObject("Credits Canvas", typeof(RectTransform));
+            Canvas canvas = root.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 500;
+            CanvasScaler scaler = root.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 1f;
+            root.AddComponent<GraphicRaycaster>();
+
+            credits.transform.SetParent(root.transform, false);
+            var rt = (RectTransform)credits.transform;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = Vector2.zero;
+            rt.localScale = Vector3.one;
+            rt.localRotation = Quaternion.identity;
+
+            CreditsView view = credits.AddComponent<CreditsView>();
+            view.canvasRect = (RectTransform)root.transform;
+            view.Build(font, logos, tags ?? new string[0]);
+            credits.SetActive(wasActive);
+        }
+
+        private static int Rank(string name)
+        {
+            int i = System.Array.IndexOf(LogoOrder, name);
+            return i < 0 ? LogoOrder.Length : i;
+        }
+
+        private void Build(Font font, List<(string name, Sprite sprite)> logos, string[] tags)
+        {
+            bool mobile = Application.isMobilePlatform;
+            int body = mobile ? 24 : 18;
+            int heading = Mathf.RoundToInt(body * 1.5f);
+            int entry = Mathf.RoundToInt(body * 1.08f);
+
+            // Dimmed backdrop: blocks the menus and closes the panel when
+            // clicked. A sibling of the panel, not its parent, so clicks on
+            // the panel don't reach it.
+            RectTransform backdrop = Rect("Backdrop", transform);
+            Fill(backdrop, 0f, 0f, 0f, 0f);
+            backdrop.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
+            Button closeOutside = backdrop.gameObject.AddComponent<Button>();
+            closeOutside.transition = Selectable.Transition.None;
+            closeOutside.onClick.AddListener(Close);
+
+            panel = Rect("Panel", transform);
+            panel.anchorMin = new Vector2(0.5f, 0f);
+            panel.anchorMax = new Vector2(0.5f, 1f);
+            panel.offsetMin = new Vector2(0f, Margin);
+            panel.offsetMax = new Vector2(0f, -Margin);
+            Image bg = panel.gameObject.AddComponent<Image>();
+            bg.color = new Color(0.05f, 0.06f, 0.09f, 0.97f);
+            panel.gameObject.AddComponent<Outline>().effectColor = new Color(0.4f, 0.55f, 0.75f, 0.45f);
+
+            // Top bar: title and Close.
+            float bar = mobile ? 56f : 44f;
+            RectTransform top = Rect("Top", panel);
+            top.anchorMin = new Vector2(0f, 1f);
+            top.anchorMax = new Vector2(1f, 1f);
+            top.pivot = new Vector2(0.5f, 1f);
+            top.sizeDelta = new Vector2(0f, bar);
+            top.anchoredPosition = Vector2.zero;
+            Text title = Label(top, font, "Credits", heading, FontStyle.Bold, Color.white);
+            title.alignment = TextAnchor.MiddleLeft;
+            Fill((RectTransform)title.transform, 28f, 140f, 0f, 0f);
+            MakeClose(top, font, mobile ? 22 : 17, bar);
+
+            // The scroll view below it.
+            RectTransform view = Rect("Scroll View", panel);
+            Fill(view, 0f, 0f, bar, 0f);
+            scroll = view.gameObject.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 40f;
+            scroll.decelerationRate = 0.12f;
+
+            RectTransform viewport = Rect("Viewport", view);
+            Fill(viewport, 0f, mobile ? 22f : 16f, 0f, 0f);
+            viewport.gameObject.AddComponent<RectMask2D>();
+            // Something to drag on between the lines.
+            viewport.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+            scroll.viewport = viewport;
+
+            RectTransform content = Rect("Content", viewport);
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.sizeDelta = Vector2.zero;
+            VerticalLayoutGroup column = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            column.padding = new RectOffset(28, 24, 6, 28);
+            column.spacing = Mathf.Round(body * 0.35f);
+            column.childControlWidth = column.childControlHeight = true;
+            column.childForceExpandWidth = true;
+            column.childForceExpandHeight = false;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            scroll.content = content;
+
+            scroll.verticalScrollbar = MakeScrollbar(view, mobile ? 14f : 10f);
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+
+            // What the logo row loses from the panel's width: the column's
+            // padding and the viewport's inset for the scrollbar.
+            logoInsets = column.padding.horizontal + (mobile ? 22f : 16f);
+            if (logos.Count > 0) MakeLogos(content, logos, mobile ? 64f : 58f);
+
+            TextAsset file = Resources.Load<TextAsset>(Resource);
+            if (file == null)
+            {
+                Label(content, font, "The credits file is missing (" + Resource + ").", body, FontStyle.Italic, Body);
+                return;
+            }
+            bool firstHeading = true;
+            foreach (string raw in file.text.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                if (line.StartsWith("?"))
+                {
+                    int space = line.IndexOf(' ');
+                    if (space < 0 || System.Array.IndexOf(tags, line.Substring(1, space - 1)) < 0) continue;
+                    line = line.Substring(space + 1);
+                }
+                if (line.Trim().Length == 0) continue;
+                if (line.StartsWith("# "))
+                {
+                    if (!firstHeading) Spacer(content, body * 0.6f);
+                    firstHeading = false;
+                    Label(content, font, line.Substring(2), heading, FontStyle.Bold, Accent);
+                    Rule(content);
+                }
+                else if (line.StartsWith("## "))
+                {
+                    Spacer(content, body * 0.15f);
+                    Label(content, font, line.Substring(3), entry, FontStyle.Bold, Color.white);
+                }
+                else if (line.StartsWith("> "))
+                    Indented(content, font, line.Substring(2), body, body * 1.2f);
+                else
+                    Label(content, font, line, body, FontStyle.Normal, Body);
+            }
+        }
+
+        private void MakeClose(RectTransform top, Font font, int size, float bar)
+        {
+            RectTransform b = Rect("Close", top);
+            b.anchorMin = b.anchorMax = new Vector2(1f, 0.5f);
+            b.pivot = new Vector2(1f, 0.5f);
+            b.sizeDelta = new Vector2(size * 5.2f, bar - 14f);
+            b.anchoredPosition = new Vector2(-14f, 0f);
+            Image im = b.gameObject.AddComponent<Image>();
+            im.color = new Color(1f, 1f, 1f, 0.12f);
+            Button button = b.gameObject.AddComponent<Button>();
+            ColorBlock cb = button.colors;
+            cb.highlightedColor = new Color(1.6f, 1.6f, 1.6f, 1f);
+            cb.pressedColor = new Color(0.7f, 0.7f, 0.7f, 1f);
+            button.colors = cb;
+            button.onClick.AddListener(Close);
+            Text t = Label(b, font, "Close", size, FontStyle.Bold, Color.white);
+            t.alignment = TextAnchor.MiddleCenter;
+            Fill((RectTransform)t.transform, 0f, 0f, 0f, 0f);
+        }
+
+        private void MakeLogos(RectTransform content, List<(string name, Sprite sprite)> logos, float height)
+        {
+            // On a light strip: the logos are made for light backgrounds
+            // (ePIC's lettering is black).
+            RectTransform row = Rect("Logos", content);
+            Image strip = row.gameObject.AddComponent<Image>();
+            strip.color = new Color(0.97f, 0.97f, 0.98f, 1f);
+            strip.raycastTarget = false;
+            HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.spacing = height * 0.7f;
+            int pad = Mathf.RoundToInt(height * 0.3f);
+            h.padding = new RectOffset(pad, pad, pad, pad);
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = h.childForceExpandHeight = false;
+            foreach (var (name, sprite) in logos)
+            {
+                RectTransform r = Rect(name, row);
+                Image im = r.gameObject.AddComponent<Image>();
+                im.sprite = sprite;
+                im.preserveAspect = true;
+                im.raycastTarget = false;
+                float aspect = sprite.rect.height > 0f ? sprite.rect.width / sprite.rect.height : 1f;
+                LayoutElement le = r.gameObject.AddComponent<LayoutElement>();
+                le.preferredHeight = height;
+                le.preferredWidth = height * aspect;
+                logoSizes.Add((le, new Vector2(le.preferredWidth, le.preferredHeight)));
+            }
+            logoInsets += h.padding.horizontal + h.spacing * Mathf.Max(0, logos.Count - 1);
+        }
+
+        // Narrow screens: the logos shrink to fit the panel's width rather
+        // than overflow it. From the width set here, not a measured one, so it
+        // doesn't depend on when Unity lays the panel out.
+        private void FitLogos(float panelWidth)
+        {
+            float need = 0f;
+            foreach (var (_, size) in logoSizes) need += size.x;
+            float have = panelWidth - logoInsets;
+            float s = need > 0f && have > 0f && need > have ? have / need : 1f;
+            foreach (var (le, size) in logoSizes)
+            {
+                le.preferredWidth = size.x * s;
+                le.preferredHeight = size.y * s;
+            }
+        }
+
+        private static Scrollbar MakeScrollbar(RectTransform view, float width)
+        {
+            RectTransform track = Rect("Scrollbar", view);
+            track.anchorMin = new Vector2(1f, 0f);
+            track.anchorMax = new Vector2(1f, 1f);
+            track.pivot = new Vector2(1f, 0.5f);
+            track.sizeDelta = new Vector2(width, -16f);
+            track.anchoredPosition = new Vector2(-6f, 0f);
+            track.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
+            Scrollbar bar = track.gameObject.AddComponent<Scrollbar>();
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            RectTransform area = Rect("Sliding Area", track);
+            Fill(area, 0f, 0f, 0f, 0f);
+            RectTransform handle = Rect("Handle", area);
+            Fill(handle, 0f, 0f, 0f, 0f);
+            Image h = handle.gameObject.AddComponent<Image>();
+            h.color = new Color(0.55f, 0.8f, 1f, 0.55f);
+            bar.handleRect = handle;
+            bar.targetGraphic = h;
+            return bar;
+        }
+
+        private static Text Label(RectTransform parent, Font font, string text, int size, FontStyle style, Color color)
+        {
+            RectTransform r = Rect("Text", parent);
+            Text t = r.gameObject.AddComponent<Text>();
+            t.font = font;
+            t.fontSize = size;
+            t.fontStyle = style;
+            t.color = color;
+            t.supportRichText = true;
+            t.text = text;
+            t.lineSpacing = 1.08f;
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            t.alignment = TextAnchor.UpperLeft;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        private static void Indented(RectTransform parent, Font font, string text, int size, float indent)
+        {
+            RectTransform wrap = Rect("Indent", parent);
+            VerticalLayoutGroup v = wrap.gameObject.AddComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(Mathf.RoundToInt(indent), 0, 0, 0);
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+            Label(wrap, font, text, size, FontStyle.Normal, Body);
+        }
+
+        private static void Spacer(RectTransform parent, float height)
+        {
+            RectTransform r = Rect("Space", parent);
+            r.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+        }
+
+        private static void Rule(RectTransform parent)
+        {
+            RectTransform r = Rect("Rule", parent);
+            r.gameObject.AddComponent<LayoutElement>().preferredHeight = 1.5f;
+            Image im = r.gameObject.AddComponent<Image>();
+            im.color = new Color(0.55f, 0.8f, 1f, 0.35f);
+            im.raycastTarget = false;
+        }
+
+        private static RectTransform Rect(string name, Transform parent)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.layer = parent.gameObject.layer;
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            return rt;
+        }
+
+        // Stretches to the parent with insets (left, right, top, bottom
+        // given as positive distances in).
+        private static void Fill(RectTransform rt, float left, float right, float top, float bottom)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(left, bottom);
+            rt.offsetMax = new Vector2(-right, -top);
+        }
+
+        // True while the credits are on screen, so camera and swipe controls
+        // can leave the touches to the credits' scrolling.
+        public static bool IsOpen => openCount > 0;
+        private static int openCount;
+
+        private void OnDisable() => openCount = Mathf.Max(0, openCount - 1);
+
+        private void OnEnable()
+        {
+            openCount++;
+            lastWidth = -1f;
+            if (scroll != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                scroll.verticalNormalizedPosition = 1f;   // open at the top
+            }
+        }
+
+        // For the PauseMenu's Escape (Android's back button): closes the
+        // credits if they're open, and says whether it did, so Escape does
+        // nothing else then.
+        public static bool TryClose(GameObject credits)
+        {
+            if (credits == null || !credits.activeInHierarchy) return false;
+            credits.SetActive(false);
+            return true;
+        }
+
+        private void Update()
+        {
+            // The panel's width follows the screen's (rotation, window size).
+            if (canvasRect == null || panel == null) return;
+            float w = Mathf.Min(MaxPanelWidth, canvasRect.rect.width - 2f * Margin);
+            if (!Mathf.Approximately(w, lastWidth))
+            {
+                lastWidth = w;
+                panel.sizeDelta = new Vector2(w, panel.sizeDelta.y);
+                FitLogos(w);
+            }
+        }
+
+        public void Close()
+        {
+            gameObject.SetActive(false);
+        }
+    }
+}

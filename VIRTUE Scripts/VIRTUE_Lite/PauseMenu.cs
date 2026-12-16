@@ -73,7 +73,26 @@ public class PauseMenu : MonoBehaviour
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         eventLoader = FindAnyObjectByType<EventLoader>();
         ErrorMessage.EnableClickToDismiss(errorText);
+        VirtueCore.Shared.CreditsView.Attach(credits, "platformer");
 
+        // The settings menu's title sits in its own row along the top, across
+        // the menu: in the scene it shares the top row with the Volume slider,
+        // which runs into it. Everything else is anchored to the menu's
+        // bottom, so growing the menu upward leaves it where it is.
+        Transform settingsTitle = mainMenu.transform.Find("Menu Text");
+        if (settingsTitle is RectTransform titleRect)
+        {
+            const float titleRow = 30f;
+            RectTransform menuRect = mainMenu.GetComponent<RectTransform>();
+            menuRect.sizeDelta += new Vector2(0f, titleRow);
+            titleRect.anchorMin = new Vector2(0f, 1f);
+            titleRect.anchorMax = new Vector2(1f, 1f);
+            titleRect.pivot = new Vector2(0.5f, 1f);
+            titleRect.sizeDelta = new Vector2(0f, titleRow);
+            titleRect.anchoredPosition = new Vector2(0f, -4f);
+            Text titleText = settingsTitle.GetComponent<Text>();
+            if (titleText != null) titleText.alignment = TextAnchor.MiddleCenter;
+        }
         // The data folder row (Browse / Open / Default) along the bottom of
         // the settings menu, its buttons made like the Credits button.
         Transform creditsButton = mainMenu.transform.Find("Credits");
@@ -187,7 +206,7 @@ public class PauseMenu : MonoBehaviour
         // Escape first clears an error message if one is showing; only when
         // there's nothing to clear does it toggle the menu as usual.
         bool escapePressed = Input.GetKeyDown(KeyCode.Escape);
-        if (escapePressed && ErrorMessage.TryDismiss(errorText))
+        if (escapePressed && (ErrorMessage.TryDismiss(errorText) || VirtueCore.Shared.CreditsView.TryClose(credits)))
             escapePressed = false;
 
         if (!inTour)

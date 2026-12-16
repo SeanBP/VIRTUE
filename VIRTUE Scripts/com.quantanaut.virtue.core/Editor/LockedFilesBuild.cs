@@ -69,9 +69,9 @@ namespace VirtueCore.Editor
                     new[] { "Events/SSC", "Events/SSC" },
                     new[] { "Tours/SSC Tour.json", "Tours/SSC Tour.json" },
                     new[] { "Models/Platformer.json", "Models/Platformer/Platformer.json" },
-                    new[] { "Events/Platformer Events.json", "Events/Platformer/Platformer Events.json" }
+                    new[] { "Events/Platformer Events.json", "Events/Platformer/Platformer Events.json" },
+                    new[] { "SOURCES SSC.txt", "SOURCES SSC.txt" }
                 },
-                sections = new[] { new[] { "SOURCES.txt", "SUPERCONDUCTING SUPER COLLIDER (SSC)", "SOURCES SSC.txt" } },
                 extras = new[] { new[] { "Models/Platformer/README.txt", PlatformerReadme.Text } }
             },
         };

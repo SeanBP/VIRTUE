@@ -368,6 +368,13 @@ public class PlayerController : MonoBehaviour
 
     void HandleTouchInput()
     {
+        // Swipes on the credits scroll them, not the camera.
+        if (VirtueCore.Shared.CreditsView.IsOpen)
+        {
+            isPinching = false;
+            return;
+        }
+
         if (Input.touchCount == 2)
         {
             Touch touch1 = Input.GetTouch(0);
