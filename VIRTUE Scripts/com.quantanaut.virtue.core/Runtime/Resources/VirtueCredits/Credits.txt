@@ -18,6 +18,7 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>STAR:</b> Run 22 geometry from star-sw (github.com/star-bnl/star-sw) via the BNL SDCC; K. H. Ackermann et al., NIM A 499 (2003) 624
 > <b>sPHENIX:</b> event-display GDML (sphenix.bnl.gov/edisplay/gdml) and simulation macros (github.com/sPHENIX-Collaboration/macros)
 > <b>ePIC:</b> DD4hep geometry, github.com/eic/epic (commit bf5f63d, epic_craterlake_18x275)
+> <b>ePIC IP6 Menagerie</b> (Desktop, Mobile and VR): engineering model from the EIC Project Menagerie, eic.jlab.org/Menagerie
 > <b>Second EIC detector (IP8):</b> placeholder; arXiv:2511.05638, arXiv:2208.14575
 ## Events
 > <b>STAR:</b> real p+p collisions at 510 GeV, Run 22, via the BNL SDCC
@@ -99,7 +100,7 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>Milky Way:</b> simplified model
 > <b>Milky Way + Andromeda:</b> simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9
 > <b>Cygnus X-1, Cygnus X-1 System:</b> simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
-<b>SN 2011fe:</b> simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
+> <b>SN 2011fe:</b> simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
 # Biochemistry
 ## Events
 > <b>ATP Synthase:</b> structure PDB 6OQR, M. Sobti et al., Nat. Commun. 11 (2020) 2615
