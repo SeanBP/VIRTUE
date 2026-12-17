@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using System;
@@ -46,8 +46,6 @@ public class ComponentMaker : MonoBehaviour
     private List<string> compatibleVersions = new List<string>();
     private List<string> fileNames = new List<string>();
     private List<string> displayNames = new List<string>();
-    [Tooltip("Folder the scene's own 3D models (the ePIC menagerie) are listed under in the model dropdown.")]
-    [SerializeField] private string sceneModelFolder = "BNL";
     public TMP_Dropdown fileDropdown;
     public Slider explodeSlider;
     private float lastSliderValue = 1;
@@ -88,6 +86,105 @@ public class ComponentMaker : MonoBehaviour
         ".json"
     };
 
+    // ---- File browser ----
+    // The model list opens in a file browser window (VirtueCore.Shared.
+    // FileBrowser) with folders and search. Adding a model (.json or .fbx)
+    // happens there (Add File); added models are kept (AddedFiles) and
+    // listed after the built-in ones until removed. The menu's Upload Model
+    // button goes, and the expand slider takes its cell with an "Expand"
+    // caption beside it, like the event menu's speed row.
+    private VirtueCore.Shared.FileBrowser.Source browserSource;
+    private readonly List<string> browserPaths = new List<string>();
+
+    private void AttachFileBrowser()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        if (menu == null) return;
+        browserSource = new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = fileDropdown,
+            title = "Model Files",
+            path = i => i >= 0 && i < browserPaths.Count ? browserPaths[i] : null,
+            isUser = i => i >= 0 && i < fileNames.Count && Path.IsPathRooted(fileNames[i]),
+            reselected = ReloadSelected,
+            addFile = AddModelFile,
+            removeUser = RemoveModelFile,
+            style = menu.Find("Toggle Model")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("Menu Text")?.GetComponent<Graphic>(),
+        };
+        VirtueCore.Shared.FileBrowser.Attach(browserSource);
+    }
+
+    private void MoveAddButtonIntoBrowser()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        var upload = menu != null ? menu.Find("Upload Model") as RectTransform : null;
+        Button cell = menu != null ? menu.Find("Toggle Model")?.GetComponent<Button>() : null;
+        if (upload == null || cell == null || explodeSlider == null) return;
+        upload.gameObject.SetActive(false);
+
+        // The slider in the Upload button's cell, as wide as it; its own
+        // caption (above it) becomes a caption in the cell to its left.
+        var slider = (RectTransform)explodeSlider.transform;
+        Vector2 captionPos = new Vector2(slider.anchoredPosition.x, upload.anchoredPosition.y);
+        slider.anchoredPosition = upload.anchoredPosition;
+        slider.sizeDelta = new Vector2(upload.sizeDelta.x * upload.localScale.x / Mathf.Max(1e-6f, slider.localScale.x),
+                                       slider.sizeDelta.y);
+        Transform oldCaption = slider.Find("Text");
+        if (oldCaption != null) oldCaption.gameObject.SetActive(false);
+        UnityEngine.UI.Text caption = VirtueCore.Shared.EventSpeedRow.MakeCaption(cell, menu.Find("Menu Text")?.GetComponent<Graphic>(),
+                                                                   captionPos, "Expand Caption");
+        if (caption != null) caption.text = "Expand";
+    }
+
+    private void AddModelFile()
+    {
+        errorText.text = "";
+        NativeFilePicker.PickFile(path =>
+        {
+            if (path == null) return;
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension != ".json" && extension != ".fbx")
+            {
+                errorText.text = "Not a .json or .fbx file";
+                return;
+            }
+            AddedFiles.Add("Models", path, browserSource, added =>
+            {
+                RefreshFileList();
+                int index = fileNames.IndexOf(added);
+                if (index < 0) return;
+                // Selecting it loads it (the dropdown's onValueChanged); the
+                // file already selected (replaced) is loaded again.
+                if (fileDropdown.value == index) ReloadSelected(index);
+                else fileDropdown.value = index;
+            }, message => errorText.text = message);
+        });
+    }
+
+    private void RemoveModelFile(int index)
+    {
+        if (index < 0 || index >= fileNames.Count) return;
+        if (!AddedFiles.Remove(fileNames[index])) return;
+        // The loaded model stays loaded; it's just no longer listed.
+        RefreshFileList();
+    }
+
+    // Lists the files again, keeping the current model shown.
+    private void RefreshFileList()
+    {
+        LoadFilesIntoDropdown();
+        int listed = FileSelection.FindExact(fileNames, filename);
+        if (listed >= 0)
+            FileSelection.ShowSelection(fileDropdown, listed);
+        else if (!string.IsNullOrEmpty(filename))
+            FileSelection.ShowUnlisted(fileDropdown, Path.IsPathRooted(filename)
+                ? Path.GetFileNameWithoutExtension(filename) : ResourceFolders.DisplayName("Models", filename));
+        else
+            FileSelection.ShowSelection(fileDropdown, -1);
+    }
+
     // Start is called before the first frame update
     void Start()
     {
@@ -102,6 +199,8 @@ public class ComponentMaker : MonoBehaviour
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        AttachFileBrowser();
+        MoveAddButtonIntoBrowser();
         SavedSettings.Register(this, SaveSettings);
 
         if (RestoreSavedModel())
@@ -793,11 +892,13 @@ public class ComponentMaker : MonoBehaviour
         }
 
         // Find and deactivate all objects tagged "Detector" that are not part of the "Models" root
-        GameObject[] allObjects = GameObject.FindObjectsOfType<GameObject>();
+        // (by tag, not through every object: an event file can have hundreds
+        // of thousands)
+        GameObject[] allObjects = GameObject.FindGameObjectsWithTag("Detector");
         List<GameObject> detectorObjects = new List<GameObject>();
         foreach (var obj in allObjects)
         {
-            if (obj.CompareTag("Detector") && (obj.transform.parent == null || obj.transform.root.name != "Models"))
+            if ((obj.transform.parent == null || obj.transform.root.name != "Models"))
             {
                 detectorObjects.Add(obj);
             }
@@ -805,7 +906,7 @@ public class ComponentMaker : MonoBehaviour
 
         GameObject[] components = detectorObjects.ToArray();
 
-        // FindObjectsOfType above only returns active objects, so a model
+        // FindGameObjectsWithTag above only returns active objects, so a model
         // hidden with Hide Model (or an FBX still waiting for its materials)
         // would be left in memory. Destroy everything this model owns, active
         // or not; never the scene's own models under "Models".
@@ -867,8 +968,27 @@ public class ComponentMaker : MonoBehaviour
 
         int selectedIndex = fileDropdown.value;
         string hiddenModel = HiddenModelForCurrentFile();
+        string current = this.filename ?? "";
 
-        if (hiddenModel != null)
+        // A model the user added (AddedFiles), by its path.
+        if (Path.IsPathRooted(current))
+        {
+            if (!File.Exists(current))
+            {
+                errorText.text = "Model file not found: " + Path.GetFileName(current);
+            }
+            else if (string.Equals(Path.GetExtension(current), ".fbx", StringComparison.OrdinalIgnoreCase))
+            {
+                LoadFBXModel(current);
+            }
+            else
+            {
+                TextAsset jsonFile = new TextAsset(File.ReadAllText(current));
+                jsonFile.name = Path.GetFileNameWithoutExtension(current);
+                LoadJsonFile(jsonFile, chaseCompanion);
+            }
+        }
+        else if (hiddenModel != null)
         {
             TextAsset jsonFile = Resources.LoadAll<TextAsset>("Models").FirstOrDefault(f => f.name == hiddenModel);
             if (jsonFile != null)
@@ -1042,7 +1162,7 @@ public class ComponentMaker : MonoBehaviour
         // Every model -- JSON files and the scene's own 3D models (children
         // of "Models", the ePIC menagerie) -- labelled with its name only and
         // ordered by its folder ("CERN/ATLAS"; scene models go under
-        // sceneModelFolder) like the desktop editions list files. fileNames
+        // SceneModels.Folder) like the desktop editions list files. fileNames
         // keep the bare names (Resources names, GameObject names), which
         // everything else looks models up by.
         List<(string name, string key, bool sceneModel)> listed = new List<(string, string, bool)>();
@@ -1053,7 +1173,7 @@ public class ComponentMaker : MonoBehaviour
             foreach (Transform child in modelsParent.transform)
             {
                 string childName = child.gameObject.name;
-                string key = string.IsNullOrEmpty(sceneModelFolder) ? childName : sceneModelFolder + "/" + childName;
+                string key = VirtueCore.Shared.SceneModels.Folder + "/" + childName;
                 listed.Add((childName, key, true));
             }
         }
@@ -1076,13 +1196,25 @@ public class ComponentMaker : MonoBehaviour
         }
         listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
-        foreach (var (name, _, sceneModel) in listed)
+        browserPaths.Clear();
+        foreach (var (name, key, sceneModel) in listed)
         {
             fileNames.Add(name);
             displayNames.Add(ResourceFolders.DisplayName("Models", name));
+            browserPaths.Add(key);
             // Track which entries are scene models and which JSON files
             if (sceneModel) objectIndexes.Add(displayNames.Count - 1);
             else jsonFileIndexes.Add(displayNames.Count - 1);
+        }
+
+        // Then the models the user added (by path; BuildSimModel reads them
+        // from there), marked if a built-in model has the same label.
+        foreach (string path in AddedFiles.List("Models", ".json", ".fbx"))
+        {
+            string label = Path.GetFileNameWithoutExtension(path);
+            fileNames.Add(path);
+            displayNames.Add(displayNames.Contains(label) ? label + " (user)" : label);
+            browserPaths.Add(label);
         }
 
 

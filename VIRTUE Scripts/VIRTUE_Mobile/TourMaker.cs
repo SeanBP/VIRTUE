@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using System.IO;
 using UnityEngine.UI;
 using TMPro;
 using VirtueCore.Tours;
@@ -114,11 +115,77 @@ public class TourMaker : MonoBehaviour
         }
 
         LoadTourFilesIntoDropdown();
+        AttachFileBrowser();
         SavedSettings.Register(this, SaveSettings);
         tourMenu.SetActive(false);
         // the text box's height follows each scene's text
         if (textPanel != null)
             VirtueCore.Shared.TourTextFit.Attach(textPanel.transform as RectTransform, titleText, bodyText);
+    }
+
+    // ---- File browser ----
+    // The tour list opens in a file browser window (VirtueCore.Shared.
+    // FileBrowser) with folders and search. Adding a tour happens there (Add
+    // File), the same as events and models; added tours are kept
+    // (AddedFiles) and listed after the built-in ones until removed. Picking
+    // a tour only selects it; Start Tour starts it.
+    private readonly List<string> tourPaths = new List<string>();     // added tours' files (null: built in)
+    private readonly List<string> browserPaths = new List<string>();  // "LHC/ATLAS Tour"
+    private VirtueCore.Shared.FileBrowser.Source browserSource;
+
+    private void AttachFileBrowser()
+    {
+        Transform menu = tourDropdown != null ? tourDropdown.transform.parent : null;
+        if (menu == null) return;
+        browserSource = new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = tourDropdown,
+            title = "Tour Files",
+            path = i => i >= 0 && i < browserPaths.Count ? browserPaths[i] : null,
+            isUser = i => i >= 0 && i < tourPaths.Count && tourPaths[i] != null,
+            addFile = AddTourFile,
+            removeUser = RemoveTourFile,
+            style = menu.Find("Start Tour")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("Menu Text")?.GetComponent<Graphic>(),
+        };
+        VirtueCore.Shared.FileBrowser.Attach(browserSource);
+    }
+
+    private void AddTourFile()
+    {
+        if (errorText != null) errorText.text = "";
+        NativeFilePicker.PickFile(path =>
+        {
+            if (path == null) return;
+            if (!string.Equals(Path.GetExtension(path), ".json", System.StringComparison.OrdinalIgnoreCase))
+            {
+                if (errorText != null) errorText.text = "Not a .json file";
+                return;
+            }
+            AddedFiles.Add("Tours", path, browserSource, added =>
+            {
+                LoadTourFilesIntoDropdown();
+                int index = tourPaths.FindIndex(p => p != null && string.Equals(p, added, System.StringComparison.OrdinalIgnoreCase));
+                if (index >= 0) tourDropdown.value = index;
+                tourDropdown.RefreshShownValue();
+            }, message => { if (errorText != null) errorText.text = message; });
+        });
+    }
+
+    private void RemoveTourFile(int index)
+    {
+        if (index < 0 || index >= tourPaths.Count || tourPaths[index] == null) return;
+        int selected = tourDropdown.value;
+        string keep = selected >= 0 && selected < tourDropdown.options.Count && selected != index
+            ? tourDropdown.options[selected].text : null;
+        if (!AddedFiles.Remove(tourPaths[index])) return;
+        LoadTourFilesIntoDropdown();
+        // The tour that was selected stays selected (the removed one falls
+        // back to the default).
+        int again = keep != null ? tourDropdown.options.FindIndex(o => o.text == keep) : -1;
+        if (again >= 0) tourDropdown.value = again;
+        tourDropdown.RefreshShownValue();
     }
 
     private const string TourKey = "tour.selected";
@@ -145,6 +212,8 @@ public class TourMaker : MonoBehaviour
 
         tourDropdown.ClearOptions();
         tourFiles.Clear();
+        tourPaths.Clear();
+        browserPaths.Clear();
 
         List<string> displayNames = new List<string>();
         int defaultIndex = -1;
@@ -167,10 +236,26 @@ public class TourMaker : MonoBehaviour
         string savedTour = SavedSettings.GetString(TourKey, null);
         bool savedFound = false;
 
-        foreach (var (file, _) in listed)
+        // Then the tours the user added (AddedFiles), by name; marked if a
+        // built-in tour has the same name.
+        var all = new List<(TextAsset file, string key, string path)>();
+        foreach (var (file, key) in listed) all.Add((file, key, null));
+        foreach (string path in AddedFiles.List("Tours", ".json"))
         {
-            string label = ResourceFolders.DisplayName("Tours", file.name);
+            TextAsset added;
+            try { added = new TextAsset(File.ReadAllText(path)); }
+            catch (System.Exception ex) { Debug.LogWarning("Couldn't read " + path + ": " + ex.Message); continue; }
+            added.name = Path.GetFileNameWithoutExtension(path);
+            all.Add((added, added.name, path));
+        }
+
+        foreach (var (file, key, path) in all)
+        {
+            string label = path == null ? ResourceFolders.DisplayName("Tours", file.name) : file.name;
+            if (path != null && displayNames.Contains(label)) label += " (user)";
             tourFiles.Add(file);
+            tourPaths.Add(path);
+            browserPaths.Add(key);
             displayNames.Add(label);
 
             if (savedTour != null && label == savedTour)
@@ -178,7 +263,7 @@ public class TourMaker : MonoBehaviour
                 defaultIndex = displayNames.Count - 1;
                 savedFound = true;
             }
-            else if (!savedFound && string.Equals(file.name, "EIC Tour",
+            else if (!savedFound && path == null && string.Equals(file.name, "EIC Tour",
                               System.StringComparison.OrdinalIgnoreCase))
             {
                 defaultIndex = displayNames.Count - 1;

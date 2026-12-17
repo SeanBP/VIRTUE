@@ -371,6 +371,12 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        // A file browser is open: keys are for its search box, not movement.
+        // The circling view uses no keys and must carry on: CameraController
+        // counts on it to place the camera every frame, and without it the
+        // camera drops to the origin.
+        if (VirtueCore.Shared.FileBrowser.IsOpen && viewNum != 4) return;
+
         if (viewNum == 0)
         {
             float dt = applyGravity ? Mathf.Min(Time.deltaTime, MaxGravityStep) : Time.deltaTime;

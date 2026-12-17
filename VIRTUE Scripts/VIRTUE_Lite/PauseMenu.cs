@@ -89,6 +89,10 @@ public class PauseMenu : MonoBehaviour
         float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
         initialMenuPositions[mainMenu] += new Vector3(0f, settingsShift, 0f);
+        // The event menu too (its speed row made it about as tall already).
+        float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>());
+        initialMenuPositions[eventMenu] += new Vector3(0f, eventShift, 0f);
 
         // The models are scaled-down complexes, not full-size sites, so the
         // movement speed tops out lower than the scene's 100. Before the
@@ -195,13 +199,16 @@ public class PauseMenu : MonoBehaviour
         isTransitioning = false;
     }
 
+
     void Update()
     {
         // Escape first clears an error message if one is showing; only when
         // there's nothing to clear does it toggle the menu as usual.
         bool escapePressed = Input.GetKeyDown(KeyCode.Escape);
-        if (escapePressed && (ErrorMessage.TryDismiss(errorText) || VirtueCore.Shared.CreditsView.TryClose(credits)))
+        if (escapePressed && (VirtueCore.Shared.FileBrowser.TryClose() || ErrorMessage.TryDismiss(errorText) || VirtueCore.Shared.CreditsView.TryClose(credits)))
             escapePressed = false;
+        // A file browser is open: keys are for its search box.
+        if (VirtueCore.Shared.FileBrowser.IsOpen) return;
 
         if (!inTour)
         {

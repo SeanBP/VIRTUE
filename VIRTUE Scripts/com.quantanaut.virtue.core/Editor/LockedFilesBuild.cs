@@ -65,8 +65,8 @@ namespace VirtueCore.Editor
                 message = "The Superconducting Super Collider is unlocked",
                 paths = new[]
                 {
-                    new[] { "Models/SSC", "Models/SSC" },
-                    new[] { "Events/SSC", "Events/SSC" },
+                    new[] { "Models/Particle Physics/SSC", "Models/Particle Physics/SSC" },
+                    new[] { "Events/Particle Physics/SSC", "Events/Particle Physics/SSC" },
                     new[] { "Tours/SSC Tour.json", "Tours/SSC Tour.json" },
                     new[] { "Models/Platformer.json", "Models/Platformer/Platformer.json" },
                     new[] { "Events/Platformer Events.json", "Events/Platformer/Platformer Events.json" },
@@ -115,6 +115,9 @@ namespace VirtueCore.Editor
                                      .Where(f => !f.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
                                      .OrderBy(f => f, StringComparer.Ordinal))
                             files.Add(new KeyValuePair<string, byte[]>(p[1] + "/" + Relative(full, f), File.ReadAllBytes(f)));
+                    else
+                        // Moved or renamed: stop, or it would ship unlocked.
+                        throw new BuildFailedException("LockedFilesBuild: " + p[0] + " isn't in StreamingAssets. If it was moved, update Locks.");
                 }
                 if (files.Count == 0)
                 {
@@ -167,6 +170,11 @@ namespace VirtueCore.Editor
             // Packs from builds before they moved into the asset files.
             string old = Path.Combine(streaming, "Locked");
             if (Directory.Exists(old)) Directory.Delete(old, true);
+
+            // Where the SSC was before the subject folders, in case a build
+            // into the same folder kept the last build's copy.
+            foreach (string was in new[] { "Models/SSC", "Events/SSC" })
+                if (Directory.Exists(Path.Combine(streaming, was))) Directory.Delete(Path.Combine(streaming, was), true);
 
             foreach (Lock l in Locks)
             {

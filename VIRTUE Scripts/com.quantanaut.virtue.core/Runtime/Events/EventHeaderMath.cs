@@ -17,6 +17,11 @@ namespace VirtueCore.Events
                 case "um":
                 case "µm":
                 case "μm": metres = 1e-6; return true;
+                // Molecules (with a large header scale to be explorable).
+                case "a":
+                case "angstrom":
+                case "å": metres = 1e-10; return true;
+                case "nm": metres = 1e-9; return true;
                 case "mm": metres = 1e-3; return true;
                 case "cm": metres = 1e-2; return true;
                 case "m": metres = 1.0; return true;

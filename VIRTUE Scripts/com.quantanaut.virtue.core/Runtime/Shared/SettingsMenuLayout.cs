@@ -81,6 +81,40 @@ namespace VirtueCore.Shared
             return 0f;
         }
 
+        // Makes another menu (its controls anchored at its bottom, as in the
+        // event menu) exactly as tall as matchTo and level with it, its title
+        // ("Menu Text") centred in the space above its controls. Returns how
+        // far the menu was moved up (to save with its position).
+        public static float MatchHeight(RectTransform menu, RectTransform matchTo)
+        {
+            if (menu == null || matchTo == null || menu.parent == null) return 0f;
+
+            float top = float.MinValue;
+            foreach (RectTransform child in menu)
+            {
+                if (!child.gameObject.activeSelf || child.GetComponent<Selectable>() == null) continue;
+                top = Mathf.Max(top, child.anchoredPosition.y + (1f - child.pivot.y) * child.sizeDelta.y * child.localScale.y);
+            }
+            if (top == float.MinValue) return 0f;
+
+            Transform parent = menu.parent;
+            var corners = new Vector3[4];
+            matchTo.GetWorldCorners(corners);
+            float matchBottom = parent.InverseTransformPoint(corners[0]).y;
+            float matchTop = parent.InverseTransformPoint(corners[1]).y;
+            float menuHeight = (matchTop - matchBottom) / menu.localScale.y;
+            if (menuHeight <= top) return 0f;   // it wouldn't fit: leave it
+            menu.sizeDelta = new Vector2(menu.sizeDelta.x, menuHeight);
+
+            if (menu.Find("Menu Text") is RectTransform title)
+                title.anchoredPosition = new Vector2(title.anchoredPosition.x, (top + menuHeight) / 2f);
+
+            menu.GetWorldCorners(corners);
+            float shift = matchBottom - parent.InverseTransformPoint(corners[0]).y;
+            menu.anchoredPosition += new Vector2(0f, shift);
+            return shift;
+        }
+
         // A slider and its caption in a block `height` tall whose top is at
         // `blockTop`: the slider in the upper part, the caption under it.
         private static void PlaceSlider(Slider slider, float x, float blockTop, float height)

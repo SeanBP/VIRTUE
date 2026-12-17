@@ -165,7 +165,7 @@ public partial class StoreShotsDev
                 float u = f / (N - 1f), t = f / (float)fps;
                 for (int ci = 1; ci < cues.Count; ci++)
                 {
-                    // The timing two frames ahead (the fields are read each
+                    // The timing two frames ahead (EventLoader reads it each
                     // frame), then the event.
                     if (f == Mathf.Max(0, cueFrames[ci] - 2)) SetTiming(cues[ci]);
                     if (f == cueFrames[ci]) StartCue(cues[ci]);
@@ -282,9 +282,9 @@ public partial class StoreShotsDev
         }
 
         Time.captureFramerate = 0;
-        // The playback fields back to the files' own timing.
-        if (events.speedField != null) events.speedField.text = "";
-        if (events.beforeField != null) events.beforeField.text = "";
+        // Playback back to the files' own timing.
+        events.videoSpeed = -1f;
+        events.videoBefore = -1f;
         frames.Dispose();
         hud.Dispose();
         Debug.Log("[StoreVideo] done");
@@ -369,8 +369,8 @@ public partial class StoreShotsDev
             // Each event is slowed down to play across its part of the
             // scene: the collision just after the dissolve in, the last of
             // it near the end. The time after the collision is the file's.
-            if (events.speedField != null) events.speedField.text = "";
-            if (events.beforeField != null) events.beforeField.text = "";
+            events.videoSpeed = -1f;
+            events.videoBefore = -1f;
             yield return null;
             fileAfter = GetFloat("timeAfterCollision");
             yield return new WaitUntil(() => (!events.loadingEvent && events.activeCoroutines == 0) || timedOut());
@@ -400,11 +400,10 @@ public partial class StoreShotsDev
     // seconds after it starts, the file's time after it lasting until "end".
     private void SetTiming(VCue c)
     {
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
         float secondsPerNs = Mathf.Max(0.01f, c.end - c.collide) / Mathf.Max(1e-6f, fileAfter);
         float speed = 0.299792f / secondsPerNs, before = Mathf.Max(0f, c.collide - c.start) / secondsPerNs;
-        if (events.speedField != null) events.speedField.text = speed.ToString("R", inv);
-        if (events.beforeField != null) events.beforeField.text = before.ToString("R", inv);
+        events.videoSpeed = speed;
+        events.videoBefore = before;
     }
 
     private void StartCue(VCue c)

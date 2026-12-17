@@ -333,7 +333,9 @@ public class PlayerController : MonoBehaviour
                     currentAngle += 2 * Mathf.PI;
             }
 
-            HandleTouchInput();
+            // Touches in an open file browser are its own (scrolling its list).
+            if (!VirtueCore.Shared.FileBrowser.IsOpen)
+                HandleTouchInput();
 
             if (viewNum == 1)  // Front view
             {

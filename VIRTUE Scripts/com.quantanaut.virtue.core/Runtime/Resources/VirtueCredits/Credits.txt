@@ -94,8 +94,14 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>IceCube:</b> real data, IceCube open data, runs 121585 and 122252 (2013)
 > <b>NOvA:</b> real data digitised from NOvA's public event displays (nova-nusoft.fnal.gov/public, news.fnal.gov)
 > <b>OPERA:</b> real data, CERN Open Data, doi:10.7483/OPENDATA.OPERA.*
-# Space
+# Astrophysics
 ## Events
 > <b>Milky Way:</b> simplified model
 > <b>Milky Way + Andromeda:</b> simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9
 > <b>Cygnus X-1, Cygnus X-1 System:</b> simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
+<b>SN 2011fe:</b> simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
+# Biochemistry
+## Events
+> <b>ATP Synthase:</b> structure PDB 6OQR, M. Sobti et al., Nat. Commun. 11 (2020) 2615
+> <b>DNA Transcription:</b> structure PDB 6ALH, J. Y. Kang et al., eLife 6 (2017) e25478; DNA beyond it and the free RNA are modelled
+> <b>Kinesin:</b> structure PDB 3J8Y, Z. Shang et al., eLife 3 (2014) e04686; stalk and cargo are modelled

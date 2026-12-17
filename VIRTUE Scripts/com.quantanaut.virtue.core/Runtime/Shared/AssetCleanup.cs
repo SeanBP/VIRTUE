@@ -25,8 +25,14 @@ namespace VirtueCore.Shared
         // (its host destroyed by a scene reload) can't block later ones.
         private static int scheduledFrame = -1;
 
+        // Set while a replaced event's objects are still being destroyed
+        // (EventObjectGroups): the unload is left until they're gone, rather
+        // than also searching through them on the way.
+        public static bool Hold;
+
         public static void UnloadUnusedSoon(MonoBehaviour host)
         {
+            if (Hold) return;   // asked for again when they're gone
             if (host == null || !host.isActiveAndEnabled)
                 return;
             if (scheduledFrame >= 0 && Time.frameCount <= scheduledFrame + 1)

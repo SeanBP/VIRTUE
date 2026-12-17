@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -208,17 +209,90 @@ namespace VirtueCore.Events
 
         private Renderer Take(Look look)
         {
-            if (look.used == look.pool.Count)
-            {
-                GameObject sphere = look.pool.Count == 0
-                    ? EventGeometry.CreateParticleSphere(new Particle { size = look.size, color_rgba = look.color },
-                        units * scale, look.makeMaterial)
-                    : UnityEngine.Object.Instantiate(look.pool[0]);   // shares the look's material
-                sphere.name = "Event Particle";
-                look.pool.Add(sphere);
-                look.renderers.Add(sphere.GetComponent<Renderer>());
-            }
+            if (look.used == look.pool.Count) Grow(look);
             return look.renderers[look.used++];
+        }
+
+        // One more (hidden) sphere in the look's pool.
+        private void Grow(Look look)
+        {
+            GameObject sphere = look.pool.Count == 0
+                ? EventGeometry.CreateParticleSphere(new Particle { size = look.size, color_rgba = look.color },
+                    units * scale, look.makeMaterial)
+                : UnityEngine.Object.Instantiate(look.pool[0]);   // shares the look's material
+            sphere.name = "Event Particle";
+            Renderer r = sphere.GetComponent<Renderer>();
+            if (r != null) r.enabled = false;
+            look.pool.Add(sphere);
+            look.renderers.Add(r);
+        }
+
+        // AddEvent a slice at a time, for files with thousands of particles
+        // (a molecule's atoms): at most budgetMs of work a frame, then the
+        // spheres the event can show at once are made ahead, also a slice at
+        // a time, so neither reading them nor first showing them stalls the
+        // app. progress gets 0..1; failed gets the first problem (the event's
+        // particles are then left out).
+        public IEnumerator AddEventGradually(int eventIndex, List<Particle> particles,
+            Func<float[], Material> makeMaterial, Action<float> progress, Action<Exception> failed,
+            float budgetMs = 8f)
+        {
+            if (particles == null || eventIndex < 0 || eventIndex >= perEvent.Length) yield break;
+            List<Item> into = perEvent[eventIndex];
+            var made = new List<Item>(particles.Count);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int j = 0; j < particles.Count; j++)
+            {
+                Particle p = particles[j];
+                if (p != null)
+                {
+                    Item item = null;
+                    try
+                    {
+                        item = MakeItem(p, "event " + eventIndex + ", particle " + j);
+                        if (item != null) item.look = LookFor(p, makeMaterial);
+                    }
+                    catch (Exception ex)
+                    {
+                        failed?.Invoke(ex);
+                        yield break;
+                    }
+                    if (item != null) made.Add(item);
+                }
+                if (clock.Elapsed.TotalMilliseconds > budgetMs)
+                {
+                    progress?.Invoke(0.5f * (j + 1) / particles.Count);
+                    yield return null;
+                    if (into != perEvent[eventIndex]) yield break;   // reset meanwhile
+                    clock.Restart();
+                }
+            }
+            made.Sort((a, b) => a.start.CompareTo(b.start));
+            into.AddRange(made);
+            into.Sort((a, b) => a.start.CompareTo(b.start));
+
+            // The spheres, made ahead: as many per look as this event has.
+            var need = new int[looks.Count];
+            foreach (Item item in into) need[item.look]++;
+            int total = 0, done = 0;
+            for (int k = 0; k < need.Length; k++) total += Math.Max(0, need[k] - looks[k].pool.Count);
+            for (int k = 0; k < need.Length; k++)
+            {
+                Look look = looks[k];
+                while (look.pool.Count < need[k])
+                {
+                    Grow(look);
+                    done++;
+                    if (clock.Elapsed.TotalMilliseconds > budgetMs)
+                    {
+                        progress?.Invoke(0.5f + 0.5f * done / Math.Max(1, total));
+                        yield return null;
+                        if (into != perEvent[eventIndex] || k >= looks.Count || looks[k] != look) yield break;
+                        clock.Restart();
+                    }
+                }
+            }
+            progress?.Invoke(1f);
         }
 
 #if VIRTUE_DEV

@@ -86,6 +86,7 @@ public class TourMaker : MonoBehaviour
         }
 
         LoadTourFilesIntoDropdown();
+        AttachFileBrowser();
         SavedSettings.Register(this, SaveSettings);
 
         tourMenu.SetActive(false);
@@ -93,6 +94,27 @@ public class TourMaker : MonoBehaviour
         // the text box's height follows each scene's text
         VirtueCore.Shared.TourTextFit.Attach(tourText, titleText, bodyText);
         inTour = true;
+    }
+
+    // Which tourFiles entries are from the user's data folder.
+    private readonly List<bool> tourIsUser = new List<bool>();
+
+    // The tour list opens in a file browser window (VirtueCore.Shared.FileBrowser)
+    // with folders and search, built-in and user tours together. Picking a
+    // tour only selects it; Start Tour starts it.
+    private void AttachFileBrowser()
+    {
+        Transform menu = tourDropdown != null ? tourDropdown.transform.parent : null;
+        if (menu == null) return;
+        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = tourDropdown,
+            title = "Tour Files",
+            isUser = i => i >= 0 && i < tourIsUser.Count && tourIsUser[i],
+            style = menu.Find("Start Tour")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("Menu Text")?.GetComponent<Graphic>(),
+        });
     }
 
     private const string TourKey = "tour.selected";
@@ -125,6 +147,7 @@ public class TourMaker : MonoBehaviour
 
         tourDropdown.ClearOptions();
         tourFiles.Clear();
+        tourIsUser.Clear();
 
         List<string> displayNames = new List<string>();
         int defaultIndex = -1;
@@ -143,6 +166,7 @@ public class TourMaker : MonoBehaviour
                 continue;
 
             tourFiles.Add(fullPath);
+            tourIsUser.Add(entry.User);
             displayNames.Add(name);
 
             if (name == defaultName)

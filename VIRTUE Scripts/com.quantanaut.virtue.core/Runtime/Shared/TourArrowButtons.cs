@@ -36,6 +36,31 @@ namespace VirtueCore.Shared
                 label.gameObject.SetActive(false);
         }
 
+        // A text button labelled with a word and the tour arrows' triangle
+        // beside it (pointing left before the word, or right after it), the
+        // pair centred in the button: the event menu's Previous and Next.
+        // The label keeps its font and colour; the triangle is as big as the
+        // tour arrows relative to the button.
+        public static void LabelWithArrow(RectTransform button, string word, bool left, Sprite arrow)
+        {
+            if (button == null || arrow == null) return;
+            Text label = button.GetComponentInChildren<Text>(true);
+            if (label == null) return;
+            label.text = word;
+            label.alignment = TextAnchor.MiddleCenter;
+
+            var labelRect = (RectTransform)label.transform;
+            float textWidth = label.preferredWidth * labelRect.localScale.x;
+            float icon = Mathf.Round(button.rect.height * 0.45f);
+            float gap = icon * 0.4f;
+            float group = icon + gap + textWidth;
+
+            float iconX = left ? -group / 2f + icon / 2f : group / 2f - icon / 2f;
+            float textX = left ? group / 2f - textWidth / 2f : -group / 2f + textWidth / 2f;
+            labelRect.anchoredPosition = new Vector2(textX, labelRect.anchoredPosition.y);
+            AddIcon(button, arrow, label.color, icon, new Vector2(iconX, 0f), flip: left);
+        }
+
         // An icon image on a button, centred at `offset` from the button's
         // centre (or, with leftInset > 0, that far in from its left edge).
         public static Image AddIcon(RectTransform button, Sprite sprite, Color ink, float size, Vector2 offset,

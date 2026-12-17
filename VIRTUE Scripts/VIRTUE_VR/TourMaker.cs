@@ -53,6 +53,7 @@ public class TourMaker : MonoBehaviour
         }
 
         LoadTourFilesIntoDropdown();
+        AttachFileBrowser();
 
         // The tour selected last time, if it's still there.
         string savedTour = SavedSettings.GetString(TourKey, null);
@@ -65,6 +66,22 @@ public class TourMaker : MonoBehaviour
         SavedSettings.Register(this, SaveSettings);
 
         tourMenu.SetActive(false);
+    }
+
+    // Clicking the dropdown opens a file browser window
+    // (VirtueCore.Shared.FileBrowser) instead of the dropdown's list.
+    private void AttachFileBrowser()
+    {
+        Transform menu = tourDropdown != null ? tourDropdown.transform.parent : null;
+        if (menu == null) return;
+        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = tourDropdown,
+            title = "Tour Files",
+            style = menu.Find("Start Tour")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("MenuTitle")?.GetComponent<Graphic>(),
+        });
     }
 
     private const string TourKey = "tour.selected";

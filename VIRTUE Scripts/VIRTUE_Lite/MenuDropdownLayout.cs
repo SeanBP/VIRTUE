@@ -1,12 +1,11 @@
 using TMPro;
 using UnityEngine;
 
-// Widens the event and tour dropdowns into the empty part of their menus,
-// since file names are typically longer than the fields the scene gives
-// them. Done in code at startup so the scene doesn't need editing:
+// Widens the tour dropdown into the empty part of its menu, since file names
+// are typically longer than the field the scene gives it. Done in code at
+// startup so the scene doesn't need editing. (The event dropdown already
+// spans the event menu's two columns: EventLoader.BuildSpeedRow.)
 //
-//  * Event Menu: the dropdown's right edge moves to the right edge of the
-//    column below it ("Time After"), filling the empty slot beside it.
 //  * Tour Menu: the dropdown and Start Tour span the menu's width, with the
 //    same margin on both sides; the "Tour File" label beside the dropdown is
 //    hidden (the menu title already says "Tour Menu").
@@ -19,15 +18,6 @@ public static class MenuDropdownLayout
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Apply()
     {
-        EventLoader events = Object.FindAnyObjectByType<EventLoader>(FindObjectsInactive.Include);
-        if (events != null && events.fileDropdown != null)
-        {
-            RectTransform dropdown = (RectTransform)events.fileDropdown.transform;
-            RectTransform column = Sibling(dropdown, "Time After");
-            if (column != null)
-                SetRightEdge(dropdown, RightEdge(column));
-        }
-
         TourMaker tours = Object.FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include);
         if (tours != null && tours.tourDropdown != null)
         {
@@ -60,9 +50,6 @@ public static class MenuDropdownLayout
 
     private static float LeftEdge(RectTransform rt) =>
         AnchorX(rt) + rt.anchoredPosition.x - rt.pivot.x * rt.sizeDelta.x;
-
-    private static float RightEdge(RectTransform rt) =>
-        LeftEdge(rt) + rt.sizeDelta.x;
 
     // Keeps the left edge, moves the right edge.
     private static void SetRightEdge(RectTransform rt, float right)

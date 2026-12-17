@@ -35,7 +35,14 @@ namespace VirtueCore.Shared
             int index = -1;
 
             if (reqPath.Contains("/"))
+            {
                 index = FindByName(names, reqPath, PathKey);
+                // Then as the end of an entry's path: files refer to each
+                // other from the lab down ("CERN/LHC/ATLAS.json"), and those
+                // folders are inside the subject's ("Particle Physics/...").
+                if (index < 0)
+                    index = FindByName(names, reqPath, n => PathEnd(n, reqPath));
+            }
 
             if (index < 0)
                 index = FindByName(names, Path.GetFileName(reqPath), n => Path.GetFileName(PathKey(n)));
@@ -79,6 +86,16 @@ namespace VirtueCore.Shared
             if (index < 0) index = Find(names, n => Same(FileListing.StripExtension(key(n)), req));
             if (index < 0) index = Find(names, n => Same(FileListing.StripExtension(key(n)), reqStem));
             return index;
+        }
+
+        // The last part of an entry's path, with as many folders as `req` has.
+        private static string PathEnd(string entry, string req)
+        {
+            string key = PathKey(entry);
+            int at = key.Length;
+            for (int n = req.Split('/').Length; n > 0 && at > 0; n--)
+                at = key.LastIndexOf('/', at - 1);
+            return at > 0 ? key.Substring(at + 1) : key;
         }
 
         // '/' separators, no leading "./" or '/'.
@@ -158,6 +175,7 @@ namespace VirtueCore.Shared
             copy.name = "Placeholder (empty selection)";
             TMP_Text text = copy.GetComponent<TMP_Text>();
             text.text = "";
+            text.raycastTarget = false;   // it lies over the button that opens the file browser
             dropdown.placeholder = text;
         }
 

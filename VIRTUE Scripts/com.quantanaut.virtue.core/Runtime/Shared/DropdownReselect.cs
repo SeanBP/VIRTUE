@@ -32,6 +32,7 @@ namespace VirtueCore.Shared
             if (watcher == null)
                 watcher = dropdown.gameObject.AddComponent<DropdownReselect>();
             watcher.Reselected += onReselected;
+            DropdownFileName.Attach(dropdown);   // the file dropdowns: names without folders
             return watcher;
         }
 

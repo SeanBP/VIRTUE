@@ -1,0 +1,140 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace VirtueCore.Shared
+{
+    // A loading bar under a caption, in place of "Loading events: 40%
+    // complete" messages: made at run time beside a message text (the
+    // loaders' errorText), in its font, size and colour, so the scenes stay
+    // as they are. Show(label, fraction) fills it to fraction (0..1); a
+    // negative fraction shows a block sliding to and fro, for steps whose
+    // length isn't known (reading a file). Hide() removes it from view.
+    public sealed class LoadingBar : MonoBehaviour
+    {
+        private Text caption;
+        private RectTransform track, fill;
+        private float fraction;
+        private bool unknown;
+
+        // The bar beside `style` (made the first time).
+        public static LoadingBar For(Text style)
+        {
+            if (style == null) return null;
+            Transform parent = style.transform.parent;
+            Transform old = parent != null ? parent.Find("Loading Bar") : null;
+            if (old != null && old.TryGetComponent(out LoadingBar existing)) return existing;
+            var go = new GameObject("Loading Bar", typeof(RectTransform));
+            var bar = go.AddComponent<LoadingBar>();
+            bar.Build(style);
+            go.SetActive(false);
+            return bar;
+        }
+
+        // Above everything else on screen (the menus, the file browser):
+        // its own canvas layer, drawn last.
+        private const int SortingOrder = 30000;
+
+        public void Show(string label, float fraction)
+        {
+            if (!gameObject.activeSelf)
+            {
+                gameObject.SetActive(true);
+                // (Set once active: a nested canvas only takes these then.)
+                Canvas layer = GetComponent<Canvas>();
+                if (layer == null) layer = gameObject.AddComponent<Canvas>();
+                layer.overrideSorting = true;
+                layer.sortingOrder = SortingOrder;
+            }
+            if (caption != null && caption.text != label) caption.text = label;
+            unknown = fraction < 0f;
+            this.fraction = Mathf.Clamp01(fraction);
+            if (!unknown) SetFill(0f, this.fraction);
+        }
+
+        public void Hide()
+        {
+            if (gameObject.activeSelf) gameObject.SetActive(false);
+        }
+
+        private void Update()
+        {
+            if (!unknown) return;
+            // A third of the bar, sliding to and fro.
+            float x = Mathf.PingPong(Time.unscaledTime * 0.8f, 1f) * (2f / 3f);
+            SetFill(x, x + 1f / 3f);
+        }
+
+        private void SetFill(float from, float to)
+        {
+            if (fill == null) return;
+            fill.anchorMin = new Vector2(from, 0f);
+            fill.anchorMax = new Vector2(to, 1f);
+            fill.offsetMin = fill.offsetMax = Vector2.zero;
+        }
+
+        private void Build(Text style)
+        {
+            var styleRect = (RectTransform)style.transform;
+            var root = (RectTransform)transform;
+            root.SetParent(styleRect.parent, false);
+            root.anchorMin = styleRect.anchorMin;
+            root.anchorMax = styleRect.anchorMax;
+            root.pivot = new Vector2(0.5f, 1f);
+            root.localScale = styleRect.localScale;
+            float size = style.fontSize;
+            float width = size * 16f, barHeight = Mathf.Round(size * 0.55f);
+            root.sizeDelta = new Vector2(width, size * 1.4f + barHeight + size * 0.3f);
+            // Where the message's text is (its middle line).
+            Vector2 centre = styleRect.anchoredPosition +
+                             new Vector2((0.5f - styleRect.pivot.x) * styleRect.rect.width, (0.5f - styleRect.pivot.y) * styleRect.rect.height);
+            root.anchoredPosition = centre + new Vector2(0f, size * 0.7f);
+
+            var captionRect = NewRect("Caption", root);
+            captionRect.anchorMin = new Vector2(0f, 1f); captionRect.anchorMax = new Vector2(1f, 1f);
+            captionRect.pivot = new Vector2(0.5f, 1f);
+            captionRect.sizeDelta = new Vector2(0f, size * 1.4f);
+            captionRect.anchoredPosition = Vector2.zero;
+            caption = captionRect.gameObject.AddComponent<Text>();
+            caption.font = style.font;
+            caption.fontSize = style.fontSize;
+            caption.fontStyle = style.fontStyle;
+            caption.color = style.color;
+            caption.alignment = TextAnchor.MiddleCenter;
+            caption.horizontalOverflow = HorizontalWrapMode.Overflow;
+            caption.raycastTarget = false;
+            foreach (Shadow s in style.GetComponents<Shadow>())
+            {
+                Shadow copy = s is Outline ? captionRect.gameObject.AddComponent<Outline>() : captionRect.gameObject.AddComponent<Shadow>();
+                copy.effectColor = s.effectColor;
+                copy.effectDistance = s.effectDistance;
+            }
+
+            Color ink = style.color;
+            track = NewRect("Track", root);
+            track.anchorMin = new Vector2(0f, 0f); track.anchorMax = new Vector2(1f, 0f);
+            track.pivot = new Vector2(0.5f, 0f);
+            track.sizeDelta = new Vector2(0f, barHeight);
+            track.anchoredPosition = Vector2.zero;
+            var trackImage = track.gameObject.AddComponent<Image>();
+            trackImage.color = new Color(0f, 0f, 0f, 0.55f);
+            trackImage.raycastTarget = false;
+            var border = track.gameObject.AddComponent<Outline>();
+            border.effectColor = new Color(ink.r, ink.g, ink.b, 0.6f);
+            border.effectDistance = new Vector2(1.5f, 1.5f);
+
+            fill = NewRect("Fill", track);
+            var fillImage = fill.gameObject.AddComponent<Image>();
+            fillImage.color = new Color(ink.r, ink.g, ink.b, 0.9f);
+            fillImage.raycastTarget = false;
+            SetFill(0f, 0f);
+        }
+
+        private static RectTransform NewRect(string name, Transform parent)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            return rt;
+        }
+    }
+}

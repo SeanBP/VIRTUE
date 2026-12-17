@@ -140,7 +140,9 @@ public class PauseMenu : MonoBehaviour
     {
         // Keyboard shortcut (e.g. when testing on desktop); in the headset,
         // pointing at the message and clicking it clears it.
-        if (Input.GetKeyDown(KeyCode.Escape))
+        // (VR uses the Input System; UnityEngine.Input throws here.)
+        var keyboard = UnityEngine.InputSystem.Keyboard.current;
+        if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame && !FileBrowser.TryClose())
             ErrorMessage.TryDismiss(errorText);
 
         // Check if eventDropdown is opened

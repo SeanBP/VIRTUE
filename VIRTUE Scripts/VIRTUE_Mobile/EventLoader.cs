@@ -55,12 +55,8 @@ public class EventLoader : MonoBehaviour
     private float LoopClock(float t) =>
         looping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
 
-    // The speed and time fields, parsed only when their text changes, and
-    // the energy scale labels, formatted once per event (Update reads both
+    // The energy scale labels, formatted once per event (Update reads them
     // every frame).
-    private readonly VirtueCore.Shared.ParsedFloat typedSpeed = new VirtueCore.Shared.ParsedFloat();
-    private readonly VirtueCore.Shared.ParsedFloat typedBefore = new VirtueCore.Shared.ParsedFloat();
-    private readonly VirtueCore.Shared.ParsedFloat typedAfter = new VirtueCore.Shared.ParsedFloat();
     private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
     private readonly VirtueCore.Shared.EnergyLabels minLabels = new VirtueCore.Shared.EnergyLabels();
 
@@ -79,6 +75,18 @@ public class EventLoader : MonoBehaviour
     private GameObject[][] hitObjects;
     private GameObject[][] clusterObjects;
     private GameObject[][] jetObjects;
+    // Holds every event object (not the particles, which place themselves
+    // through WorldOrigin.ToRender): it follows the floating origin, so a tour
+    // far from (0, 0, 0) renders its events steadily, and discards a replaced
+    // file's objects without stalling.
+    private readonly EventObjectGroups eventGroups = new EventObjectGroups();
+    private int adoptedEvents = 0;   // events whose objects eventGroups holds
+
+    private void AdoptEventObjects(int i)
+    {
+        eventGroups.Take(i, hitObjects[i], blockObjects[i], clusterObjects[i], jetObjects[i], trackObjects[i]);
+        adoptedEvents = i + 1;
+    }
     private GameObject[][] blockObjects;
     private List<GameObject>[] trackObjects;
     private List<float>[] trackTime;
@@ -102,9 +110,34 @@ public class EventLoader : MonoBehaviour
     private List<string> compatibleVersions = new List<string>();
     private float trackSegmentLength = 0.05f;
     public float speed = 5; //speed of light is [speed] m/s
-    public InputField speedField;
-    public InputField beforeField;
-    public InputField afterField;
+
+    // The event file's own speed and times before and after the collision
+    // (its header, or defaults for any it leaves out). Outside a tour the
+    // events play at fileSpeed times the event menu's speed slider.
+    private float fileSpeed = 5f;
+    private float fileBefore = 10f;
+    private float fileAfter = 50f;
+    private float speedScale = 1f;
+    private Slider speedSlider;
+    private UnityEngine.UI.Text speedCaption;
+
+    // The event clock, in the file's time unit: clockBase at clockStart, then
+    // running at clockSpeed. Moving the speed slider during an event carries
+    // on from where the clock is instead of jumping.
+    private const float LightSpeed = 0.299792f;  // m per ns
+    private float clockBase;
+    private float clockStart;
+    private float clockSpeed;
+
+    private void RestartClock()
+    {
+        start_time = Time.time;
+        clockStart = start_time;
+        clockBase = 0f;
+        clockSpeed = speed;
+    }
+
+    private float EventClock() => clockBase + (Time.time - clockStart) * clockSpeed / LightSpeed;
     private List<string> fileNames = new List<string>();
     private List<string> displayNames = new List<string>();
     // Event files whose header has "hidden": true -- kept out of the
@@ -151,12 +184,172 @@ public class EventLoader : MonoBehaviour
     void Awake()
     {
         LoadFilesIntoDropdown();
+        BuildSpeedRow();
+        ArrowEventButtons();
+        MoveAddButtonIntoBrowser();
+    }
+
+    // ---- File browser ----
+    // The event list opens in a file browser window (VirtueCore.Shared.
+    // FileBrowser) with folders and search. Adding a file happens there
+    // (Add File), so the menu's Upload Event button goes and the dropdown
+    // takes its cell too. Added files are kept (AddedFiles) and listed after
+    // the built-in ones until removed.
+    private VirtueCore.Shared.FileBrowser.Source browserSource;
+    private readonly List<string> browserPaths = new List<string>();
+
+    private void MoveAddButtonIntoBrowser()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        var upload = menu != null ? menu.Find("Upload Event") as RectTransform : null;
+        if (upload == null) return;
+        var dropdownRect = (RectTransform)fileDropdown.transform;
+        float left = dropdownRect.anchoredPosition.x - dropdownRect.sizeDelta.x / 2f;
+        float right = upload.anchoredPosition.x + upload.sizeDelta.x / 2f;
+        upload.gameObject.SetActive(false);
+        dropdownRect.sizeDelta = new Vector2(right - left, dropdownRect.sizeDelta.y);
+        dropdownRect.anchoredPosition = new Vector2((left + right) / 2f, dropdownRect.anchoredPosition.y);
+    }
+
+    private void AttachFileBrowser()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        if (menu == null) return;
+        browserSource = new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = fileDropdown,
+            title = "Event Files",
+            path = i => i >= 0 && i < browserPaths.Count ? browserPaths[i] : null,
+            isUser = i => i >= 0 && i < fileNames.Count && Path.IsPathRooted(fileNames[i]),
+            reselected = ReloadSelected,
+            addFile = AddEventFile,
+            removeUser = RemoveEventFile,
+            style = menu.Find("Load Hits")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("Menu Text")?.GetComponent<Graphic>(),
+        };
+        VirtueCore.Shared.FileBrowser.Attach(browserSource);
+    }
+
+    private void AddEventFile()
+    {
+        errorText.text = "";
+        NativeFilePicker.PickFile(path =>
+        {
+            if (path == null) return;
+            if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+            {
+                errorText.text = "Not a .json file";
+                return;
+            }
+            AddedFiles.Add("Events", path, browserSource, added =>
+            {
+                RefreshFileList();
+                int index = fileNames.IndexOf(added);
+                if (index < 0) return;
+                // Selecting it loads it (the dropdown's onValueChanged); the
+                // file already selected (replaced) is loaded again.
+                if (fileDropdown.value == index) ReloadSelected(index);
+                else fileDropdown.value = index;
+            }, message => errorText.text = message);
+        });
+    }
+
+    private void RemoveEventFile(int index)
+    {
+        if (index < 0 || index >= fileNames.Count) return;
+        if (!AddedFiles.Remove(fileNames[index])) return;
+        // The loaded event stays loaded; it's just no longer listed.
+        RefreshFileList();
+    }
+
+    // Lists the files again, keeping the current file shown.
+    private void RefreshFileList()
+    {
+        LoadFilesIntoDropdown();
+        int listed = FileSelection.FindExact(fileNames, filename);
+        if (listed >= 0)
+            FileSelection.ShowSelection(fileDropdown, listed);
+        else if (!string.IsNullOrEmpty(filename))
+            FileSelection.ShowUnlisted(fileDropdown, ListLabel(filename));
+        else
+            FileSelection.ShowSelection(fileDropdown, -1);
+    }
+
+    // A file's label: an added file by its name, a built-in one by its folder.
+    private static string ListLabel(string name) =>
+        Path.IsPathRooted(name) ? Path.GetFileNameWithoutExtension(name) : ResourceFolders.DisplayName("Events", name);
+
+    // Previous and Next with the tour arrows' solid triangles beside their
+    // words (VirtueCore.Shared.TourArrowButtons), in place of thin arrows.
+    private static Sprite arrowSprite;
+
+    private void ArrowEventButtons()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        if (menu == null) return;
+        if (arrowSprite == null) arrowSprite = VirtueCore.Shared.TourArrowButtons.MakeIcon(false);
+        VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find("Previous Event") as RectTransform, "Previous", true, arrowSprite);
+        VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find("Next Event") as RectTransform, "Next", false, arrowSprite);
+    }
+
+    // ---- Event speed ----
+    // A speed row (caption and slider, see VirtueCore.Shared.EventSpeedRow)
+    // added to the event menu above the event file dropdown, as the model
+    // menu has its expand slider above its dropdown; the menu grows by a row
+    // (as tall as the model menu), its bottom edge staying where it is. Done
+    // in Awake, before PauseMenu.Start records the menus' places.
+    private void BuildSpeedRow()
+    {
+        var menu = fileDropdown != null ? fileDropdown.transform.parent as RectTransform : null;
+        if (menu == null) return;
+        Button left = menu.Find("Clear Hits")?.GetComponent<Button>();
+        Button right = menu.Find("Loop Animation")?.GetComponent<Button>();
+        var title = menu.Find("Menu Text") as RectTransform;
+        ComponentMaker models = FindAnyObjectByType<ComponentMaker>(FindObjectsInactive.Include);
+        Slider template = models != null ? models.explodeSlider : null;
+        if (left == null || right == null || template == null) return;
+
+        var leftRect = (RectTransform)left.transform;
+        var rightRect = (RectTransform)right.transform;
+        float row = leftRect.sizeDelta.y;
+        float speedY = ((RectTransform)fileDropdown.transform).anchoredPosition.y + row;
+        speedSlider = VirtueCore.Shared.EventSpeedRow.Build(left, template, title != null ? title.GetComponent<Graphic>() : null,
+            new Vector2(leftRect.anchoredPosition.x, speedY), new Vector2(rightRect.anchoredPosition.x, speedY), out speedCaption);
+        if (speedSlider == null) return;
+
+        // The title row above the speed row; the menu up to its top.
+        if (title != null)
+            title.anchoredPosition = new Vector2(title.anchoredPosition.x, speedY + row);
+        float height = speedY + row / 2f + row;
+        float grow = height - menu.sizeDelta.y;
+        menu.sizeDelta = new Vector2(menu.sizeDelta.x, height);
+        menu.anchoredPosition += new Vector2(0f, menu.pivot.y * grow * menu.localScale.y);
+
+        speedScale = Mathf.Clamp(SavedSettings.GetFloat(SpeedScaleKey, 1f), 0f, VirtueCore.Shared.EventSpeedRow.Max);
+        ShowSpeedScale();
+        speedSlider.onValueChanged.AddListener(SetSpeedScale);
+        SavedSettings.Register(this, () => SavedSettings.SetFloat(SpeedScaleKey, speedScale));
+    }
+
+    // In steps of 0.1, so 1.0 (the file's speed) is easy to get back to.
+    private void SetSpeedScale(float value)
+    {
+        speedScale = Mathf.Round(value * 10f) / 10f;
+        ShowSpeedScale();
+    }
+
+    private void ShowSpeedScale()
+    {
+        if (speedSlider != null) speedSlider.SetValueWithoutNotify(speedScale);
+        if (speedCaption != null) speedCaption.text = VirtueCore.Shared.EventSpeedRow.Caption(speedScale);
     }
 
     void Start()
     {
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        AttachFileBrowser();
         SavedSettings.Register(this, SaveSettings);
 
         if (RestoreSavedEvent())
@@ -192,6 +385,7 @@ public class EventLoader : MonoBehaviour
     // saved file's own header.model_file isn't chased on startup:
     // ComponentMaker restores the model that was loaded last time instead.
     private const string EventFileKey = "event.file";
+    private const string SpeedScaleKey = "event.speedScale";   // the speed slider
     private const string IndexKey = "event.index";
     private const string PlaybackKey = "event.playback";
 
@@ -556,7 +750,7 @@ public class EventLoader : MonoBehaviour
     // if none is) and destroys anything it had created so far, so a new
     // load always starts from a clean slate. Safe to call regardless of
     // whether the previous load finished naturally, was still in progress,
-    // or never started -- DestroyGameObjects tolerates null arrays, which
+    // or never started -- it tolerates null arrays, which
     // covers the case where this runs before any load has ever populated
     // them.
     private void CancelAndClearCurrentLoad()
@@ -575,16 +769,25 @@ public class EventLoader : MonoBehaviour
         animating = false;
         looping = false;
 
+        eventGroups.Clear(iEvt, clearingiEvt);
         start_time = 0f;
         iEvt = 0;
         clearingiEvt = -1;
-
-        DestroyGameObjects(hitObjects);
-        DestroyGameObjects(jetObjects);
-        DestroyGameObjects(clusterObjects);
-        DestroyGameObjects(trackObjects);
-        DestroyGameObjects(blockObjects);
-
+        // An event that was still being made isn't in eventGroups yet. The
+        // rest of the arrays are emptied: their objects are on their way out.
+        for (int i = 0; hitObjects != null && i < hitObjects.Length; i++)
+        {
+            if (i >= adoptedEvents)
+            {
+                DestroyGameObjects(hitObjects[i]);
+                DestroyGameObjects(blockObjects[i]);
+                DestroyGameObjects(clusterObjects[i]);
+                DestroyGameObjects(jetObjects[i]);
+                DestroyGameObjects(trackObjects[i]);
+            }
+            EmptyEventArrays(i);
+        }
+        adoptedEvents = 0;
         particles.DestroyAll();
         playback.Clear();
 
@@ -805,6 +1008,7 @@ public class EventLoader : MonoBehaviour
                 }
                 yield return null;
 
+                AdoptEventObjects(i);
                 if (eventOk)
                 {
                     try { particles.AddEvent(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial); }
@@ -826,7 +1030,7 @@ public class EventLoader : MonoBehaviour
             UnityEngine.Debug.LogError("Event JSON file is not version " + targetVersion + ".");
         }
 
-        start_time = Time.time;
+        RestartClock();
 
         hasEventContent = EventsHaveContent();
 
@@ -851,9 +1055,11 @@ public class EventLoader : MonoBehaviour
     {
         loadingEvent = true;
 
-        TextAsset[] files = Resources.LoadAll<TextAsset>("Events");
+        // An added file (AddedFiles) by its path; a built-in one from Resources.
+        bool added = Path.IsPathRooted(filename ?? "");
+        TextAsset[] files = added ? null : Resources.LoadAll<TextAsset>("Events");
         int fileIndex = 0;
-        for (int i = 0; i < files.Length; i++)
+        for (int i = 0; files != null && i < files.Length; i++)
         {
             if (String.Equals(files[i].name, filename))
             {
@@ -868,8 +1074,7 @@ public class EventLoader : MonoBehaviour
         try
         {
 
-            TextAsset jsonFile = files[fileIndex];
-            fileContents = jsonFile.text;
+            fileContents = added ? File.ReadAllText(filename) : files[fileIndex].text;
 
             // Parse JSON file to EventDataWrapper class
             eventDataWrapper = EventFile.FromJson(fileContents);
@@ -957,6 +1162,7 @@ public class EventLoader : MonoBehaviour
                 }
                 yield return null;
 
+                AdoptEventObjects(i);
                 if (eventOk)
                 {
                     try { particles.AddEvent(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial); }
@@ -978,7 +1184,7 @@ public class EventLoader : MonoBehaviour
             UnityEngine.Debug.LogError("Event JSON file is not version " + targetVersion + ".");
         }
 
-        start_time = Time.time;
+        RestartClock();
 
         hasEventContent = EventsHaveContent();
 
@@ -1008,7 +1214,6 @@ public class EventLoader : MonoBehaviour
         VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, Mathf.Max(eventDataWrapper.header.time_before, eventDataWrapper.header.time_after)));
         showTime = eventDataWrapper.header.show_time;
         nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
-        UpdateTimeUnitLabels();
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
         scale = eventDataWrapper.header.scale;
         string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
@@ -1045,42 +1250,14 @@ public class EventLoader : MonoBehaviour
         }
     }
 
-    // Applies an event file's time_before/time_after/speed. Any value the
-    // file doesn't set (negative) goes back to the default rather than
-    // keeping whatever the previously loaded file set.
-    //
-    // beforeField/afterField/speedField are unassigned in this project's
-    // scene -- unlike Lite/Desktop, Mobile has no visible InputField UI for
-    // these. When a field exists, its text is written (Update() parses that
-    // back each frame, falling back to its default on empty text). When it
-    // doesn't, the runtime value is set directly, the same way
-    // AnimateEventCoroutine does for tours.
-    // The time before/after fields' placeholders name the file's time unit.
-    private void UpdateTimeUnitLabels()
-    {
-        string label = EventHeaderMath.TimeUnitLabel(timeUnit);
-        if (beforeField != null && beforeField.placeholder is UnityEngine.UI.Text before)
-            before.text = "[" + label + "] Before";
-        if (afterField != null && afterField.placeholder is UnityEngine.UI.Text after)
-            after.text = "[" + label + "] After";
-    }
-
+    // Takes the speed and times before/after from an event file's header.
+    // Any the file doesn't set (negative) or sets out of range gets a default
+    // for the file's scale, rather than keeping the previous file's.
     private void ApplyTimingSettings(float timeBefore, float timeAfter, float newSpeed)
     {
-        if (beforeField != null)
-            beforeField.text = timeBefore >= 0f ? timeBefore.ToString() : "";
-        else
-            timeBeforeCollision = timeBefore >= 0f ? timeBefore : 0.001f * 15f / totScale;
-
-        if (afterField != null)
-            afterField.text = timeAfter >= 0f ? timeAfter.ToString() : "";
-        else
-            timeAfterCollision = timeAfter >= 0f ? timeAfter : 0.001f * 60f / totScale;
-
-        if (speedField != null)
-            speedField.text = newSpeed >= 0f ? newSpeed.ToString() : "";
-        else
-            speed = newSpeed >= 0f ? newSpeed : 0.001f * 5f / totScale;
+        fileSpeed = newSpeed >= 0f && newSpeed <= EventHeaderMath.MaxSpeed ? newSpeed : 0.001f * 5f / totScale;
+        fileBefore = timeBefore >= 0f && timeBefore <= EventHeaderMath.MaxTime ? timeBefore : 0.001f * 15f / totScale;
+        fileAfter = timeAfter >= 0f && timeAfter <= EventHeaderMath.MaxTime ? timeAfter : 0.001f * 60f / totScale;
     }
 
     private void ResetTimingSettings()
@@ -1131,20 +1308,27 @@ public class EventLoader : MonoBehaviour
         // and event navigation to iterate over instead of null-refing.
         for (int i = 0; i < numEvents; i++)
         {
-            hitObjects[i] = Array.Empty<GameObject>();
-            blockObjects[i] = Array.Empty<GameObject>();
-            clusterObjects[i] = Array.Empty<GameObject>();
-            jetObjects[i] = Array.Empty<GameObject>();
-            trackObjects[i] = new List<GameObject>();
-            hitTime[i] = Array.Empty<float>();
-            blockTime[i] = Array.Empty<float>();
-            clusterTime[i] = Array.Empty<float>();
-            jetTime[i] = Array.Empty<float>();
-            trackTime[i] = new List<float>();
+            EmptyEventArrays(i);
             infoTexts[i] = "";
         }
+        adoptedEvents = 0;
+
 
         particles.Reset(numEvents, units, scale, nsPerTimeUnit, eScale, headerBField, bFieldDirection);
+    }
+
+    private void EmptyEventArrays(int i)
+    {
+        hitObjects[i] = Array.Empty<GameObject>();
+        blockObjects[i] = Array.Empty<GameObject>();
+        clusterObjects[i] = Array.Empty<GameObject>();
+        jetObjects[i] = Array.Empty<GameObject>();
+        trackObjects[i] = new List<GameObject>();
+        hitTime[i] = Array.Empty<float>();
+        blockTime[i] = Array.Empty<float>();
+        clusterTime[i] = Array.Empty<float>();
+        jetTime[i] = Array.Empty<float>();
+        trackTime[i] = new List<float>();
     }
 
     private void ParseEnergyScale(Event_Data eventData, int index)
@@ -1193,34 +1377,21 @@ public class EventLoader : MonoBehaviour
                 MinText.text = "";
             }
 
-            // speedField/beforeField/afterField are null on Mobile (no UI
-            // for them) -- skip re-reading from the field entirely rather
-            // than letting float.Parse throw on a null .text access every
-            // frame, which used to silently reset speed/timeBeforeCollision/
-            // timeAfterCollision back to a hardcoded default every frame,
-            // permanently overwriting whatever ParseHeader had just applied
-            // directly from the event file's header.
-            if (!inTour && speedField != null)
-                speed = typedSpeed.TryGet(speedField != null ? speedField.text : null, out float typedSpeedValue) ? typedSpeedValue : 0.001f * 5f / totScale;
-            if (speed < 0 || speed > EventHeaderMath.MaxSpeed)
+            // A tour scene sets its own speed and time before (AnimateEvent).
+            if (!inTour)
             {
-                if (!inTour && speedField != null)
-                    speed = 0.001f * 5f / totScale;
+                speed = Mathf.Min(fileSpeed * speedScale, EventHeaderMath.MaxSpeed);
+                timeBeforeCollision = fileBefore;
             }
+            timeAfterCollision = fileAfter;
 
-            if (!inTour && beforeField != null)
-                timeBeforeCollision = typedBefore.TryGet(beforeField != null ? beforeField.text : null, out float typedBeforeValue) ? typedBeforeValue : 0.001f * 15f / totScale;
-            if (timeBeforeCollision < 0 || timeBeforeCollision > EventHeaderMath.MaxTime)
+            // The speed changed (the slider moved): the clock carries on
+            // from where it is at the new speed.
+            if (speed != clockSpeed)
             {
-                if (!inTour && beforeField != null)
-                    timeBeforeCollision = 0.001f * 15f / totScale;
-            }
-
-            if (afterField != null)
-                timeAfterCollision = typedAfter.TryGet(afterField.text, out float typedAfterValue) ? typedAfterValue : 0.001f * 60f / totScale;
-            if (timeAfterCollision < 0 || timeAfterCollision > EventHeaderMath.MaxTime)
-            {
-                timeAfterCollision = 0.001f * 5f / totScale;
+                clockBase = EventClock();
+                clockStart = Time.time;
+                clockSpeed = speed;
             }
 
             if (looping)
@@ -1232,13 +1403,11 @@ public class EventLoader : MonoBehaviour
                 loopEvents.text = "Start Event Loop";
             }
 
-            float c = 0.299792f;  // Speed of light in meters per nanosecond
-
             if (activeCoroutines == 0)
             {
                 if (animating)
                 {
-                    float elapsedTime = (Time.time - start_time) * speed / c;
+                    float elapsedTime = EventClock();
 
                     timeText.text = hasEventContent && showTime ? EventHeaderMath.FormatTime(LoopClock(elapsedTime) - timeBeforeCollision, timeUnit) : "";
 
@@ -1254,8 +1423,8 @@ public class EventLoader : MonoBehaviour
                             int nextEvt = (iEvt + 1) % hitObjects.Length;
                             if (nextEvt == iEvt) RestartEventInPlace(iEvt);
                             else StartCoroutine(ClearHitsCoroutine(iEvt));
-                            start_time = Time.time;
-                            elapsedTime = (Time.time - start_time) * speed / c;
+                            RestartClock();
+                            elapsedTime = EventClock();
                             iEvt = nextEvt;
                         }
                     }
@@ -1304,7 +1473,7 @@ public class EventLoader : MonoBehaviour
             }
             else
             {
-                start_time = Time.time;
+                RestartClock();
             }
         }
     }
@@ -1328,7 +1497,7 @@ public class EventLoader : MonoBehaviour
             }
             else
             {
-                start_time = Time.time;
+                RestartClock();
             }
         }
     }
@@ -1337,7 +1506,7 @@ public class EventLoader : MonoBehaviour
     {
         if (activeCoroutines == 0 && loadingEvent == false)
         {
-            start_time = Time.time;
+            RestartClock();
             if (looping == true)
             {
                 StartCoroutine(ClearHitsCoroutine(iEvt));
@@ -1359,7 +1528,7 @@ public class EventLoader : MonoBehaviour
             StartCoroutine(ClearHitsCoroutine(iEvt));
             looping = false;
             animating = true;
-            start_time = Time.time;
+            RestartClock();
         }
     }
 
@@ -1380,7 +1549,7 @@ public class EventLoader : MonoBehaviour
     {
         if (activeCoroutines == 0 && loadingEvent == false)
         {
-            start_time = Time.time;
+            RestartClock();
             animating = false;
             looping = false;
             eventShown = false;
@@ -1396,7 +1565,7 @@ public class EventLoader : MonoBehaviour
     {
         if (activeCoroutines == 0 && loadingEvent == false)
         {
-            start_time = Time.time;
+            RestartClock();
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 
@@ -1439,10 +1608,22 @@ public class EventLoader : MonoBehaviour
         }
         listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
-        foreach (var (name, _) in listed)
+        browserPaths.Clear();
+        foreach (var (name, key) in listed)
         {
             fileNames.Add(name);
             displayNames.Add(ResourceFolders.DisplayName("Events", name));
+            browserPaths.Add(key);
+        }
+
+        // Then the files the user added (by path, so they can't be taken
+        // for built-in ones), marked if a built-in file has the same label.
+        foreach (string path in AddedFiles.List("Events", ".json"))
+        {
+            string label = Path.GetFileNameWithoutExtension(path);
+            fileNames.Add(path);
+            displayNames.Add(displayNames.Contains(label) ? label + " (user)" : label);
+            browserPaths.Add(label);
         }
 
         fileDropdown.AddOptions(displayNames);
@@ -1466,34 +1647,12 @@ public class EventLoader : MonoBehaviour
         LoadFile();
     }
 
-    void DestroyGameObjects(List<GameObject>[] gameObjectsList)
+    void DestroyGameObjects(IEnumerable<GameObject> objects)
     {
-        if (gameObjectsList == null) return;
-
-        foreach (var objects in gameObjectsList)
-        {
-            foreach (var obj in objects)
-            {
-                if (obj != null)
-                    Destroy(obj);
-            }
-            objects.Clear();
-        }
+        if (objects == null) return;
+        foreach (GameObject obj in objects)
+            if (obj != null) Destroy(obj);
     }
-    void DestroyGameObjects(GameObject[][] objectsArray)
-    {
-        if (objectsArray == null) return;
-
-        foreach (var objects in objectsArray)
-        {
-            foreach (var obj in objects)
-            {
-                if (obj != null)
-                    Destroy(obj);
-            }
-        }
-    }
-
     // Bumped whenever the current event's objects are destroyed (a new
     // load, or leaving a tour). A ClearHitsCoroutine still working through
     // the old objects in batches then stops at its next batch -- instead of

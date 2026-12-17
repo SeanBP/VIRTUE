@@ -13,6 +13,10 @@ namespace VirtueCore.Shared
     // hide the events behind them.
     public static class SceneModels
     {
+        // Where the file browser lists them (the ePIC menageries), beside
+        // the model files in StreamingAssets/Models or Resources/Models.
+        public const string Folder = "Particle Physics/BNL/EIC";
+
         private static readonly string[] Removed = { "ePIC-Bus" };
 
         private static readonly string[,] Renamed =

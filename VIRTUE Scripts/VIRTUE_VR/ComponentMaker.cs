@@ -83,6 +83,25 @@ public class ComponentMaker : MonoBehaviour
         ".json", ".fbx"
     };
 
+    // Clicking the dropdown opens a file browser window
+    // (VirtueCore.Shared.FileBrowser) instead of the dropdown's list.
+    private void AttachFileBrowser()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        if (menu == null) return;
+        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        {
+            dropdown = fileDropdown,
+            title = "Model Files",
+            // The scene's own models go in the folder of the files they belong with.
+            path = i => objectIndexes.Contains(i) ? VirtueCore.Shared.SceneModels.Folder + "/" + displayNames[i] : null,
+            reselected = ReloadSelected,
+            style = menu.Find("Toggle Model")?.GetComponent<Button>(),
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = menu.Find("MenuTitle")?.GetComponent<Graphic>(),
+        });
+    }
+
     // Start is called before the first frame update
     void Start()
     {
@@ -93,6 +112,7 @@ public class ComponentMaker : MonoBehaviour
         figures.SetActive(false);
         LoadFilesIntoDropdown();
         DropdownReselect.Attach(fileDropdown, ReloadSelected);
+        AttachFileBrowser();
         SavedSettings.Register(this, SaveSettings);
 
         if (RestoreSavedModel())
@@ -599,11 +619,13 @@ public class ComponentMaker : MonoBehaviour
         }
 
         // Find and deactivate all objects tagged "Detector" that are not part of the "Models" root
-        GameObject[] allObjects = GameObject.FindObjectsOfType<GameObject>();
+        // (by tag, not through every object: an event file can have hundreds
+        // of thousands)
+        GameObject[] allObjects = GameObject.FindGameObjectsWithTag("Detector");
         List<GameObject> detectorObjects = new List<GameObject>();
         foreach (var obj in allObjects)
         {
-            if (obj.CompareTag("Detector") && (obj.transform.parent == null || obj.transform.root.name != "Models"))
+            if ((obj.transform.parent == null || obj.transform.root.name != "Models"))
             {
                 detectorObjects.Add(obj);
             }
@@ -860,7 +882,7 @@ public class ComponentMaker : MonoBehaviour
             }
 
             fileNames.Add(fileName); // Store for selection handling
-            displayNames.Add(FileListing.DisplayName(fileName)); // "LHC/ATLAS"
+            displayNames.Add(FileListing.DisplayName(fileName)); // "CERN/LHC/ATLAS"
         }
 
 

@@ -192,11 +192,13 @@ public class PauseMenu : MonoBehaviour
     void Update()
     {
         // Android's back button arrives as KeyCode.Escape.
-        if (Input.GetKeyDown(KeyCode.Escape) && !ErrorMessage.TryDismiss(errorText))
+        // It closes an open file browser (or its question) first.
+        if (Input.GetKeyDown(KeyCode.Escape) && !VirtueCore.Shared.FileBrowser.TryClose() && !ErrorMessage.TryDismiss(errorText))
             VirtueCore.Shared.CreditsView.TryClose(credits);
 
-        // Swipes on the credits scroll them; they don't pause or resume.
-        if (VirtueCore.Shared.CreditsView.IsOpen)
+        // Swipes on the credits scroll them; they don't pause or resume;
+        // touches in a file browser are its own (scrolling its list).
+        if (VirtueCore.Shared.CreditsView.IsOpen || VirtueCore.Shared.FileBrowser.IsOpen)
         {
             isSwiping = false;
             hudTapCandidate = false;

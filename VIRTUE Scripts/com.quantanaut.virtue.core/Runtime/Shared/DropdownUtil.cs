@@ -19,6 +19,9 @@ namespace VirtueCore.Shared
         // key, so the user sees the camera rise and a list pop up from below.
         public static void CloseOpenDropdowns()
         {
+            // A file browser opened from a dropdown goes too.
+            FileBrowser.TryClose();
+
             TMP_Dropdown[] dropdowns = Object.FindObjectsByType<TMP_Dropdown>();
             foreach (TMP_Dropdown dropdown in dropdowns)
             {
