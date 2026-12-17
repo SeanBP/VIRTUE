@@ -189,6 +189,36 @@ public class EventLoader : MonoBehaviour
         MoveAddButtonIntoBrowser();
     }
 
+    // ---- Event information ----
+    // In the HUD's left part, clear of the event in the middle of the
+    // screen: a text too long for one line there is split over two about
+    // equal ones, only as wide as that takes (a third line would run into
+    // the colour bar below).
+    private const float InfoWidth = 240f, InfoMaxWidth = 530f, InfoOneLine = 20f, InfoTwoLines = 36f;
+    private string shownInfo;
+
+    private void ShowInfo(string info)
+    {
+        EventInfo.text = info;
+        if (info == shownInfo) return;
+        shownInfo = info;
+
+        float width = InfoWidth;
+        if (InfoHeight(info, width) > InfoOneLine)
+            for (width = InfoWidth / 2f; width < InfoMaxWidth && InfoHeight(info, width) > InfoTwoLines;)
+                width += 10f;
+        width = Mathf.Min(width, InfoMaxWidth);
+        RectTransform rect = EventInfo.rectTransform;
+        rect.sizeDelta = new Vector2(width, rect.sizeDelta.y);
+        rect.anchoredPosition = new Vector2(width * rect.pivot.x, rect.anchoredPosition.y);
+    }
+
+    private float InfoHeight(string info, float width)
+    {
+        TextGenerationSettings settings = EventInfo.GetGenerationSettings(new Vector2(width, 0f));
+        return EventInfo.cachedTextGeneratorForLayout.GetPreferredHeight(info ?? "", settings) / EventInfo.pixelsPerUnit;
+    }
+
     // ---- File browser ----
     // The event list opens in a file browser window (VirtueCore.Shared.
     // FileBrowser) with folders and search. Adding a file happens there
@@ -692,7 +722,7 @@ public class EventLoader : MonoBehaviour
 
         // Otherwise, normal HUD update
         Experiment.text = headerExperiment;
-        EventInfo.text = infoTexts[iEvt];
+        ShowInfo(infoTexts[iEvt]);
         if (color_bar.Contains("log"))
         {
             LogColorbar.SetActive(true);
@@ -1441,7 +1471,7 @@ public class EventLoader : MonoBehaviour
         }
         if (!inTour && infoTexts != null)
         {
-            EventInfo.text = infoTexts[iEvt];
+            ShowInfo(infoTexts[iEvt]);
         }
         else if(infoTexts != null)
         {

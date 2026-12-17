@@ -962,6 +962,10 @@ public class ComponentMaker : MonoBehaviour
         }
     }
 
+    // The IP6 hall's floor is about 4.5 m below the beam; the camera starts
+    // above it.
+    private const float IP6LowestView = -3f;
+
     public void BuildSimModel(bool chaseCompanion = true)
     {
         ResetModelState();  // Call the new method to reset everything
@@ -1023,6 +1027,8 @@ public class ComponentMaker : MonoBehaviour
                     selectedObject.gameObject.SetActive(true);
                     activeModel = selectedObject.gameObject;
                     detectorText.text = selectedObject.name;
+                    if (selectedObject.name == "ePIC IP6 Menagerie")
+                        FindAnyObjectByType<PlayerController>()?.KeepAbove(IP6LowestView);
                     try
                     {
                         TagChildrenAtLevel(selectedObject.transform, "Detector", 1, 0);

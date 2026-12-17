@@ -78,10 +78,23 @@ public class PauseMenu : MonoBehaviour
         SetMenu(navigationMenu, initialMenuPositions[navigationMenu] + new Vector3(0, containerOffset, 0));
         GameIsPaused = false;
 
+        PlaceMessages();
         ErrorMessage.EnableClickToDismiss(errorText);
         VirtueCore.Shared.CreditsView.Attach(credits);
 
         RestoreSettings();
+    }
+
+    // The loading and error messages were centred on the screen, where an
+    // open menu covers them. Moved to the top, above the menus and between
+    // the HUD's event text and its time.
+    private void PlaceMessages()
+    {
+        var box = errorText != null ? errorText.transform.parent as RectTransform : null;
+        if (box == null) return;
+        box.anchorMin = box.anchorMax = new Vector2(0.5f, 1f);
+        box.pivot = new Vector2(0.5f, 1f);
+        box.anchoredPosition = new Vector2(20f, -5f);
     }
 
     // ---- Saved settings ----

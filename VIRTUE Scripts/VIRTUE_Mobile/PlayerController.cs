@@ -318,6 +318,8 @@ public class PlayerController : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        TrackUITouches();
+
         if (!inTour)
         {
 
@@ -469,8 +471,42 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    // Touches that began on a menu or in an open window. They stay the UI's
+    // until lifted: a swipe up from the Menu label leaves the label on its
+    // way, and used to swing the camera down (below a hall's floor) from
+    // there on.
+    private readonly HashSet<int> uiTouches = new HashSet<int>();
+
+    private void TrackUITouches()
+    {
+        if (Input.touchCount == 0)
+        {
+            uiTouches.Clear();
+            return;
+        }
+        for (int i = 0; i < Input.touchCount; i++)
+        {
+            Touch touch = Input.GetTouch(i);
+            if (touch.phase != TouchPhase.Began) continue;
+            uiTouches.Remove(touch.fingerId);
+            if (VirtueCore.Shared.FileBrowser.IsOpen || VirtueCore.Shared.CreditsView.IsOpen || IsTouchOverUIElement(touch))
+                uiTouches.Add(touch.fingerId);
+        }
+    }
+
+    // Raises an orbiting camera to at least this height (metres), for models
+    // with a floor: from below it there's only concrete to see.
+    public void KeepAbove(float height)
+    {
+        if (inTour || (viewNum != 0 && viewNum != 4) || distance <= 0f) return;
+        float lowest = Mathf.Acos(Mathf.Clamp(height / distance, -1f, 1f));
+        if (theta > lowest) theta = Mathf.Max(lowest, 0.001f);
+    }
+
     bool IsTouchOverUIElement(Touch touch)
     {
+        if (uiTouches.Contains(touch.fingerId)) return true;
+
         PointerEventData eventData = new PointerEventData(EventSystem.current)
         {
             position = touch.position
