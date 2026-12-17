@@ -79,6 +79,7 @@ public class PauseMenu : MonoBehaviour
         GameIsPaused = false;
 
         PlaceMessages();
+        PlaceColorbar();
         ErrorMessage.EnableClickToDismiss(errorText);
         VirtueCore.Shared.CreditsView.Attach(credits);
 
@@ -97,6 +98,22 @@ public class PauseMenu : MonoBehaviour
         box.anchoredPosition = new Vector2(20f, -5f);
     }
 
+    // The colour bar hung right under the HUD's event text. Moved to the
+    // bottom left corner, whatever the screen's height (the HUD itself only
+    // follows the top). Its bar reaches a little below its own box, hence
+    // the margin.
+    private void PlaceColorbar()
+    {
+        EventLoader events = FindAnyObjectByType<EventLoader>();
+        var bar = events != null && events.LogColorbar != null ? events.LogColorbar.transform.parent as RectTransform : null;
+        var hud = bar != null ? bar.parent as RectTransform : null;
+        if (hud == null || hud.parent == null) return;
+        bar.SetParent(hud.parent, true);
+        bar.SetSiblingIndex(hud.GetSiblingIndex() + 1);
+        bar.localScale = hud.localScale * 0.6f;
+        bar.anchorMin = bar.anchorMax = bar.pivot = Vector2.zero;
+        bar.anchoredPosition = new Vector2(0f, 7f);
+    }
     // ---- Saved settings ----
     // The HUD and the menu sliders (volume) are remembered between launches.
     // The explode slider is left to ComponentMaker, since loading a model
