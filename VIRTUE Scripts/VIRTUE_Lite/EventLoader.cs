@@ -107,7 +107,7 @@ public class EventLoader : MonoBehaviour
     private float[] trackerGeometry;
 
     public string filename = "BNL/ePIC Events.json";
-    private string lastFilename = "BNL/ePIC Events.json";
+    private string lastFilename = null;
     private string targetVersion = VirtueCore.Shared.FileFormat.Version;
     // Only format FileFormat.Version is read: no older versions.
     private List<string> compatibleVersions = new List<string>();
@@ -290,8 +290,7 @@ public class EventLoader : MonoBehaviour
         int initialIndex = FileSelection.FindIndex(fileNames, filename);
         if (initialIndex != -1)
         {
-            fileDropdown.value = initialIndex;
-            OnFileSelected(initialIndex);
+            filename = fileNames[initialIndex];
         }
         else if (fileNames.Count > 0)
         {
@@ -305,39 +304,24 @@ public class EventLoader : MonoBehaviour
             return;
         }
 
-        activeLoadCoroutine = StartCoroutine(LoadJSONFile());
-
+        // Shown without notifying the dropdown, which would start a load of
+        // its own alongside this one. Nothing is loaded again if the model
+        // has already started this file as its companion.
+        FileSelection.ShowSelection(fileDropdown, FileSelection.FindExact(fileNames, filename));
+        LoadFile(chaseCompanion: true);
     }
 
     // ---- Saved settings ----
-    // The event file last loaded (or none), the speed slider, the event
-    // being shown and how (looping, played once, shown whole, or cleared)
-    // are remembered between launches. The saved file's own
-    // header.model_file isn't chased on startup: ComponentMaker restores the
-    // model that was loaded last time instead.
+    // The event file last loaded (or none), the speed slider and the event
+    // being shown are remembered between launches; the event always starts
+    // out looping. The saved file's own header.model_file isn't chased on
+    // startup: ComponentMaker restores the model that was loaded last time.
     private const string EventFileKey = "event.file";
     private const string SpeedScaleKey = "event.speedScale";
     private const string IndexKey = "event.index";
-    private const string PlaybackKey = "event.playback";
-
-    private const string PlaybackLoop = "loop";
-    private const string PlaybackAnimate = "animate";
-    private const string PlaybackShown = "shown";
-    private const string PlaybackCleared = "cleared";
-
-    // Whether the current event is on screen when not animating (Load Hits
-    // shows it whole; Clear Hits empties it).
-    private bool eventShown = false;
 
     // Set from startup until the saved event is back.
     private bool restoringSettings = false;
-
-    private string CurrentPlayback()
-    {
-        if (looping) return PlaybackLoop;
-        if (animating) return PlaybackAnimate;
-        return eventShown ? PlaybackShown : PlaybackCleared;
-    }
 
     private void SaveSettings()
     {
@@ -346,7 +330,6 @@ public class EventLoader : MonoBehaviour
         SavedSettings.SetString(EventFileKey, lastFilename ?? "");
         SavedSettings.SetFloat(SpeedScaleKey, speedScale);
         SavedSettings.SetInt(IndexKey, iEvt);
-        SavedSettings.SetString(PlaybackKey, CurrentPlayback());
     }
 
     // Loads the event file saved last time, if there is one and it still
@@ -370,13 +353,15 @@ public class EventLoader : MonoBehaviour
         filename = resolved;
         lastFilename = resolved;
         ShowCurrentSelection();
+        // Replaces a load the model may have started as its companion.
+        CancelAndClearCurrentLoad();
         restoringSettings = true;
         activeLoadCoroutine = StartCoroutine(LoadJSONFile(chaseCompanion: false));
         return true;
     }
 
-    // Called by LoadJSONFile once the restored file has loaded, in place of
-    // the usual auto-play: the saved event and playback come back.
+    // Called by LoadJSONFile once the restored file has loaded: the saved
+    // event comes back, looping as after any other load.
     private void RestoreSavedPlayback()
     {
         restoringSettings = false;
@@ -385,15 +370,7 @@ public class EventLoader : MonoBehaviour
         iEvt = Mathf.Clamp(SavedSettings.GetInt(IndexKey, 0), 0, Mathf.Max(0, count - 1));
         SetHUD(inTour);
 
-        switch (SavedSettings.GetString(PlaybackKey, PlaybackLoop))
-        {
-            case PlaybackAnimate: AnimateHits(); break;
-            case PlaybackShown: LoadHits(); break;
-            case PlaybackCleared: break;
-            default:
-                if (autoAnimate) LoopAnimation();
-                break;
-        }
+        if (autoAnimate) LoopAnimation();
     }
 
     // ---- Returning from a tour ----
@@ -970,7 +947,6 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
         loadingEvent = false;
         activeLoadCoroutine = null;
-        eventShown = false;
         SetHUD(inTour);
         if (restoringSettings)
         {
@@ -1340,7 +1316,6 @@ public class EventLoader : MonoBehaviour
             timeText.text = "";
             animating = false;
             looping = false;
-            eventShown = true;
 
             SyncPlayback(iEvt);
             playback.ShowAll(iEvt);
@@ -1355,7 +1330,6 @@ public class EventLoader : MonoBehaviour
             RestartClock();
             animating = false;
             looping = false;
-            eventShown = false;
 
             StartCoroutine(ClearHitsCoroutine(iEvt));
 

@@ -1,0 +1,55 @@
+?desktop,lite # Moving Around
+?desktop,lite Mouse :: Look around (menu closed)
+?desktop,lite W A S D, arrows :: Move forward, left, back and right
+?desktop,lite Space :: Move up, or jump with gravity on
+?desktop,lite Shift :: Move down
+?desktop,lite R :: Free or lock the cursor (menu closed)
+?desktop,lite # Front, Side and Top Views
+?desktop,lite W A S D, arrows :: Pan
+?desktop,lite Shift :: Zoom in
+?desktop,lite Space :: Zoom out
+?desktop,lite # Gamepad
+?desktop,lite Left stick :: Move forward, back and sideways
+?desktop,lite Right stick :: Turn, and move up and down
+?desktop,lite D-pad up, down :: Tilt the view
+?desktop,lite ||
+?desktop,lite # Menu and Display
+?desktop,lite Esc, E, M :: Open or close the menu
+?desktop,lite H :: Show or hide the HUD
+?desktop,lite F :: Enter or exit fullscreen
+?desktop V :: Mute or unmute the music
+?desktop,lite # Tours
+?desktop,lite Right arrow :: Next scene
+?desktop,lite Left arrow :: Previous scene
+?desktop,lite Down arrow :: Replay the scene
+?desktop,lite Up arrow :: Restart the tour
+?desktop,lite # Screenshots and Videos
+?desktop,lite P :: Take a screenshot (Recorder open)
+?desktop,lite C :: Start or stop recording (Recorder open)
+?desktop,lite L :: Show or hide the logo
+?mobile # Camera
+?mobile Drag :: Turn the camera around the model, or pan in the Front, Side and Top views
+?mobile Pinch :: Zoom in or out
+?mobile # Menu and Display
+?mobile Swipe on Menu :: Swipe up to open the menu, down to close it
+?mobile Tap top left corner :: Show or hide the HUD
+?mobile Back :: Close an open window, message or panel
+?mobile # VR Mode (Camera Menu)
+?mobile Turn your head :: Look around, with the phone in a headset
+?mobile Volume up, down :: Move forward or back
+?mobile R :: Recenter the view
+?mobile C :: Calibrate for your headset
+?mobile X :: Exit VR Mode
+?mobile # Gyro Mode (Camera Menu)
+?mobile Turn the phone :: Look around
+?mobile Left pad :: Move forward, back and sideways
+?mobile Right pad :: Turn, and move up and down
+?mobile R :: Recenter the view
+?mobile X :: Exit Gyro Mode
+?vr # Controls
+?vr Left stick :: move forward, back and sideways
+?vr Right stick :: turn, and move up and down
+?vr Left controller :: holds the menu
+?vr Right controller :: points at buttons, sliders and lists
+?vr Right trigger :: selects what you point at
+?vr Smooth Turn, Snap Turn :: the button in the menu switches how the right stick turns you

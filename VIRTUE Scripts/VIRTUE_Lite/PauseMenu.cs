@@ -76,6 +76,7 @@ public class PauseMenu : MonoBehaviour
         eventLoader = FindAnyObjectByType<EventLoader>();
         ErrorMessage.EnableClickToDismiss(errorText);
         VirtueCore.Shared.CreditsView.Attach(credits, "platformer");
+        VirtueCore.Shared.CreditsView.AttachControls(controls, "lite");
 
         // The data folder row (Browse / Open / Default) along the bottom of
         // the settings menu, its buttons made like the Credits button; then
@@ -205,7 +206,8 @@ public class PauseMenu : MonoBehaviour
         // Escape first clears an error message if one is showing; only when
         // there's nothing to clear does it toggle the menu as usual.
         bool escapePressed = Input.GetKeyDown(KeyCode.Escape);
-        if (escapePressed && (VirtueCore.Shared.FileBrowser.TryClose() || ErrorMessage.TryDismiss(errorText) || VirtueCore.Shared.CreditsView.TryClose(credits)))
+        if (escapePressed && (VirtueCore.Shared.FileBrowser.TryClose() || ErrorMessage.TryDismiss(errorText) || VirtueCore.Shared.CreditsView.TryClose(credits)
+            || VirtueCore.Shared.CreditsView.TryClose(controls)))
             escapePressed = false;
         // A file browser is open: keys are for its search box.
         if (VirtueCore.Shared.FileBrowser.IsOpen) return;

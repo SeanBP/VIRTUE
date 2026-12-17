@@ -27,7 +27,7 @@ public class ComponentMaker : MonoBehaviour
     public UnityEngine.UI.Text errorText;
 
     private string filename = "ePIC";
-    private string lastFilename = "ePIC";
+    private string lastFilename = null;
     private StreamReader source;
     private string fileContents;
     private List<GameObject> nameTagObjects = new List<GameObject>();  // Stores references to name tags
@@ -209,14 +209,16 @@ public class ComponentMaker : MonoBehaviour
         int initialIndex = fileNames.IndexOf("ePIC");
         if (initialIndex != -1)
         {
-            fileDropdown.value = initialIndex;
-            OnFileSelected(initialIndex);
+            filename = fileNames[initialIndex];
         }
         else
         {
             filename = fileNames[0];
         }
-        BuildSimModel();
+        // Shown without notifying the dropdown, which would build the model a
+        // second time.
+        ShowCurrentSelection();
+        LoadFile(chaseCompanion: true);
     }
 
     // ---- Saved settings ----

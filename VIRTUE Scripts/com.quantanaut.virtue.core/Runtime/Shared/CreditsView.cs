@@ -19,11 +19,18 @@ namespace VirtueCore.Shared
     // Credits.txt markup, one block per line: "# " a section heading, "## "
     // an entry, "> " a line under an entry, anything else a paragraph;
     // Unity rich text allowed; "?tag " in front of a line shows it only for
-    // that tag (see Attach). The user guide's Acknowledgments, Music and
-    // Data Sources sections are made from this file (untagged lines only).
+    // that tag (see Attach; "?one,two " for either). The user guide's
+    // Acknowledgments, Music and Data Sources sections are made from this
+    // file (untagged lines only).
+    //
+    // AttachControls makes the scene's controls object into the same kind of
+    // panel, from Resources/VirtueCredits/Controls.txt, where "Key :: what it
+    // does" is a row of two columns and "||" starts the panel's right half
+    // (phones keep one column).
     public sealed class CreditsView : MonoBehaviour
     {
         private const string Resource = "VirtueCredits/Credits";
+        private const string ControlsResource = "VirtueCredits/Controls";
 
         // The canvas is 720 units tall on every screen; the panel is at most
         // this wide, so lines stay readable on wide screens.
@@ -39,6 +46,8 @@ namespace VirtueCore.Shared
 
         private RectTransform canvasRect, panel;
         private ScrollRect scroll;
+        private bool fitHeight;      // the panel is only as tall as its text
+        private float barHeight;
         private float lastWidth = -1f;
         private readonly List<(LayoutElement element, Vector2 size)> logoSizes = new List<(LayoutElement, Vector2)>();
         private float logoInsets;
@@ -47,6 +56,55 @@ namespace VirtueCore.Shared
         // than once. A Credits.txt line starting "?tag " shows only when
         // `tags` includes that tag (e.g. "platformer" for Desktop and Lite).
         public static void Attach(GameObject credits, params string[] tags)
+        {
+            Attach(credits, "Credits", Resource, false, tags);
+        }
+
+        // The controls object, the same way; `edition` is the Controls.txt tag.
+        public static void AttachControls(GameObject controls, string edition)
+        {
+            Attach(controls, "Controls", ControlsResource, true, new[] { edition });
+        }
+
+        // The lines of a text resource that show for these tags.
+        private static List<string> Lines(string text, string[] tags)
+        {
+            var lines = new List<string>();
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                if (line.StartsWith("?"))
+                {
+                    int space = line.IndexOf(' ');
+                    if (space < 0) continue;
+                    bool shown = false;
+                    foreach (string tag in line.Substring(1, space - 1).Split(','))
+                        if (System.Array.IndexOf(tags, tag) >= 0) shown = true;
+                    if (!shown) continue;
+                    line = line.Substring(space + 1);
+                }
+                if (line.Trim().Length > 0) lines.Add(line);
+            }
+            return lines;
+        }
+
+        // The controls as one block of rich text, for VR's text in the scene.
+        public static string ControlsText(string edition)
+        {
+            TextAsset file = Resources.Load<TextAsset>(ControlsResource);
+            if (file == null) return null;
+            var text = new System.Text.StringBuilder();
+            foreach (string line in Lines(file.text, new[] { edition }))
+            {
+                int at = line.IndexOf(" :: ");
+                if (line.StartsWith("# ")) text.Append(text.Length > 0 ? "\n" : "").Append("<b>").Append(line.Substring(2)).Append("</b>\n");
+                else if (at > 0) text.Append("<b>").Append(line.Substring(0, at)).Append(":</b> ").Append(line.Substring(at + 4)).Append('\n');
+                else if (line != "||") text.Append(line).Append('\n');
+            }
+            return text.ToString().TrimEnd();
+        }
+
+        private static void Attach(GameObject credits, string title, string resource, bool fitHeight, string[] tags)
         {
             if (credits == null || credits.GetComponent<CreditsView>() != null) return;
 
@@ -57,7 +115,7 @@ namespace VirtueCore.Shared
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             var logos = new List<(string name, Sprite sprite)>();
             foreach (Image im in credits.GetComponentsInChildren<Image>(true))
-                if (im.sprite != null && im.gameObject != credits && im.name != "Background")
+                if (!fitHeight && im.sprite != null && im.gameObject != credits && im.name != "Background")
                     logos.Add((im.name, im.sprite));
             logos.Sort((a, b) => Rank(a.name).CompareTo(Rank(b.name)));
 
@@ -68,7 +126,7 @@ namespace VirtueCore.Shared
             foreach (Graphic g in credits.GetComponents<Graphic>()) Destroy(g);
 
             // Its own overlay canvas, above the menus.
-            var root = new GameObject("Credits Canvas", typeof(RectTransform));
+            var root = new GameObject(title + " Canvas", typeof(RectTransform));
             Canvas canvas = root.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 500;
@@ -91,7 +149,8 @@ namespace VirtueCore.Shared
 
             CreditsView view = credits.AddComponent<CreditsView>();
             view.canvasRect = (RectTransform)root.transform;
-            view.Build(font, logos, tags ?? new string[0]);
+            view.fitHeight = fitHeight;
+            view.Build(font, title, resource, logos, tags ?? new string[0]);
             credits.SetActive(wasActive);
         }
 
@@ -101,7 +160,7 @@ namespace VirtueCore.Shared
             return i < 0 ? LogoOrder.Length : i;
         }
 
-        private void Build(Font font, List<(string name, Sprite sprite)> logos, string[] tags)
+        private void Build(Font font, string heading1, string resource, List<(string name, Sprite sprite)> logos, string[] tags)
         {
             bool mobile = Application.isMobilePlatform;
             int body = mobile ? 24 : 18;
@@ -119,23 +178,23 @@ namespace VirtueCore.Shared
             closeOutside.onClick.AddListener(Close);
 
             panel = Rect("Panel", transform);
-            panel.anchorMin = new Vector2(0.5f, 0f);
-            panel.anchorMax = new Vector2(0.5f, 1f);
-            panel.offsetMin = new Vector2(0f, Margin);
-            panel.offsetMax = new Vector2(0f, -Margin);
+            panel.anchorMin = new Vector2(0.5f, fitHeight ? 0.5f : 0f);
+            panel.anchorMax = new Vector2(0.5f, fitHeight ? 0.5f : 1f);
+            panel.offsetMin = new Vector2(0f, fitHeight ? 0f : Margin);
+            panel.offsetMax = new Vector2(0f, fitHeight ? 0f : -Margin);
             Image bg = panel.gameObject.AddComponent<Image>();
             bg.color = new Color(0.05f, 0.06f, 0.09f, 0.97f);
             panel.gameObject.AddComponent<Outline>().effectColor = new Color(0.4f, 0.55f, 0.75f, 0.45f);
 
             // Top bar: title and Close.
-            float bar = mobile ? 56f : 44f;
+            float bar = barHeight = mobile ? 56f : 44f;
             RectTransform top = Rect("Top", panel);
             top.anchorMin = new Vector2(0f, 1f);
             top.anchorMax = new Vector2(1f, 1f);
             top.pivot = new Vector2(0.5f, 1f);
             top.sizeDelta = new Vector2(0f, bar);
             top.anchoredPosition = Vector2.zero;
-            Text title = Label(top, font, "Credits", heading, FontStyle.Bold, Color.white);
+            Text title = Label(top, font, heading1, heading, FontStyle.Bold, Color.white);
             title.alignment = TextAnchor.MiddleLeft;
             Fill((RectTransform)title.transform, 28f, 140f, 0f, 0f);
             MakeClose(top, font, mobile ? 22 : 17, bar);
@@ -178,28 +237,36 @@ namespace VirtueCore.Shared
             logoInsets = column.padding.horizontal + (mobile ? 22f : 16f);
             if (logos.Count > 0) MakeLogos(content, logos, mobile ? 64f : 58f);
 
-            TextAsset file = Resources.Load<TextAsset>(Resource);
+            TextAsset file = Resources.Load<TextAsset>(resource);
             if (file == null)
             {
-                Label(content, font, "The credits file is missing (" + Resource + ").", body, FontStyle.Italic, Body);
+                Label(content, font, "A text file is missing (" + resource + ").", body, FontStyle.Italic, Body);
                 return;
             }
-            bool firstHeading = true;
-            foreach (string raw in file.text.Split('\n'))
+            List<string> lines = Lines(file.text, tags);
+            RectTransform halves = null;
+            if (!mobile && lines.Contains("||"))
             {
-                string line = raw.TrimEnd('\r');
-                if (line.StartsWith("?"))
+                halves = Halves(content);
+                content = Half(halves, column.spacing);
+            }
+            bool firstHeading = true;
+            foreach (string line in lines)
+            {
+                int at = line.IndexOf(" :: ");
+                if (line == "||")
                 {
-                    int space = line.IndexOf(' ');
-                    if (space < 0 || System.Array.IndexOf(tags, line.Substring(1, space - 1)) < 0) continue;
-                    line = line.Substring(space + 1);
+                    if (halves == null) continue;
+                    content = Half(halves, column.spacing);
+                    firstHeading = true;
                 }
-                if (line.Trim().Length == 0) continue;
-                if (line.StartsWith("# "))
+                else if (at > 0)
+                    Row(content, font, line.Substring(0, at), line.Substring(at + 4), body, body * (mobile ? 13f : 9.5f));
+                else if (line.StartsWith("# "))
                 {
                     if (!firstHeading) Spacer(content, body * 0.6f);
                     firstHeading = false;
-                    Label(content, font, line.Substring(2), heading, FontStyle.Bold, Accent);
+                    Label(content, font, line.Substring(2), fitHeight ? Mathf.RoundToInt(body * 1.25f) : heading, FontStyle.Bold, Accent);
                     Rule(content);
                 }
                 else if (line.StartsWith("## "))
@@ -332,6 +399,47 @@ namespace VirtueCore.Shared
             Label(wrap, font, text, size, FontStyle.Normal, Body);
         }
 
+        // A key and what it does, side by side.
+        private static void Row(RectTransform parent, Font font, string key, string action, int size, float keyWidth)
+        {
+            RectTransform row = Rect("Row", parent);
+            HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = size * 0.8f;
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = h.childForceExpandHeight = false;
+            LayoutElement left = Label(row, font, key, size, FontStyle.Bold, Color.white).gameObject.AddComponent<LayoutElement>();
+            left.minWidth = left.preferredWidth = keyWidth;
+            left.flexibleWidth = 0f;
+            LayoutElement right = Label(row, font, action, size, FontStyle.Normal, Body).gameObject.AddComponent<LayoutElement>();
+            right.minWidth = right.preferredWidth = 0f;
+            right.flexibleWidth = 1f;
+        }
+
+        private static RectTransform Halves(RectTransform parent)
+        {
+            RectTransform halves = Rect("Halves", parent);
+            HorizontalLayoutGroup h = halves.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 44f;
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = true;
+            h.childForceExpandHeight = false;
+            return halves;
+        }
+
+        private static RectTransform Half(RectTransform halves, float spacing)
+        {
+            RectTransform half = Rect("Half", halves);
+            VerticalLayoutGroup v = half.gameObject.AddComponent<VerticalLayoutGroup>();
+            v.spacing = spacing;
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+            LayoutElement le = half.gameObject.AddComponent<LayoutElement>();
+            le.minWidth = le.preferredWidth = 0f;
+            le.flexibleWidth = 1f;
+            return half;
+        }
+
         private static void Spacer(RectTransform parent, float height)
         {
             RectTransform r = Rect("Space", parent);
@@ -366,8 +474,8 @@ namespace VirtueCore.Shared
             rt.offsetMax = new Vector2(-right, -top);
         }
 
-        // True while the credits are on screen, so camera and swipe controls
-        // can leave the touches to the credits' scrolling.
+        // True while the credits or the controls are on screen, so camera and
+        // swipe controls can leave the touches to the panel's scrolling.
         public static bool IsOpen => openCount > 0;
         private static int openCount;
 
@@ -385,8 +493,8 @@ namespace VirtueCore.Shared
         }
 
         // For the PauseMenu's Escape (Android's back button): closes the
-        // credits if they're open, and says whether it did, so Escape does
-        // nothing else then.
+        // credits (or the controls) if open, and says whether it did, so
+        // Escape does nothing else then.
         public static bool TryClose(GameObject credits)
         {
             if (credits == null || !credits.activeInHierarchy) return false;
@@ -404,6 +512,12 @@ namespace VirtueCore.Shared
                 lastWidth = w;
                 panel.sizeDelta = new Vector2(w, panel.sizeDelta.y);
                 FitLogos(w);
+            }
+            if (fitHeight && scroll != null)
+            {
+                float h = Mathf.Min(canvasRect.rect.height - 2f * Margin, scroll.content.rect.height + barHeight);
+                if (Mathf.Abs(h - panel.sizeDelta.y) > 0.5f)
+                    panel.sizeDelta = new Vector2(panel.sizeDelta.x, h);
             }
         }
 

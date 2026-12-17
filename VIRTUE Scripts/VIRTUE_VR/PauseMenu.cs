@@ -64,6 +64,15 @@ public class PauseMenu : MonoBehaviour
 
         ErrorMessage.EnableClickToDismiss(errorText);
 
+        // The controls' text is shared with the other editions (Controls.txt).
+        UnityEngine.UI.Text controlsText = controls.GetComponentInChildren<UnityEngine.UI.Text>(true);
+        string controlsList = VirtueCore.Shared.CreditsView.ControlsText("vr");
+        if (controlsText != null && controlsList != null)
+        {
+            controlsText.supportRichText = true;
+            controlsText.text = controlsList;
+        }
+
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         eventLoader = FindAnyObjectByType<EventLoader>();
         tourMaker = FindAnyObjectByType<TourMaker>();

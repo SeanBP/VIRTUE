@@ -119,6 +119,9 @@ public class TourMaker : MonoBehaviour
 
     private const string TourKey = "tour.selected";
 
+    // Selected the first time VIRTUE opens: a tour file's name.
+    private const string DefaultTour = "EIC Tour (Detailed)";
+
     private void SaveSettings()
     {
         int index = tourDropdown.value;
@@ -152,7 +155,7 @@ public class TourMaker : MonoBehaviour
         List<string> displayNames = new List<string>();
         int defaultIndex = -1;
         // The tour selected last time, if any, else the EIC tour.
-        string defaultName = SavedSettings.GetString(TourKey, "EIC Tour");
+        string defaultName = SavedSettings.GetString(TourKey, DefaultTour);
         bool defaultFound = false;
 
         foreach (UserDataFolder.Entry entry in files)
@@ -174,7 +177,7 @@ public class TourMaker : MonoBehaviour
                 defaultIndex = displayNames.Count - 1;
                 defaultFound = true;
             }
-            else if (name == "EIC Tour" && !defaultFound)
+            else if (name == DefaultTour && !defaultFound)
             {
                 defaultIndex = displayNames.Count - 1;
             }

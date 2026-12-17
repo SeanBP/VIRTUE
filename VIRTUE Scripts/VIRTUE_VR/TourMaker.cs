@@ -55,9 +55,10 @@ public class TourMaker : MonoBehaviour
         LoadTourFilesIntoDropdown();
         AttachFileBrowser();
 
-        // The tour selected last time, if it's still there.
+        // The tour selected last time, if it's still there, else the EIC tour.
         string savedTour = SavedSettings.GetString(TourKey, null);
         int savedIndex = savedTour == null ? -1 : tourDropdown.options.FindIndex(o => o.text == savedTour);
+        if (savedIndex < 0) savedIndex = tourDropdown.options.FindIndex(o => o.text == DefaultTour);
         if (savedIndex >= 0)
         {
             tourDropdown.SetValueWithoutNotify(savedIndex);
@@ -85,6 +86,9 @@ public class TourMaker : MonoBehaviour
     }
 
     private const string TourKey = "tour.selected";
+
+    // Selected the first time VIRTUE opens: a tour file's name.
+    private const string DefaultTour = "EIC Tour (Detailed)";
 
     private void SaveSettings()
     {

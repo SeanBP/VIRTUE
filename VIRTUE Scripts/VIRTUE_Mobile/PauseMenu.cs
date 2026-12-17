@@ -82,6 +82,7 @@ public class PauseMenu : MonoBehaviour
         PlaceColorbar();
         ErrorMessage.EnableClickToDismiss(errorText);
         VirtueCore.Shared.CreditsView.Attach(credits);
+        VirtueCore.Shared.CreditsView.AttachControls(controls, "mobile");
 
         RestoreSettings();
     }
@@ -223,10 +224,11 @@ public class PauseMenu : MonoBehaviour
     {
         // Android's back button arrives as KeyCode.Escape.
         // It closes an open file browser (or its question) first.
-        if (Input.GetKeyDown(KeyCode.Escape) && !VirtueCore.Shared.FileBrowser.TryClose() && !ErrorMessage.TryDismiss(errorText))
-            VirtueCore.Shared.CreditsView.TryClose(credits);
+        if (Input.GetKeyDown(KeyCode.Escape) && !VirtueCore.Shared.FileBrowser.TryClose() && !ErrorMessage.TryDismiss(errorText)
+            && !VirtueCore.Shared.CreditsView.TryClose(credits))
+            VirtueCore.Shared.CreditsView.TryClose(controls);
 
-        // Swipes on the credits scroll them; they don't pause or resume;
+        // Swipes on the credits or the controls scroll them; they don't pause or resume;
         // touches in a file browser are its own (scrolling its list).
         if (VirtueCore.Shared.CreditsView.IsOpen || VirtueCore.Shared.FileBrowser.IsOpen)
         {
