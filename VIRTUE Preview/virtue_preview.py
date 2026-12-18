@@ -379,6 +379,30 @@ def resolve_parts(refs, parts, legacy_numbers, scene):
     return out
 
 
+LINE_SIDES = 12                 # ModelGeometry.MakeLine
+
+
+def line_rod(c, s, name):
+    """MakeLine: a rod from start to end: local vertices (along z, centred), triangles, rotation, centre; or None."""
+    ends = [c.get("start"), c.get("end")]
+    if not all(isinstance(p, list) and len(p) == 3 for p in ends) or ends[0] == ends[1]:
+        print(f"  warning: skipped line {name!r}: needs two different ends, start and end, each [x, y, z]")
+        return None
+    a, b = (to_unity(p, s) for p in ends)
+    half, n = float(np.linalg.norm(b - a)) / 2, LINE_SIDES
+    r = (c["thickness"] * s if c.get("thickness", -1.0) >= 0 else TRACK_WIDTH) / 2
+    ang = 2 * math.pi * np.arange(n) / n
+    ring = np.column_stack([r * np.cos(ang), r * np.sin(ang)])
+    V = np.vstack([np.column_stack([ring, np.full(n, -half)]), np.column_stack([ring, np.full(n, half)])])
+    T = []
+    for i in range(n):
+        j = (i + 1) % n
+        T += [(i, j, n + j), (i, n + j, n + i)]
+    for i in range(1, n - 1):
+        T += [(0, i + 1, i), (n, n + i, n + i + 1)]
+    return V, T, look_rotation((b - a) / (2 * half)), (a + b) / 2, half
+
+
 def build_model(model):
     """the model's parts in VIRTUE's render order; each keeps its position in the file's "components" list
     (file_pos, what a tour's numbers mean) and its group label."""
@@ -416,7 +440,24 @@ def build_model(model):
         rgba = parse_color(c.get("color"), [0.5, 0.5, 0.5, 0.5])
         name = c.get("name", "") or ""
         lit = False
-        if "hex" in typ:
+        if "s" in typ and "t" not in typ and "b" not in typ and "hex" not in typ and c.get("glow"):
+            # a glowing spheroid (MakeGlow): a soft sprite facing the camera;
+            # drawn here, as event glows are, as a ball about its bright
+            # middle's size
+            size = c.get("size", 0)
+            size = max(size) if isinstance(size, list) else size
+            if not (isinstance(size, (int, float)) and size > 0):
+                print(f"  warning: skipped glow {name!r}: its size must be more than 0")
+                continue
+            d = 0.55 * size * s
+            LV, T, lines, tag_V = SPHERE_V * d, SPHERE_T, [], box_vertices([d, d, d])
+        elif typ.strip() == "line":
+            rod = line_rod(c, s, name)
+            if rod is None:
+                continue
+            LV, T, R, pos, half = rod
+            euler, lines, tag_V = [0.0, 0.0, 0.0], [np.array([[0, 0, -half], [0, 0, half]], float)], LV
+        elif "hex" in typ:
             vs = c.get("vertices")
             if not (isinstance(vs, list) and len(vs) == 8 and all(isinstance(v, list) and len(v) == 3 for v in vs)):
                 print(f"  warning: skipped hexahedron {name!r}: needs 8 [x, y, z] vertices")
@@ -606,7 +647,7 @@ def outside(boundary, units, U):
     return (U[:, 2] < z0) | (U[:, 2] > z1) | (np.hypot(U[:, 0], U[:, 1]) > r)
 
 
-OBJECT_TYPES = ("hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons")
+OBJECT_TYPES = ("hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons", "lines")
 
 
 def build_event(header, ev, time=None):
@@ -712,6 +753,26 @@ def build_event(header, ev, time=None):
             if upto(te[i] + t0):
                 out.segments.append((A[i] * scale, E[i] * scale, width, rgba))
 
+    # lines: between two points they show like any object; with a path for an end they are drawn at --time only
+    for k, ln in enumerate(objs("lines")):
+        ends = [ln.get("start"), ln.get("end")]
+        if not all(isinstance(p, dict) or (isinstance(p, list) and len(p) == 3) for p in ends):
+            raise ValueError(f"line {k}: needs \"start\" and \"end\", each [x, y, z] or a path {{x, y, z}}")
+        if any(isinstance(p, dict) for p in ends):
+            if time is None or ("time" in ln and not shown(ln)):
+                continue
+            P = [EventPath({"time": -math.inf, "params": ln.get("params"),
+                            "path": p if isinstance(p, dict) else dict(zip("xyz", p))}, c_unit, f"line {k}").position(time)
+                 for p in ends]
+            if any(p is None for p in P):
+                continue
+        elif shown(ln):
+            P = ends
+        else:
+            continue
+        width = ln["thickness"] * tot if ln.get("thickness", -1.0) >= 0 else TRACK_WIDTH
+        out.segments.append((to_unity(P[0], tot), to_unity(P[1], tot), width, parse_color(ln.get("color"), [1, 1, 1, 1])))
+
     # particles (the header's with every event, and the event's own): drawn at --time while it is inside their
     # time; a particle with one time stays once it has appeared. Without --time (fully played) none are drawn.
     if time is not None:
@@ -743,8 +804,18 @@ def build_event(header, ev, time=None):
             if U is None or not np.all(np.isfinite(U)):
                 continue
             size = b.get("size", 100.0) * tot
-            out.meshes.append(Mesh(SPHERE_V * size + U * scale, SPHERE_T, parse_color(b.get("color"), [1, 1, 1, 1]),
-                                   True, EVENT_QUEUE))
+            col = b.get("color")
+            if isinstance(col, list) and any(isinstance(v, str) for v in col):   # channels that are formulas of t
+                names = {"pi": math.pi, "e": math.e, "c": c_unit, **(b.get("params") or {})}
+                tt = min(max(time, start), end)
+                col = [min(1.0, max(0.0, compile_formula(v, names, f"particle {k}, color")(tt))) if isinstance(v, str)
+                       else v for v in col]
+            rgba = parse_color(col, [1, 1, 1, 1])
+            if b.get("glow"):                                     # a soft glow: a see-through ball of about its visible size
+                size *= 0.55
+            if rgba[3] < 0.002:
+                continue
+            out.meshes.append(Mesh(SPHERE_V * size + U * scale, SPHERE_T, rgba, True, EVENT_QUEUE))
     return out
 
 

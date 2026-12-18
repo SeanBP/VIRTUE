@@ -1,0 +1,690 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Rendering;
+using VirtueCore.Shared;
+
+namespace VirtueCore.Events
+{
+    // Draws one event's glow particles ("glow": true) in a single mesh of
+    // camera-facing sprites (Hidden/VIRTUE/EventGlow), so tens of thousands
+    // can show and move at once: a galaxy's stars, gas and dust.
+    //
+    // Their formulas aren't worked out every frame but at times a short step
+    // apart, on background threads; the shader moves each sprite along a
+    // smooth curve between the two times around the current one (a cubic
+    // through its neighbours, so it turns without corners). The step is a
+    // fraction of a second of real time, whatever the playback speed, and
+    // shorter when the particles curve too much within it. A colour that
+    // changes (formulas of t) is worked out at the same times and blended
+    // straight between them.
+    //
+    // Neither the work nor its data may hold a frame up: the work runs on
+    // part of the processor's cores, at low priority, and the data for the
+    // next pair of times goes to the graphics card a slice a frame, into one
+    // of three meshes that isn't being drawn. A jump in time (the event
+    // starting over) shows the particles still at once and works the
+    // moving curve out behind.
+    //
+    // They draw in file order, the first furthest back.
+    public sealed class GlowBatch
+    {
+        public delegate bool PlaceAt(double t, out Vector3 world);
+
+        public sealed class Item
+        {
+            public double start, end;
+            public PlaceAt at;                  // Unity coordinates, metres, before display scale
+            public float size;                  // metres, before display scale
+            public float[] color;               // rgba
+            public Func<double, double>[] colorAt;   // per channel, null = color's; null = none change
+        }
+
+        // Real time between worked-out positions, in seconds.
+        private const double LongestStep = 0.25, ShortestStep = 0.016;
+        // ... unless working out a key takes longer than that: the step is
+        // then kept above the time it takes, so a frame never waits for one.
+        private const double LongestStepWhenSlow = 1.5;
+        private double workSeconds;   // how long the last key took, real time
+
+        // A colour, as four halves.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Half4
+        {
+            public ushort r, g, b, a;
+        }
+
+        // One corner's data at one time: place, how fast it changes, colour.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Corner
+        {
+            public Vector4 place, velocity;
+            public Half4 color;
+        }
+
+        // Every particle's place and colour at one time.
+        private sealed class Key
+        {
+            public double time;
+            public Vector4[] places;
+            public Half4[] colors;
+
+            public void CopyFrom(Key other)
+            {
+                time = other.time;
+                Array.Copy(other.places, places, places.Length);
+                Array.Copy(other.colors, colors, colors.Length);
+            }
+        }
+
+        private readonly Item[] items;
+        private readonly float scale;
+        private readonly GameObject go;
+        private readonly Renderer renderer;
+        // Three meshes, in turn: new data goes to one the graphics card
+        // hasn't drawn for a few frames, as writing to one it may still be
+        // drawing makes the frame wait for it.
+        private readonly Mesh[] meshes = new Mesh[3];
+        private readonly MeshFilter filter;
+        private int current;
+        private readonly Material material;
+
+        // Four keys in time order; the particles show between [1] and [2],
+        // and the outer two give the curve's direction there. [2]'s data is
+        // in vertex stream 1 + slot, [1]'s in the other. `next` follows [3]
+        // and is worked out meanwhile, with `ready`, the vertex data of [3].
+        private readonly Key[] keys = new Key[4];
+        private Key next;
+        private int slot;
+        private Corner[] ready;
+        private Corner[] shown;   // [2]'s vertex data
+        private double span = 1.0;      // how long a step the keys are meant for
+        private bool started, moving;
+        // The keys of the last jump, kept for the next one: it is usually to
+        // the same place, the start of the event.
+        private readonly Key[] jump = new Key[4];
+        private bool jumpKept;
+        private Task<double> working;   // gives the curves' error within a step
+        // (starting short: it grows while the curves stay close, and a step
+        // too long at the start shows as pulsing until it has shrunk)
+        private double realStep = 0.05;
+        private double lastT = double.NaN, lastRate, rate;
+
+        private static Shader shader;
+
+        public GlowBatch(List<Item> list, float scale)
+        {
+            items = list.ToArray();
+            this.scale = scale;
+            int n = items.Length;
+
+            // (stream 0 never changes; 1 and 2 hold the two times, the same
+            // way: place, its change, colour)
+            const int Floats = 6;
+            var still = new float[4 * n * Floats];
+            var triangles = new int[6 * n];
+            for (int i = 0; i < n; i++)
+            {
+                Item item = items[i];
+                for (int k = 0; k < 4; k++)
+                {
+                    int o = (4 * i + k) * Floats;
+                    still[o] = item.size * scale;
+                    still[o + 1] = (float)item.start;
+                    still[o + 2] = (float)item.end;
+                    still[o + 3] = (i * 37) % 1009;
+                    still[o + 4] = k == 1 || k == 2 ? 1f : -1f;
+                    still[o + 5] = k >= 2 ? 1f : -1f;
+                }
+                int v = 4 * i, q = 6 * i;
+                triangles[q] = v; triangles[q + 1] = v + 2; triangles[q + 2] = v + 1;
+                triangles[q + 3] = v; triangles[q + 4] = v + 3; triangles[q + 5] = v + 2;
+            }
+            for (int m = 0; m < meshes.Length; m++)
+            {
+                Mesh mesh = meshes[m] = new Mesh { name = "Event Glow", indexFormat = IndexFormat.UInt32 };
+                mesh.SetVertexBufferParams(4 * n,
+                    new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4, 0),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4, 2),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4, 2),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float32, 2, 0),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float16, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2));
+                // (not marked dynamic: written a slice at a time, a dynamic
+                // buffer can lose the rest)
+                mesh.SetVertexBufferData(still, 0, 0, still.Length, 0, Quiet);
+                mesh.SetIndexBufferParams(triangles.Length, IndexFormat.UInt32);
+                mesh.SetIndexBufferData(triangles, 0, 0, triangles.Length, Quiet);
+                mesh.SetSubMesh(0, new SubMeshDescriptor(0, triangles.Length), Quiet);
+                mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e8f);   // never culled
+            }
+            if (shader == null) shader = Resources.Load<Shader>("VirtueShaders/EventGlow");
+            if (shader == null) Debug.LogWarning("[GlowBatch] Glow shader not found; glow particles won't show.");
+            else
+            {
+                material = new Material(shader) { name = "Event Glow", renderQueue = RenderOrder.EventQueue };
+                EventMaterials.PrepareDepth();
+            }
+
+            Transform root = WorldOrigin.CreateRoot("Event Glow");
+            go = root.gameObject;
+            filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = meshes[0];
+            renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            renderer.enabled = false;
+
+            for (int i = 0; i < 4; i++)
+            {
+                keys[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
+                jump[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
+            }
+            next = new Key { places = new Vector4[n], colors = new Half4[n] };
+            ready = new Corner[4 * n];
+            shown = new Corner[4 * n];
+        }
+
+        private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds |
+            MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers;
+
+        // Shows the particles at event time t.
+        public void Show(float eventTime)
+        {
+            if (material == null || go == null) return;
+            double t = eventTime;
+            FollowRate(t);
+            // (at least a frame or so long, however much the paths bend; but
+            // not the long frames of loading, which the smoothed time still
+            // remembers just after)
+            double step = rate * Math.Max(realStep, 1.5 * Math.Min(Time.smoothDeltaTime, 0.05f));
+
+            if (jumping != null)
+            {
+                bool between = t >= jump[1].time && t < jump[2].time;
+                if (!jumping.IsCompleted)
+                {
+                    // (still the one key of the jump; and if the clock has
+                    // run past the keys being worked out, or back, a new
+                    // jump once they're done: the frame doesn't wait)
+                    ShowAt(t, eventTime);
+                    return;
+                }
+                FinishJump();
+                if (between) UseJumpKeys(step);
+                // (else on to another jump, below: the clock has run past)
+            }
+
+            // (the key after [3] counts once it's being worked out: waiting
+            // for it is quicker than jumping)
+            double last = working != null ? next.time : keys[3].time;
+            if (!started || t < keys[1].time || (!moving && t != keys[1].time) || t > last)
+                Jump(t, step);   // the first time, or the event starting over
+            // (With the next key not ready yet -- the computer busy with
+            // something else -- the particles wait at this one a frame or
+            // two, rather than the frame waiting for them; unless they'd
+            // fall behind.)
+            else if (t > keys[2].time && (working == null || working.IsCompleted || t > keys[3].time))
+            {
+                // On to the next pair.
+                FinishWork();
+                Key old = keys[0];
+                keys[0] = keys[1]; keys[1] = keys[2]; keys[2] = keys[3]; keys[3] = next;
+                next = old;
+                SendAhead(true);   // (the rest of it)
+                slot = 1 - slot;
+                NextMesh();
+                Corner[] free = shown; shown = ready; ready = free;
+#if VIRTUE_DEV
+                CheckBuffers();
+#endif
+                StartWork(step);
+            }
+            if (moving) SendAhead(false);
+            ShowAt(t, eventTime);
+        }
+
+        private void ShowAt(double t, float eventTime)
+        {
+            double length = keys[2].time - keys[1].time;
+            float f = length > 0.0 ? Mathf.Clamp01((float)((t - keys[1].time) / length)) : 0f;
+            material.SetFloat("_Blend", slot == 1 ? f : 1f - f);
+            material.SetFloat("_Length", (float)(slot == 1 ? length : -length));
+            material.SetFloat("_Now", eventTime);
+            if (!renderer.enabled) renderer.enabled = true;
+        }
+
+        public void Hide()
+        {
+            if (renderer != null && renderer.enabled) renderer.enabled = false;
+        }
+
+        public void Destroy()
+        {
+            try { working?.Wait(); } catch (Exception) { }
+            working = null;
+            try { jumping?.Wait(); } catch (Exception) { }
+            jumping = null;
+            if (go != null)
+            {
+                WorldOrigin.Unregister(go.transform);
+                UnityEngine.Object.Destroy(go);
+            }
+            foreach (GraphicsBuffer buffer in buffers) buffer?.Dispose();
+            foreach (Mesh mesh in meshes) if (mesh != null) UnityEngine.Object.Destroy(mesh);
+            if (material != null) UnityEngine.Object.Destroy(material);
+        }
+
+        // Event time per second of real time: the smaller of the last two
+        // frames', so one jump doesn't count.
+        private void FollowRate(double t)
+        {
+            double dt = Time.unscaledDeltaTime;
+            double now = !double.IsNaN(lastT) && t > lastT && dt > 0.0 ? (t - lastT) / dt : 0.0;
+            if (now > 0.0)
+            {
+                double smaller = lastRate > 0.0 ? Math.Min(now, lastRate) : now;
+                rate = rate > 0.0 ? rate + 0.2 * (smaller - rate) : smaller;
+                lastRate = now;
+            }
+            lastT = t;
+        }
+
+        // To time t at once: the first time, the event starting over, or
+        // the slider moved. Working out the four keys of a moving curve takes
+        // a few frames' time, and a frame that long lets the clock run past
+        // them; so the particles show at t, still, and the four keys, from t
+        // on, are worked out behind (and kept: the next jump is usually to
+        // the same place, the start of the event, and then they're ready).
+        private void Jump(double t, double step)
+        {
+            FinishWork();
+            FinishJump();
+            started = true;
+            moving = step > 0.0;
+            if (moving && jumpKept && t >= jump[1].time && t < jump[2].time &&
+                step > 0.25 * (jump[2].time - jump[1].time) && step < 2.0 * (jump[2].time - jump[1].time))
+            {
+                UseJumpKeys(step);
+                return;
+            }
+
+            keys[1].time = t;
+            Fill(keys[1]);
+            for (int i = 0; i < 4; i++) if (i != 1) keys[i].CopyFrom(keys[1]);
+            slot = 1;
+            Corners(keys[1], keys[1], keys[1], shown);   // (not moving)
+            NextMesh();
+            Upload(shown, 0);
+            Upload(shown, 1);
+            if (!moving) return;   // standing still, or the speed isn't known yet
+
+            // (long enough that the clock is still inside the first pair when
+            // they're ready)
+            double length = Math.Max(step, rate * 2.0 * jumpSeconds);
+            jumpKept = false;
+            for (int i = 0; i < 4; i++) jump[i].time = t + (i - 1) * length;
+            span = length;
+            jumping = Task.Run(() => InBackground(() =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 4; i++) Fill(jump[i]);
+                jumpSeconds = clock.Elapsed.TotalSeconds;
+            }));
+        }
+
+        // The keys of a jump, worked out: on from them.
+        private void UseJumpKeys(double step)
+        {
+            for (int i = 0; i < 4; i++) keys[i].CopyFrom(jump[i]);
+            span = jump[2].time - jump[1].time;
+            slot = 1;
+            NextMesh();
+            Corners(keys[0], keys[1], keys[2], ready);
+            Upload(ready, 0);
+            Corners(keys[1], keys[2], keys[3], shown);
+            Upload(shown, 1);
+            moving = true;
+            StartWork(step);
+        }
+
+        private Task jumping;
+        private double jumpSeconds = 0.5;   // (a guess, until one is timed)
+
+        private void FinishJump()
+        {
+            if (jumping == null) return;
+            try
+            {
+                jumping.Wait();
+                jumpKept = true;
+            }
+            catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
+            jumping = null;
+        }
+
+        // Background work, at a lower priority than Unity's own threads.
+        private static void InBackground(Action work)
+        {
+            System.Threading.Thread thread = System.Threading.Thread.CurrentThread;
+            System.Threading.ThreadPriority was = thread.Priority;
+            TrySetPriority(thread, System.Threading.ThreadPriority.BelowNormal);
+            inBackground = true;
+            try { work(); }
+            finally
+            {
+                inBackground = false;
+                TrySetPriority(thread, was);
+            }
+        }
+
+        private void StartWork(double step)
+        {
+            if (step > 0.0) span = step;
+            next.time = keys[3].time + span;
+            Key a = keys[1], b = keys[2], c = keys[3], d = next;
+            Corner[] into = ready;
+            working = Task.Run(() =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                double error = 0.0;
+                InBackground(() =>
+                {
+                    Fill(d);
+                    Corners(b, c, d, into);
+                    error = Error(a, b, c, d);
+                });
+                workSeconds = clock.Elapsed.TotalSeconds;
+                return error;
+            });
+        }
+
+        private void FinishWork()
+        {
+            if (working == null) return;
+            try
+            {
+                double error = working.Result;   // (waits, if it isn't done)
+                // (the further off, the shorter at once)
+                if (error > 0.2) realStep = Math.Max(ShortestStep, realStep * Math.Max(0.25, Math.Min(0.6, 0.15 / error)));
+                else if (error < 0.05) realStep = Math.Min(LongestStep, 1.2 * realStep);
+                // (never shorter than the work, with room to spare)
+                realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
+            }
+            catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
+            working = null;
+        }
+
+
+        // Vertex data to the shown mesh, all at once (a jump).
+        private void Upload(Corner[] corners, int to) => Send(current, 1 + to, corners, 0, corners.Length);
+
+        // The next mesh's data, a slice a frame: shown (to be [1]'s) as
+        // soon as there's a next mesh, ready ([2]'s) once worked out; all
+        // of what's left when it's needed. (All at once, it's a stutter.)
+        private int shownSent, readySent;
+
+        private void SendAhead(bool all)
+        {
+            int target = (current + 1) % meshes.Length, n = shown.Length;
+            int budget = all ? int.MaxValue : Math.Max(32768, n / 8);
+            if (shownSent < n)
+            {
+                int count = Math.Min(budget, n - shownSent);
+                Send(target, 1 + slot, shown, shownSent, count);
+                shownSent += count;
+                budget -= count;
+            }
+            if (budget > 0 && readySent < n && (working == null || working.IsCompleted))
+            {
+                int count = Math.Min(budget, n - readySent);
+                Send(target, 2 - slot, ready, readySent, count);
+                readySent += count;
+            }
+        }
+
+        // Vertex buffers written directly: through the mesh, every write
+        // takes the graphics card a few frames' time, however small.
+        private readonly GraphicsBuffer[] buffers = new GraphicsBuffer[6];
+        private bool direct = true;
+
+        private void Send(int mesh, int stream, Corner[] corners, int from, int count)
+        {
+            if (direct)
+            {
+                try
+                {
+                    int k = 2 * mesh + stream - 1;
+                    buffers[k] ??= meshes[mesh].GetVertexBuffer(stream);
+                    buffers[k].SetData(corners, from, from, count);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[GlowBatch] Writing vertex buffers directly failed; using the mesh: " + ex.Message);
+                    direct = false;
+                }
+            }
+            meshes[mesh].SetVertexBufferData(corners, from, from, count, stream, Quiet);
+        }
+
+#if VIRTUE_DEV
+        // VIRTUE_GLOW_CHECK=1: reads the shown mesh back after each change of
+        // keys and logs whether it holds what it should.
+        private static readonly bool Check = Environment.GetEnvironmentVariable("VIRTUE_GLOW_CHECK") == "1";
+        private int checks;
+
+        private void CheckBuffers()
+        {
+            if (!Check || checks++ > 40) return;
+            var back = new Corner[shown.Length];
+            int Bad(int stream, Corner[] want)
+            {
+                using (GraphicsBuffer b = meshes[current].GetVertexBuffer(stream)) b.GetData(back);
+                int bad = 0;
+                for (int i = 0; i < want.Length; i++)
+                    if (back[i].place != want[i].place || back[i].velocity != want[i].velocity) bad++;
+                return bad;
+            }
+            Debug.Log(string.Format("[GlowCheck] frame {0} mesh {1} slot {2}: [1] wrong {3}, [2] wrong {4} of {5}",
+                Time.frameCount, current, slot, Bad(2 - slot, ready), Bad(1 + slot, shown), shown.Length));
+        }
+#endif
+
+        private void NextMesh()
+        {
+            current = (current + 1) % meshes.Length;
+            filter.sharedMesh = meshes[current];
+            shownSent = readySent = 0;
+        }
+
+        private static readonly Vector4 Nowhere = new Vector4(1e30f, 1e30f, 1e30f, 0f);
+        private const ushort HalfZero = 0, HalfOne = 0x3C00;
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [FieldOffset(0)] public float value;
+            [FieldOffset(0)] public int bits;
+        }
+
+        // A number from 0 up as a half (in C#, as background threads use it).
+        private static ushort ToHalf(float v)
+        {
+            if (!(v > 6.1e-5f)) return HalfZero;   // (and too small to matter)
+            if (v >= 65504f) return 0x7BFF;
+            int bits = new FloatBits { value = v }.bits;
+            int exponent = ((bits >> 23) & 0xFF) - 127 + 15;
+            int mantissa = (bits >> 13) & 0x3FF;
+            if ((bits & 0x1000) != 0 && ++mantissa == 0x400) { mantissa = 0; exponent++; }   // (rounded)
+            return (ushort)((exponent << 10) | mantissa);
+        }
+
+        // Each item's colour that never changes, ready to copy.
+        private Half4[] fixedColors;
+
+        private const int Chunk = 512;
+
+        // Background work leaves cores, and the time slices, to Unity's own
+        // threads: with every core busy their frames wait, and the playback
+        // stutters each time a key is worked out.
+        // (A jump, on the main thread, has every core: the frame waits for
+        // it anyway.)
+        private static readonly ParallelOptions Workers = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2 - 1)
+        };
+        private static readonly ParallelOptions AllCores = new ParallelOptions();
+
+        private void InChunks(Action<int, int> work)
+        {
+            int n = items.Length;
+            bool background = inBackground;
+            Parallel.For(0, (n + Chunk - 1) / Chunk, background ? Workers : AllCores, c =>
+            {
+                System.Threading.Thread thread = System.Threading.Thread.CurrentThread;
+                System.Threading.ThreadPriority was = thread.Priority;
+                if (background) TrySetPriority(thread, System.Threading.ThreadPriority.BelowNormal);
+                try { work(c * Chunk, Math.Min(n, (c + 1) * Chunk)); }
+                finally { if (background) TrySetPriority(thread, was); }
+            });
+        }
+
+        private static void TrySetPriority(System.Threading.Thread thread, System.Threading.ThreadPriority priority)
+        {
+            try { if (thread.Priority != priority) thread.Priority = priority; }
+            catch (Exception) { }   // (where it can't be set, it stays)
+        }
+
+        // Set on the thread working out the next key behind the playback.
+        [ThreadStatic] private static bool inBackground;
+
+        // Every particle's place and colour at the key's time; only those
+        // that show at some time near enough for the key to be used.
+        private void Fill(Key key)
+        {
+            if (fixedColors == null)
+            {
+                fixedColors = new Half4[items.Length];
+                for (int i = 0; i < items.Length; i++) fixedColors[i] = Halves(items[i].color, null, 0.0);
+            }
+            Vector4[] into = key.places;
+            Half4[] colors = key.colors;
+            double t = key.time, lo = t - 4.0 * span, hi = t + 4.0 * span;
+            InChunks((i, end) =>
+            {
+                for (; i < end; i++)
+                {
+                    Item item = items[i];
+                    if (item.start > hi || item.end < lo)
+                    {
+                        into[i] = Nowhere;
+                        continue;
+                    }
+                    into[i] = PlaceOf(item, t);
+                    colors[i] = item.colorAt == null ? fixedColors[i]
+                        : Halves(item.color, item.colorAt, Math.Min(Math.Max(t, item.start), item.end));
+                }
+            });
+        }
+
+        // A colour at time t: each channel its formula's value (0 to 1) or,
+        // without one, its number.
+        private static Half4 Halves(float[] color, Func<double, double>[] at, double t)
+        {
+            ushort Channel(int k)
+            {
+                Func<double, double> f = at != null && k < at.Length ? at[k] : null;
+                if (f == null) return ToHalf(color[k]);
+                double v = f(t);
+                return !(v > 0.0) ? HalfZero : v >= 1.0 ? HalfOne : ToHalf((float)v);
+            }
+            return new Half4 { r = Channel(0), g = Channel(1), b = Channel(2), a = Channel(3) };
+        }
+
+        // A mesh stream's data at key b: each sprite's place, how fast it
+        // changes there (from the keys either side) and colour, four times
+        // over.
+        private void Corners(Key a, Key b, Key c, Corner[] into)
+        {
+            InChunks((i, end) =>
+            {
+                for (; i < end; i++)
+                {
+                    var corner = new Corner { place = b.places[i], velocity = Velocity(a, b, c, i), color = b.colors[i] };
+                    for (int o = 4 * i, last = o + 4; o < last; o++) into[o] = corner;
+                }
+            });
+        }
+
+        private static Vector4 Velocity(Key a, Key b, Key c, int i)
+        {
+            Vector4 pa = a.places[i], pb = b.places[i], pc = c.places[i];
+            if (pb.x > 1e20f) return Vector4.zero;
+            float before = (float)(b.time - a.time), after = (float)(c.time - b.time);
+            bool hasA = pa.x < 1e20f && before > 0f, hasC = pc.x < 1e20f && after > 0f;
+            if (hasA && hasC)   // the parabola through all three
+                return ((pb - pa) * (after / before) + (pc - pb) * (before / after)) / (before + after);
+            return hasA ? (pb - pa) / before : hasC ? (pc - pb) / after : Vector4.zero;
+        }
+
+        private Vector4 PlaceOf(Item item, double t)
+        {
+            // Just before it starts or after it ends it carries on in a
+            // straight line, at its speed there: its formulas outside its time
+            // may give anything (a fitted polynomial's run wild), and a key
+            // there starts the curve it follows when it shows.
+            Vector3 w;
+            if (t < item.start || t > item.end)
+            {
+                double edge = t < item.start ? item.start : item.end;
+                double d = 1e-3 * (item.end - item.start);
+                if (!(d > 0.0)) d = 1e-6;
+                double inside = t < item.start ? edge + d : edge - d;
+                if (!item.at(edge, out w)) return Nowhere;
+                if (item.at(inside, out Vector3 near))
+                    w += (w - near) * (float)(Math.Abs(t - edge) / d);
+            }
+            else if (!item.at(t, out w)) return Nowhere;
+            return new Vector4(w.x * scale, w.y * scale, w.z * scale, 1f);
+        }
+
+        // How far the curve between keys b and c is from the true path at its
+        // middle, in particle sizes: what 199 in 200 of the particles showing
+        // are within (from up to about 1500 of them). Strict, as a few percent
+        // of the particles moving much faster than the rest -- the gas at the
+        // inner edge of a disc -- would otherwise be left to cut corners: the
+        // curves fall inside their circles, and the ring pulses.
+        private int lastShowing;
+
+        private double Error(Key a, Key b, Key c, Key d)
+        {
+            double middle = 0.5 * (b.time + c.time);
+            var errors = new List<double>();
+            float length = (float)(c.time - b.time);
+            int n = items.Length, every = Math.Max(1, lastShowing / 1500), showing = 0;
+            for (int i = 0; i < n; i++)
+            {
+                Item item = items[i];
+                if (item.start > a.time || item.end < d.time || !(item.size > 0f)) continue;
+                if (showing++ % every != 0) continue;
+                Vector4 pb = b.places[i], pc = c.places[i];
+                if (pb.x > 1e20f || pc.x > 1e20f || !item.at(middle, out Vector3 w)) continue;
+                Vector4 curve = 0.5f * (pb + pc) + length / 8f * (Velocity(a, b, c, i) - Velocity(b, c, d, i));
+                Vector3 off = w * scale - new Vector3(curve.x, curve.y, curve.z);
+                errors.Add(off.magnitude / (item.size * scale));
+            }
+            lastShowing = showing;
+            errors.Sort();
+            return errors.Count > 0 ? errors[(errors.Count - 1) * 199 / 200] : 0.0;
+        }
+    }
+}

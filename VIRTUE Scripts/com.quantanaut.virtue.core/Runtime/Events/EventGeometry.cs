@@ -54,6 +54,39 @@ namespace VirtueCore.Events
             renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, EventMaterials.IsOpaque(material.color));
         }
 
+        // A solid event object's look: its material, or with "glow": true
+        // soft light (Hidden/VIRTUE/GlowSolid).
+        private static void SetLook(Renderer renderer, EventObject o, float[] rgba, Func<float[], Material> makeMaterial,
+                                    RenderOrder.EventKind kind, int index)
+        {
+            if (o != null && o.glow)
+            {
+                renderer.sharedMaterial = EventMaterials.GlowSolid(rgba ?? new float[] { 1f, 1f, 1f, 1f });
+                renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, false);
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return;
+            }
+            SetEventMaterial(renderer, makeMaterial(rgba), kind, index);
+        }
+
+        // A glowing hit: a soft round sprite facing the camera, size across.
+        private static GameObject GlowHit(Hits hit, float totScale, int index)
+        {
+            float[] rgba = hit.color_rgba ?? new float[] { 1f, 1f, 1f, 1f };
+            var go = new GameObject("Event Hit", typeof(MeshFilter), typeof(MeshRenderer));
+            go.GetComponent<MeshFilter>().sharedMesh = VirtueCore.Models.ModelGeometry.GlowQuad(hit.size * totScale, index);
+            go.transform.position = new Vector3(-hit.position[0] * totScale, hit.position[1] * totScale, hit.position[2] * totScale);
+            MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = EventMaterials.GlowSprite(rgba);
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Hit, index, false);
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.enabled = false;
+            VanishAt.Add(go, hit.time_end);
+            ChangingColor.Add(go, ColorFormula.For(hit, rgba), hit.time_ns, hit.time_end);
+            return go;
+        }
+
         public static Mesh CreateConeMesh(float radius, float height)
         {
             Mesh mesh = new Mesh();
@@ -162,6 +195,11 @@ namespace VirtueCore.Events
             {
                 Hits JsonHitObject = hits[j];
                 timeData[j] = JsonHitObject.time_ns;
+                if (JsonHitObject.glow)
+                {
+                    eventHitObjects[j] = GlowHit(JsonHitObject, totScale, j);
+                    continue;
+                }
                 GameObject hitObject = CreateDisplayPrimitive(PrimitiveType.Sphere);
                 hitObject.transform.position = new Vector3(
                     -1f * JsonHitObject.position[0] * totScale,
@@ -178,6 +216,7 @@ namespace VirtueCore.Events
                 Material material = makeMaterial(JsonHitObject.color_rgba);
                 SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
+                ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
 
@@ -205,9 +244,9 @@ namespace VirtueCore.Events
                 eventBlockObjects[j].transform.eulerAngles = new Vector3(JsonBlockObject.euler_angles_deg[0], -JsonBlockObject.euler_angles_deg[1], JsonBlockObject.euler_angles_deg[2]);
                 eventBlockObjects[j].GetComponent<Renderer>().enabled = false;
 
-                Material material = makeMaterial(JsonBlockObject.color_rgba);
-                SetEventMaterial(eventBlockObjects[j].GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Block, j);
+                SetLook(eventBlockObjects[j].GetComponent<MeshRenderer>(), JsonBlockObject, JsonBlockObject.color_rgba, makeMaterial, RenderOrder.EventKind.Block, j);
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
+                ChangingColor.Add(eventBlockObjects[j], ColorFormula.For(JsonBlockObject, JsonBlockObject.color_rgba), JsonBlockObject.time_ns, JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
         }
@@ -284,10 +323,10 @@ namespace VirtueCore.Events
                 MeshRenderer renderer = hexahedron.GetComponent<MeshRenderer>();
                 renderer.enabled = false;
 
-                Material material = makeMaterial(data.color_rgba);
-                SetEventMaterial(renderer, material, RenderOrder.EventKind.Block, firstOrder + j);
+                SetLook(renderer, data, data.color_rgba, makeMaterial, RenderOrder.EventKind.Block, firstOrder + j);
 
                 VanishAt.Add(hexahedron, data.time_end);
+                ChangingColor.Add(hexahedron, ColorFormula.For(data, data.color_rgba), data.time_ns, data.time_end);
                 objects[j] = hexahedron;
             }
 
@@ -332,9 +371,9 @@ namespace VirtueCore.Events
 
                 eventClusterObjects[j].GetComponent<Renderer>().enabled = false;
 
-                Material material = makeMaterial(JsonClusterObject.color_rgba);
-                SetEventMaterial(eventClusterObjects[j].GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Cluster, j);
+                SetLook(eventClusterObjects[j].GetComponent<MeshRenderer>(), JsonClusterObject, JsonClusterObject.color_rgba, makeMaterial, RenderOrder.EventKind.Cluster, j);
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
+                ChangingColor.Add(eventClusterObjects[j], ColorFormula.For(JsonClusterObject, JsonClusterObject.color_rgba), JsonClusterObject.time_ns, JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
         }
@@ -373,14 +412,14 @@ namespace VirtueCore.Events
 
                 MeshRenderer renderer = eventJetObjects[j].AddComponent<MeshRenderer>();
 
-                Material material = makeMaterial(JsonJetObject.color_rgba);
-                SetEventMaterial(renderer, material, RenderOrder.EventKind.Jet, j);
+                SetLook(renderer, JsonJetObject, JsonJetObject.color_rgba, makeMaterial, RenderOrder.EventKind.Jet, j);
 
                 eventJetObjects[j].transform.position = new Vector3(x, y, z);
                 eventJetObjects[j].transform.rotation = Quaternion.LookRotation(direction) * Quaternion.Euler(90, 0, 0);  // Rotate 90 degrees around the X axis
 
                 eventJetObjects[j].GetComponent<Renderer>().enabled = false;
                 VanishAt.Add(eventJetObjects[j], JsonJetObject.time_end);
+                ChangingColor.Add(eventJetObjects[j], ColorFormula.For(JsonJetObject, JsonJetObject.color_rgba), JsonJetObject.time_ns, JsonJetObject.time_end);
             }
 
             return (eventJetObjects, jetTimeData);
@@ -515,6 +554,11 @@ namespace VirtueCore.Events
                 Boundary? own = Boundary.From(track.boundary, units);
                 // All of a track's segments share its place in the file.
                 int order = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, j);
+                // (and its glow and changing colour, read by MakeSegment)
+                segmentGlow = track.glow;
+                segmentColor = ColorFormula.For(track, track.color_rgba);
+                segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
+                segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
 
                 if (track.path != null)
                 {
@@ -556,7 +600,63 @@ namespace VirtueCore.Events
                 }
             }
 
+            segmentGlow = false;
+            segmentColor = null;
             return (eventTracks, eventTrackTimes);
+        }
+
+        // The track whose segments MakeSegment is making: its glow and its
+        // changing colour, over its time.
+        private static bool segmentGlow;
+        private static ColorFormula segmentColor;
+        private static float segmentStart, segmentEnd;
+
+        // An event's tracks followed by its lines between two points: both
+        // are thin segments shown at their time, so these lines share the
+        // track lists (and so all of their timing, show/hide and clearing).
+        // Lines with a path for an end move; EventParticles draws those.
+        public static (List<GameObject>, List<float>) CreateTrackObjects(EventData evt, float units, float scale, float[] trackerGeometry, float trackSegmentLength, float headerBField, Vector3 bFieldDirection, double eScale, double nsPerTimeUnit = 1.0)
+        {
+            (List<GameObject> objects, List<float> times) = CreateTrackObjects(evt?.tracks, units, scale, trackerGeometry,
+                trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit);
+            if (evt?.lines == null) return (objects, times);
+
+            for (int j = 0; j < evt.lines.Count; j++)
+            {
+                Lines line = evt.lines[j];
+                if (line == null || line.startPath != null) continue;
+                GameObject segment = MakeLine(line, units, scale, (evt.tracks?.Count ?? 0) + j);
+                LineRenderer renderer = segment.GetComponent<LineRenderer>();
+                renderer.SetPosition(0, new Vector3(-line.start[0], line.start[1], line.start[2]) * (units * scale));
+                renderer.SetPosition(1, new Vector3(-line.end[0], line.end[1], line.end[2]) * (units * scale));
+                VanishAt.Add(segment, line.time_end);
+                objects.Add(segment);
+                times.Add(line.time_ns);
+            }
+            return (objects, times);
+        }
+
+        // An event line's object, hidden; the caller places its two ends.
+        // index: its place in the tracks' draw order.
+        public static GameObject MakeLine(Lines line, float units, float scale, int index)
+        {
+            float[] c = line.color_rgba;
+            segmentGlow = line.glow;
+            segmentColor = ColorFormula.For(line, c);
+            segmentStart = line.startPath != null ? (float)line.startPath.Start : line.time_ns;
+            segmentEnd = line.startPath != null ? (float)line.startPath.End : line.time_end;
+            try
+            {
+                return MakeSegment(Vector3.zero, Vector3.zero,
+                    line.thickness >= 0f ? line.thickness * units * scale : DefaultTrackWidth,
+                    new Color(c[0], c[1], c[2], c[3]),
+                    RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, index), "Event Line");
+            }
+            finally
+            {
+                segmentGlow = false;
+                segmentColor = null;
+            }
         }
 
         private static GameObject MakeSegment(Vector3 a, Vector3 b, float lineWidth, Color color, int sortingOrder, string name)
@@ -569,12 +669,13 @@ namespace VirtueCore.Events
             lineRenderer.SetPosition(1, b);
             lineRenderer.startWidth = lineWidth;
             lineRenderer.endWidth = lineWidth;
-            lineRenderer.sharedMaterial = EventMaterials.Line(color);
+            lineRenderer.sharedMaterial = segmentGlow ? EventMaterials.GlowLine() : EventMaterials.Line(color);
             lineRenderer.startColor = color;
             lineRenderer.endColor = color;
             // Solid tracks are depth-sorted with the other solid event objects.
-            lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
+            lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) && !segmentGlow ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
             segment.GetComponent<Renderer>().enabled = false;
+            ChangingColor.Add(segment, segmentColor, segmentStart, segmentEnd);
             return segment;
         }
 

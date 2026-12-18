@@ -21,6 +21,7 @@ namespace VirtueCore.Events
         public List<Jets> jets;
         public List<Blocks> blocks;
         public List<Hexahedrons> hexahedrons;
+        public List<Lines> lines;
         public TrackerSettings tracker_settings;
         public string energy_unit = "GeV";
         public string color_bar = "";
@@ -67,7 +68,7 @@ namespace VirtueCore.Events
     // [radius, z_min, z_max]: the particle is hidden from the moment it first
     // leaves it, or at its end time, whichever comes first.
     [System.Serializable]
-    public class Particle
+    public class Particle : EventObject
     {
         public float[] ip = new float[] { 0f, 0f, 0f };
         public float[] angle_rad;
@@ -99,6 +100,23 @@ namespace VirtueCore.Events
         public float[] B_field_direction = new float[] { 0f, 0f, 1f };
     }
 
+    // What every event object has.
+    [System.Serializable]
+    public class EventObject
+    {
+        // Soft light instead of a lit surface: a particle or hit is a round
+        // sprite, brightest in the middle and fading to nothing at its size
+        // across (particles: see GlowBatch); a track or line a band fading
+        // to nothing at its edges; a block, hexahedron, cluster or jet an
+        // unshaded shape adding its light to what is behind it.
+        public bool glow = false;
+        // A colour that changes: in the [r, g, b, a] form any of the four can
+        // be a formula of t (read by EventFile.FromJson). colorAt[k] is
+        // channel k's formula, null where it is the number in color_rgba;
+        // colorAt itself is null when none changes.
+        [System.NonSerialized] public System.Func<double, double>[] colorAt;
+    }
+
     [System.Serializable]
     public class Event_Data
     {
@@ -107,7 +125,7 @@ namespace VirtueCore.Events
     }
 
     [System.Serializable]
-    public class Hits
+    public class Hits : EventObject
     {
         public float[] position;
         // When it shows, in the header's time_unit ("time"; "time_ns" is its
@@ -120,7 +138,7 @@ namespace VirtueCore.Events
     }
 
     [System.Serializable]
-    public class Clusters
+    public class Clusters : EventObject
     {
         public float[] position;
         public float granularity;
@@ -138,7 +156,7 @@ namespace VirtueCore.Events
     // by that path over its "time": [start, end] (see EventPath, read by
     // EventFile.FromJson into `path`).
     [System.Serializable]
-    public class Tracks
+    public class Tracks : EventObject
     {
         [System.NonSerialized] public EventPath path;
         public float qOverP = 0f;
@@ -169,7 +187,7 @@ namespace VirtueCore.Events
     }
 
     [System.Serializable]
-    public class Jets
+    public class Jets : EventObject
     {
         public float length = 100f;
         public float R_rad;
@@ -184,7 +202,7 @@ namespace VirtueCore.Events
     }
 
     [System.Serializable]
-    public class Blocks
+    public class Blocks : EventObject
     {
         public float[] position = new float[] { 0f, 0f, 0f };
         public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
@@ -202,7 +220,7 @@ namespace VirtueCore.Events
     // back face 4-7 in the same winding), placed by position and
     // euler_angles_deg exactly as a block is.
     [System.Serializable]
-    public class Hexahedrons
+    public class Hexahedrons : EventObject
     {
         public float[] position = new float[] { 0f, 0f, 0f };
         public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
@@ -217,6 +235,26 @@ namespace VirtueCore.Events
         [System.NonSerialized] public float[][] vertices;
     }
 
+    // One straight segment between two ends. Between two points ("start" and
+    // "end") it stays in place and shows at its time, like a block; if either
+    // end is a path it moves while the event plays, like a particle (both
+    // ends are then in startPath and endPath, read by EventFile.FromJson).
+    [System.Serializable]
+    public class Lines : EventObject
+    {
+        public float[] start;
+        public float[] end;
+        [System.NonSerialized] public EventPath startPath;
+        [System.NonSerialized] public EventPath endPath;
+        // In the header's time_unit; EventFile.FromJson copies time into time_ns.
+        public float time = float.NaN;
+        public float time_ns = 0f;
+        public float time_end = float.NaN;   // "time": [start, end] in the file; NaN = stays
+        public float[] color_rgba = new float[] { 1f, 1f, 1f, 1f };
+        // In the file's length unit; negative (not set) is the standard track width.
+        public float thickness = -1f;
+    }
+
     [System.Serializable]
     public class EventData
     {
@@ -228,6 +266,7 @@ namespace VirtueCore.Events
         public List<Jets> jets;
         public List<Blocks> blocks;
         public List<Hexahedrons> hexahedrons;
+        public List<Lines> lines;
     }
 
     [System.Serializable]

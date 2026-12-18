@@ -9,7 +9,7 @@ namespace VirtueCore.Shared
     public class PerfLog : MonoBehaviour
     {
         private float elapsed, worst;
-        private int frames;
+        private int frames, lastGc;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Init()
@@ -24,6 +24,10 @@ namespace VirtueCore.Shared
             float dt = Time.unscaledDeltaTime;
             elapsed += dt; frames++;
             if (dt > worst) worst = dt;
+            int gc = System.GC.CollectionCount(0);
+            if (dt > 0.04f)
+                Debug.Log(string.Format("[Slow] frame {0} {1:F0} ms, gc {2}", Time.frameCount, dt * 1000f, gc - lastGc));
+            lastGc = gc;
             if (elapsed < 2f) return;
             Debug.Log(string.Format("[Perf] {0:F1} fps, worst frame {1:F0} ms", frames / elapsed, worst * 1000f));
             elapsed = 0f; frames = 0; worst = 0f;

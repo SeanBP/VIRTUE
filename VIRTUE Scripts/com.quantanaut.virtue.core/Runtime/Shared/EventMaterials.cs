@@ -139,6 +139,14 @@ namespace VirtueCore.Shared
             material.renderQueue = opaque ? RenderOrder.EventOpaqueQueue : RenderOrder.EventQueue;
         }
 
+        // For event objects with a material of their own (glow particles):
+        // makes sure the models' depth is out of the way (step 2).
+        public static void PrepareDepth()
+        {
+            Load();
+            EnsureDepthReset();
+        }
+
         // The shared material for event tracks of this colour's kind (lines
         // take their colour from the LineRenderer, so two materials do).
         public static Material Line(Color color)
@@ -165,6 +173,63 @@ namespace VirtueCore.Shared
                 }
             }
             return lineMaterials[i];
+        }
+
+        // ---- Glow ("glow": true: soft light instead of a lit surface) ----
+        private static Shader glowSolid, glowLine, glowSprite;
+        private static Material glowLineMaterial;
+
+        public static Shader GlowSolidShader => glowSolid != null ? glowSolid : glowSolid = Resources.Load<Shader>("VirtueShaders/GlowSolid");
+        public static Shader GlowLineShader => glowLine != null ? glowLine : glowLine = Resources.Load<Shader>("VirtueShaders/GlowLine");
+        public static Shader GlowSpriteShader => glowSprite != null ? glowSprite : glowSprite = Resources.Load<Shader>("VirtueShaders/EventGlow");
+
+        // A glowing solid event object's material, in the given colour (see
+        // Hidden/VIRTUE/GlowSolid); see-through, so it draws with them (step 4).
+        public static Material GlowSolid(float[] rgba)
+        {
+            PrepareDepth();
+            Shader shader = GlowSolidShader;
+            if (shader == null) return Make(rgba);
+            return new Material(shader)
+            {
+                name = "Event Glow",
+                color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]),
+                renderQueue = RenderOrder.EventQueue
+            };
+        }
+
+        // The shared material of glowing event tracks and lines (their colour
+        // is the LineRenderer's).
+        public static Material GlowLine()
+        {
+            PrepareDepth();
+            if (glowLineMaterial == null)
+            {
+                Shader shader = GlowLineShader;
+                if (shader == null) return Line(new Color(1f, 1f, 1f, 0.5f));
+                glowLineMaterial = new Material(shader)
+                {
+                    name = "Event Glow Line",
+                    renderQueue = RenderOrder.EventQueue,
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+            }
+            return glowLineMaterial;
+        }
+
+        // A glowing round event object's material (a hit: a soft sprite facing
+        // the camera, see Hidden/VIRTUE/EventGlow), in the given colour.
+        public static Material GlowSprite(float[] rgba)
+        {
+            PrepareDepth();
+            Shader shader = GlowSpriteShader;
+            if (shader == null) return Make(rgba);
+            return new Material(shader)
+            {
+                name = "Event Glow",
+                color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]),
+                renderQueue = RenderOrder.EventQueue
+            };
         }
 
         // Step 2's quad: made once, kept across scene loads, drawn by every

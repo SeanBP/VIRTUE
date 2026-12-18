@@ -27,6 +27,8 @@ namespace VirtueCore.Events
             public float[] end = Array.Empty<float>();
             public int[] byStart = Array.Empty<int>();
             public int[] byEnd = Array.Empty<int>();
+            public ChangingColor[] changing = Array.Empty<ChangingColor>();   // colours that change, with their renderers' index
+            public int[] changingIndex = Array.Empty<int>();
             public int reveal, hide;
             public float lastT = float.NegativeInfinity;
         }
@@ -82,17 +84,21 @@ namespace VirtueCore.Events
             var renderers = new List<Renderer>();
             var start = new List<float>();
             var end = new List<float>();
-            Add(hits, hitTimes, renderers, start, end);
-            Add(blocks, blockTimes, renderers, start, end);
-            Add(clusters, clusterTimes, renderers, start, end);
-            Add(jets, jetTimes, renderers, start, end);
-            Add(tracks, trackTimes, renderers, start, end);
+            var changing = new List<ChangingColor>();
+            var changingIndex = new List<int>();
+            Add(hits, hitTimes, renderers, start, end, changing, changingIndex);
+            Add(blocks, blockTimes, renderers, start, end, changing, changingIndex);
+            Add(clusters, clusterTimes, renderers, start, end, changing, changingIndex);
+            Add(jets, jetTimes, renderers, start, end, changing, changingIndex);
+            Add(tracks, trackTimes, renderers, start, end, changing, changingIndex);
 
             var ev = new Ev
             {
                 renderers = renderers.ToArray(),
                 start = start.ToArray(),
-                end = end.ToArray()
+                end = end.ToArray(),
+                changing = changing.ToArray(),
+                changingIndex = changingIndex.ToArray()
             };
             ev.byStart = Order(ev.start, all: true);
             ev.byEnd = Order(ev.end, all: false);
@@ -105,7 +111,8 @@ namespace VirtueCore.Events
             ReferenceEquals(src[k], list) && cnt[k] == N(list);
 
         private static void Add(IReadOnlyList<GameObject> objects, IReadOnlyList<float> times,
-                                List<Renderer> renderers, List<float> start, List<float> end)
+                                List<Renderer> renderers, List<float> start, List<float> end,
+                                List<ChangingColor> changing, List<int> changingIndex)
         {
             if (objects == null || times == null) return;
             int n = Math.Min(objects.Count, times.Count);
@@ -113,6 +120,11 @@ namespace VirtueCore.Events
             {
                 GameObject go = objects[k];
                 if (go == null || !go.TryGetComponent(out Renderer r)) continue;
+                if (go.TryGetComponent(out ChangingColor cc))
+                {
+                    changing.Add(cc);
+                    changingIndex.Add(renderers.Count);
+                }
                 renderers.Add(r);
                 start.Add(times[k]);
                 end.Add(go.TryGetComponent(out VanishAt v) ? v.end : float.NaN);
@@ -181,6 +193,13 @@ namespace VirtueCore.Events
                 ev.hide++;
                 Renderer r = ev.renderers[k];
                 if (r != null) r.enabled = false;
+            }
+
+            // Colours that change: those showing.
+            for (int c = 0; c < ev.changing.Length; c++)
+            {
+                Renderer r = ev.renderers[ev.changingIndex[c]];
+                if (r != null && r.enabled && ev.changing[c] != null) ev.changing[c].Apply(t);
             }
         }
 

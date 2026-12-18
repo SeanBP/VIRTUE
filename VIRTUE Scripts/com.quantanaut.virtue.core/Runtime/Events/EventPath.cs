@@ -85,25 +85,11 @@ namespace VirtueCore.Events
             if (end < start)
                 throw new FormatException(label + ": its time ends before it starts");
 
-            var constants = new Dictionary<string, double> { { "c", c } };
-            if (obj.TryGetValue("params", out object paramsValue) && paramsValue != null)
-            {
-                if (!(paramsValue is Dictionary<string, object> parameters))
-                    throw new FormatException(label + ": \"params\" must be an object of named numbers");
-                foreach (var kv in parameters)
-                {
-                    if (kv.Key == "t")
-                        throw new FormatException(label + ": \"t\" is the time and can't be a param");
-                    if (!(kv.Value is double value))
-                        throw new FormatException(label + ": param \"" + kv.Key + "\" must be a number");
-                    constants[kv.Key] = value;
-                }
-            }
+            Dictionary<string, double> constants = Constants(obj, c, label);
 
             List<object> pieces = pathValue is List<object> list ? list : new List<object> { pathValue };
             if (pieces.Count == 0)
                 throw new FormatException(label + ": \"path\" has no pieces");
-
             int n = pieces.Count;
             var from = new double[n];
             var fx = new Func<double, double>[n];
@@ -129,9 +115,14 @@ namespace VirtueCore.Events
                 if (i > 0 && from[i] <= from[i - 1])
                     throw new FormatException(pieceLabel + ": \"from\" must be later than the previous piece's");
 
-                fx[i] = Formula(piece, "x", constants, pieceLabel);
-                fy[i] = Formula(piece, "y", constants, pieceLabel);
-                fz[i] = Formula(piece, "z", constants, pieceLabel);
+                // (TryEvaluate always works out x, y and z in turn at one time)
+                var group = new PathExpression.Group();
+                foreach (string axis in Axes)
+                    Formula(piece, axis, pieceLabel, text => { group.Add(text, constants); return null; });
+                Func<double, double>[] f3 = group.Compile();
+                fx[i] = f3[0];
+                fy[i] = f3[1];
+                fz[i] = f3[2];
             }
             // The first piece covers the start even if its "from" was later.
             from[0] = Math.Min(from[0], start);
@@ -139,8 +130,62 @@ namespace VirtueCore.Events
             return new EventPath(start, end, from, fx, fy, fz);
         }
 
+        // One end of a moving line (key: "start_path" or "end_path", see
+        // FileFormat), over the line's time and with its params.
+        public static EventPath LineEnd(Dictionary<string, object> obj, string key, double c, string label)
+        {
+            if (!obj.TryGetValue(key, out object path)) return null;
+            var end = new Dictionary<string, object>
+            {
+                { "path", path },
+                { "time", new List<object> { obj["time"], obj["time_end"] } }
+            };
+            if (obj.TryGetValue("params", out object p)) end["params"] = p;
+            return FromJson(end, c, label + (key == "start_path" ? ", start" : ", end"));
+        }
+
+        // A particle's colour channels that are formulas of t (FileFormat
+        // keeps its [r, g, b, a] list as "color_formula"), with the same names
+        // as its path's: [r, g, b, a], null for a channel that is a number;
+        // null when the object has none.
+        public static Func<double, double>[] ColorChannels(Dictionary<string, object> obj, double c, string label)
+        {
+            if (!obj.TryGetValue("color_formula", out object v) || !(v is List<object> list)) return null;
+            var channels = new Func<double, double>[4];
+            Dictionary<string, double> constants = Constants(obj, c, label);
+            for (int k = 0; k < list.Count && k < 4; k++)
+            {
+                if (!(list[k] is string text)) continue;
+                try { channels[k] = PathExpression.Compile(text, constants); }
+                catch (FormatException ex) { throw new FormatException(label + ", color " + "rgba"[k] + ": " + ex.Message); }
+            }
+            return channels;
+        }
+
+        private static readonly string[] Axes = { "x", "y", "z" };
+
+        // The names a formula can use besides t: c and the object's params.
+        private static Dictionary<string, double> Constants(Dictionary<string, object> obj, double c, string label)
+        {
+            var constants = new Dictionary<string, double> { { "c", c } };
+            if (obj.TryGetValue("params", out object paramsValue) && paramsValue != null)
+            {
+                if (!(paramsValue is Dictionary<string, object> parameters))
+                    throw new FormatException(label + ": \"params\" must be an object of named numbers");
+                foreach (var kv in parameters)
+                {
+                    if (kv.Key == "t")
+                        throw new FormatException(label + ": \"t\" is the time and can't be a param");
+                    if (!(kv.Value is double value))
+                        throw new FormatException(label + ": param \"" + kv.Key + "\" must be a number");
+                    constants[kv.Key] = value;
+                }
+            }
+            return constants;
+        }
+
         private static Func<double, double> Formula(Dictionary<string, object> piece, string axis,
-            Dictionary<string, double> constants, string label)
+            string label, Func<string, Func<double, double>> compile)
         {
             if (!piece.TryGetValue(axis, out object value) || value == null)
                 throw new FormatException(label + ": missing \"" + axis + "\"");
@@ -149,7 +194,7 @@ namespace VirtueCore.Events
                 throw new FormatException(label + ": \"" + axis + "\" must be a formula (string) or a number");
             try
             {
-                return PathExpression.Compile(text, constants);
+                return compile(text);
             }
             catch (FormatException ex)
             {

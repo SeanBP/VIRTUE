@@ -33,6 +33,7 @@ namespace VirtueCore.Shared
             { "camera_settings", "camera" }, { "all_components", "\"components\": \"all\"" },
             { "from", "one path per object (a new object for each piece)" },
             { "index", "draw_order" },
+            { "opacity", "the colour's alpha (in the [r, g, b, a] form any of them can be a formula of t)" },
         };
 
         // ---------------------------------------------------------------- common
@@ -93,7 +94,11 @@ namespace VirtueCore.Shared
         }
 
         // "color": "#rrggbb", "#rrggbbaa" or [r, g, b, a] (0..1) -> color_rgba.
-        private static void ReadColor(Dictionary<string, object> obj, string where)
+        // An event object's (formulas: true) list may hold formulas of t
+        // instead of numbers: the list goes on as color_formula for EventFile
+        // to compile, and color_rgba gets 1 in their place (0.5 for alpha, so
+        // a material that fades is made see-through).
+        private static void ReadColor(Dictionary<string, object> obj, string where, bool formulas = false)
         {
             if (!obj.TryGetValue("color", out object c)) return;
             obj.Remove("color");
@@ -101,8 +106,23 @@ namespace VirtueCore.Shared
             {
                 if (list.Count != 4 && list.Count != 3)
                     throw new FormatException(where + ": \"color\" needs [r, g, b, a] (0 to 1) or \"#rrggbb\"");
+                bool changes = false;
                 foreach (object x in list)
-                    if (!(x is double)) throw new FormatException(where + ": \"color\" values must be numbers");
+                {
+                    if (x is string && formulas) changes = true;
+                    else if (!(x is double))
+                        throw new FormatException(where + (formulas ? ": \"color\" values must be numbers or formulas of t"
+                                                                    : ": \"color\" values must be numbers (models don't change: formulas of t are for event objects)"));
+                }
+                if (changes)
+                {
+                    var numbers = new List<object>();
+                    foreach (object x in list) numbers.Add(x is double ? x : numbers.Count == 3 ? 0.5 : 1.0);
+                    if (numbers.Count == 3) numbers.Add(1.0);
+                    obj["color_rgba"] = numbers;
+                    obj["color_formula"] = list;
+                    return;
+                }
                 // (the same list: a default's is shared by every object using it)
                 obj["color_rgba"] = list.Count == 4 ? list : new List<object>(list) { 1.0 };
                 return;
@@ -174,7 +194,7 @@ namespace VirtueCore.Shared
         // ----------------------------------------------------------------- events
 
         public static readonly string[] EventObjectTypes =
-            { "hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons" };
+            { "hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons", "lines" };
 
         // A time at which "time": t objects that never vanish are said to end.
         public const double Forever = 1e30;
@@ -247,7 +267,7 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> OldObjectFields = new HashSet<string>
         {
             "color_rgba", "time_ns", "duration_ns", "angle_rad", "R_rad", "euler_angles_deg",
-            "B_field_T", "vertex", "ip", "segment_ns", "segment_time"
+            "B_field_T", "vertex", "ip", "segment_ns", "segment_time", "opacity"
         };
 
         private static void NormalizeEventObject(Dictionary<string, object> obj, string type, string where,
@@ -259,7 +279,7 @@ namespace VirtueCore.Shared
                 if (OldObjectFields.Contains(key))
                     Reject(obj, where, key);
 
-            ReadColor(obj, where);
+            ReadColor(obj, where, true);
             Angles(obj, "angles", "angle_rad", rad, false, where);
             Angles(obj, "R", "R_rad", rad, false, where);
             Angles(obj, "rotation", "euler_angles_deg", rad, true, where);
@@ -290,6 +310,10 @@ namespace VirtueCore.Shared
                     Rename(obj, "position", "vertex");
                     break;
 
+                case "lines":
+                    NormalizeLine(obj, where);
+                    break;
+
                 case "jets":
                     Rename(obj, "position", "vertex");
                     goto default;
@@ -306,6 +330,49 @@ namespace VirtueCore.Shared
                     else if (time != null && !(time is double))
                         throw new FormatException(where + ": \"time\" must be a time or [start, end]");
                     break;
+            }
+        }
+
+        // A line's two ends are each a point [x, y, z] or a path {"x", "y",
+        // "z"}. If either is a path the line moves: both ends then go into
+        // start_path and end_path (EventFile reads those), and its time is
+        // always a range, the whole event when the file gives none.
+        private static void NormalizeLine(Dictionary<string, object> obj, string where)
+        {
+            bool moves = false;
+            foreach (string key in new[] { "start", "end" })
+            {
+                obj.TryGetValue(key, out object v);
+                bool point = v is List<object> list && list.Count == 3 && list.TrueForAll(x => x is double);
+                if (v is Dictionary<string, object> path) { Reject(path, where + ", " + key, "from"); moves = true; }
+                else if (!point)
+                    throw new FormatException(where + ": needs \"" + key + "\", a point [x, y, z] or a path {\"x\", \"y\", \"z\"}");
+            }
+            if (obj.ContainsKey("path"))
+                throw new FormatException(where + ": a line's paths go in \"start\" and \"end\", one for each end");
+
+            obj.TryGetValue("time", out object time);
+            if (time is List<object> r)
+            {
+                if (r.Count != 2 || !(r[0] is double s) || !(r[1] is double e))
+                    throw new FormatException(where + ": \"time\" must be a time or [start, end]");
+                if (e < s) throw new FormatException(where + ": its time ends before it starts");
+                obj["time"] = s;
+                obj["time_end"] = e;
+            }
+            else if (time != null && !(time is double))
+                throw new FormatException(where + ": \"time\" must be a time or [start, end]");
+            if (!moves) return;
+
+            if (time == null) obj["time"] = -Forever;
+            if (!obj.ContainsKey("time_end")) obj["time_end"] = Forever;
+            foreach (string key in new[] { "start", "end" })
+            {
+                object v = obj[key];
+                if (v is List<object> p)
+                    v = new Dictionary<string, object> { { "x", p[0] }, { "y", p[1] }, { "z", p[2] } };
+                obj.Remove(key);
+                obj[key + "_path"] = v;
             }
         }
 
@@ -380,6 +447,9 @@ namespace VirtueCore.Shared
 
                 if (c.TryGetValue("type", out object tv3) && tv3 is string t3 && t3.Trim().ToLowerInvariant() == "spheroid")
                     c["type"] = "sphereoid";   // the geometry code's name for it
+                // (a glow is round: its size can be one number, its diameter)
+                if (c.TryGetValue("size", out object size) && size is double across)
+                    c["size"] = new List<object> { across, across, across };
                 ReadColor(c, where);
                 Angles(c, "rotation", "euler_angles_deg", rad, true, where);
                 // draw_order (internally "index"): by default the list position

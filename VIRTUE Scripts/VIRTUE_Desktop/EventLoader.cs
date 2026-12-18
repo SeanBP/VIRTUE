@@ -787,17 +787,36 @@ public class EventLoader : MonoBehaviour
         string path = EventsFolder;
         string filePath = FileListing.FullPath(path, filename);
         EventDataWrapper eventDataWrapper = null;
-        errorText.text = "Reading event file";
+        int generation = eventGeneration;
+        if (errorText.text.StartsWith("Loading events") || errorText.text == "Reading event file") errorText.text = "";
+        LoadingBar bar = LoadingBar.For(errorText);
+        bar?.Show("Reading event file", -1f);
         yield return null;
+        // Read here and parsed on another thread, so a large file doesn't
+        // stall the app; the bar moves meanwhile.
+        string text = null;
+        Exception readProblem = null;
         try
         {
 
             // From disk, or from memory for a locked file that's open but not
             // written out (MemoryFiles, the platformer's level).
-            fileContents = MemoryFiles.ReadAllText(filePath);
+            text = MemoryFiles.ReadAllText(filePath);
 
-            // Parse JSON file to EventDataWrapper class
-            eventDataWrapper = EventFile.FromJson(fileContents);
+        }
+        catch (Exception ex) { readProblem = ex; }
+        var parsing = System.Threading.Tasks.Task.Run(() => readProblem == null ? EventFile.FromJson(text) : null);
+        while (!parsing.IsCompleted)
+        {
+            yield return null;
+            if (generation != eventGeneration) yield break;
+        }
+        try
+        {
+            if (readProblem != null) throw readProblem;
+            if (parsing.IsFaulted) throw parsing.Exception.InnerException ?? parsing.Exception;
+            fileContents = text;
+            eventDataWrapper = parsing.Result;
 
             // Store header data into public variables
 
@@ -805,6 +824,7 @@ public class EventLoader : MonoBehaviour
         }
         catch (Exception ex)
         {
+            bar?.Hide();
             errorText.text = "Error reading event file: " + ex.Message;
             UnityEngine.Debug.LogError("Error reading event file: " + ex.Message);
             // Finish the load as "nothing loaded" -- leaving loadingEvent set
@@ -819,7 +839,7 @@ public class EventLoader : MonoBehaviour
 
         if (VersionCheck.IsCompatible(headerVersion, targetVersion, compatibleVersions))
         {
-            errorText.text = "Loading events: 0% complete";
+            bar?.Show("Loading events", 0f);
             ParseHeader(eventDataWrapper, chaseCompanion);
 
             // A file with no events (an empty "events" list, or none at all)
@@ -879,7 +899,7 @@ public class EventLoader : MonoBehaviour
 
                 if (eventOk)
                 {
-                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
+                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i], units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
@@ -887,18 +907,20 @@ public class EventLoader : MonoBehaviour
                 AdoptEventObjects(i);
                 if (eventOk)
                 {
-                    try { particles.AddEvent(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial); }
-                    catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
+                    // A slice at a time: an event can have thousands of
+                    // particles (a molecule's atoms, a galaxy's stars).
+                    int at = i;
+                    Exception problem = null;
+                    yield return particles.AddEventGradually(i, eventDataWrapper.events[i], EventGeometry.MakeMaterial,
+                        f => bar?.Show("Loading events", (at + f) / Math.Max(1, numEvents)), ex => problem = ex);
+                    if (problem != null) { eventOk = false; ReportEventLoadError(problem, i); }
                 }
                 yield return null;
 
                 if (!eventOk) break;
 
-                int percentage = Mathf.RoundToInt(((float)(i + 1) / numEvents) * 100f);
-                errorText.text = $"Loading events: {percentage}% complete";
+                bar?.Show("Loading events", (float)(i + 1) / numEvents);
             }
-            if (!String.IsNullOrEmpty(errorText.text) && errorText.text.StartsWith("Loading events"))
-                errorText.text = "";
         }
         else
         {
@@ -906,6 +928,7 @@ public class EventLoader : MonoBehaviour
             UnityEngine.Debug.LogError("Event JSON file is not version " + targetVersion + ".");
         }
 
+        bar?.Hide();
         RestartClock();
         hasEventContent = EventsHaveContent();
         if (!hasEventContent)

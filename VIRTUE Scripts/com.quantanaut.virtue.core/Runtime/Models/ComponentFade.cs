@@ -99,7 +99,10 @@ namespace VirtueCore.Models
                     if (material != null) cache.meshAlpha[i] = material.color.a;
                     cache.meshState[i] = renderer == null ? StateUnknown
                                        : renderer.enabled ? StateOn : StateOff;
-                    partLines = part.GetComponentsInChildren<LineRenderer>(true);
+                    // (outlines: a line part's own LineRenderer is its
+                    // mesh, faded by its material above)
+                    partLines = System.Array.FindAll(part.GetComponentsInChildren<LineRenderer>(true),
+                        l => l.gameObject != part);
                 }
                 else
                 {

@@ -905,7 +905,7 @@ public class EventLoader : MonoBehaviour
 
                 if (eventOk)
                 {
-                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i].tracks, units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
+                    try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i], units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                 }
                 yield return null;
@@ -917,7 +917,7 @@ public class EventLoader : MonoBehaviour
                     // particles (a molecule's atoms).
                     int at = i;
                     Exception problem = null;
-                    yield return particles.AddEventGradually(i, eventDataWrapper.events[i].particles, EventGeometry.MakeMaterial,
+                    yield return particles.AddEventGradually(i, eventDataWrapper.events[i], EventGeometry.MakeMaterial,
                         f => bar?.Show("Loading events", (at + f) / Math.Max(1, numEvents)), ex => problem = ex);
                     if (generation != eventGeneration) yield break;
                     if (problem != null) { eventOk = false; ReportEventLoadError(problem, i); }

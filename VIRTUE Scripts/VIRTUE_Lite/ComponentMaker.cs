@@ -152,9 +152,9 @@ public class ComponentMaker : MonoBehaviour
 
     // ---- Saved settings ----
     // The model last loaded (or none) and how it was shown are remembered
-    // between launches. The saved model's own header.event_file isn't
-    // chased on startup: EventLoader restores the event file that was
-    // loaded last time instead.
+    // between launches. A saved model with its own header.event_file brings
+    // that event back with it; otherwise EventLoader restores the event file
+    // that was loaded last time.
     private const string ModelFileKey = "model.file";
     private const string ExplodeKey = "model.explode";
     private const string WireKey = "model.wireframe";
@@ -165,6 +165,8 @@ public class ComponentMaker : MonoBehaviour
     // True from startup until the saved model's settings are back, so the
     // defaults in between aren't recorded over them.
     private bool restoringSettings = false;
+    // Loads the restored model's own event file, once the model is back.
+    private System.Action restoredCompanion;
 
     private void SaveSettings()
     {
@@ -216,6 +218,14 @@ public class ComponentMaker : MonoBehaviour
         if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
         if (SavedSettings.GetBool(CollidersKey, false) && !collidersOn) SetColliders(true);
         if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
+
+        // The model's own event file (header.event_file) comes back with it,
+        // over the event saved last time; loaded now that every Start has run.
+        if (restoredCompanion != null)
+        {
+            restoredCompanion();
+            restoredCompanion = null;
+        }
 
         restoringSettings = false;
     }
@@ -832,17 +842,21 @@ public class ComponentMaker : MonoBehaviour
 
                     scale *= componentListWrapper.header.scale;
 
-                    if (chaseCompanion && !string.IsNullOrEmpty(componentListWrapper.header.event_file) && eventLoader != null)
+                    string companion = componentListWrapper.header.event_file;
+                    if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && eventLoader != null)
                     {
                         // A level (a model with tokens): its event file is the
                         // fireworks, played one by one as tokens are collected --
                         // loaded quietly (no autoplay, no info line, no clock).
                         bool level = componentListWrapper.components != null && componentListWrapper.components.Any(
                             c => c != null && c.type != null && c.type.Trim().Equals("token", System.StringComparison.OrdinalIgnoreCase));
-                        if (level)
-                            eventLoader.LoadEventFileQuiet(componentListWrapper.header.event_file);
+                        System.Action loadCompanion = level
+                            ? (System.Action)(() => eventLoader.LoadEventFileQuiet(companion))
+                            : () => eventLoader.LoadEventFile(companion);
+                        if (restoringSettings)
+                            restoredCompanion = loadCompanion;
                         else
-                            eventLoader.LoadEventFile(componentListWrapper.header.event_file);
+                            loadCompanion();
                     }
 
                     var sortedComponents = componentListWrapper.components
@@ -1105,6 +1119,8 @@ public class ComponentMaker : MonoBehaviour
         {
             Vector3 lastPosition = WorldOrigin.ToWorld(detectorParts[i].transform.position);   // (data space)
             detectorParts[i].transform.localPosition = new Vector3((lastPosition.x / lastSliderValue) * newValue, (lastPosition.y / lastSliderValue) * newValue, (lastPosition.z / lastSliderValue) * newValue);
+            // A glow field stays at the middle; its glows spread instead.
+            ModelGeometry.SpreadGlowField(detectorParts[i], newValue);
 
         }
         lastSliderValue = newValue;

@@ -61,6 +61,22 @@ namespace VirtueCore.Models
 
         public float[] color_rgba = new float[] { 0.5f, 0.5f, 0.5f, 0.5f };
 
+        // Line only: its two ends [x, y, z] (it has no position or rotation of
+        // its own) and how thick it is (negative: not set, the standard
+        // track width).
+        public float[] start;
+        public float[] end;
+        public float thickness = -1f;
+
+        // Soft light instead of a lit surface (as "glow" in events). A
+        // spheroid is then a round sprite that always faces the camera,
+        // brightest in the middle and fading to nothing at the largest of
+        // its sizes across (its rotation ignored; it can't be clicked); a
+        // line a band fading to nothing at its edges; a block, toroid or
+        // hexahedron an unshaded shape adding its light to what is behind it
+        // (Hidden/VIRTUE/GlowSolid).
+        public bool glow = false;
+
         // Hexahedron only: 8 corners [x, y, z] in the component's local frame
         // (before position/euler_angles_deg are applied) -- 4 front-face
         // corners, then the 4 back-face corners in the same winding, so

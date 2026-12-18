@@ -11,7 +11,7 @@ Note for Windows users: on first launch Windows may show a message stating "Wind
 ## Contents
 
 - **Data2VIRTUE/** — Example converters from public ATLAS Open Data to VIRTUE event files: `atlas_jive2virtue.py` (masterclass JiveXML event displays, full tracks, calorimeter and muon hits) and `atlas_ntuple2virtue.py` (13 TeV ROOT ntuples, read with uproot), with example output in `examples/`.
-- **VIRTUE Lite Builds/** — Pre-built VIRTUE Lite executables for Windows, macOS, and Linux.
+- **VIRTUE Lite Builds/** — Pre-built VIRTUE Lite executables for Windows, macOS, and Linux, with the ePIC detector, its events and the EIC tours. `VIRTUE Lite Extra Content.zip` holds every other model, event and tour (the other accelerators and detectors, astrophysics and biochemistry): unzip it into VIRTUE's data folder, `Documents/VIRTUE` (`~/Documents/VIRTUE` on macOS and Linux), and its files appear in the file lists, marked `user`.
 - **VIRTUE Preview/** — `virtue_preview.py`, an ultra-lightweight VIRTUE: renders a model, event and tour file to one image per tour scene (or VIRTUE's default view), with VIRTUE's geometry, draw order, orthographic scenes and tour text. Needs only Python 3, numpy and matplotlib.
 - **VIRTUE Scripts/** — Mirrored C# source scripts from each of the four platform Unity projects (Mobile, Lite, Desktop, VR), included for reference and customization.
 - **VIRTUE_User_Guide_V4_0_0.pdf** — The full user guide, covering system requirements, the JSON event/model/tour file formats, and how to build the Unity projects.

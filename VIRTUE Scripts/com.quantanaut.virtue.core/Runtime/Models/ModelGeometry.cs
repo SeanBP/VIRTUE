@@ -104,7 +104,7 @@ namespace VirtueCore.Models
             }
 
             // Material and color setup
-            Material material = new Material(Shader.Find("Transparent/Diffuse"));
+            Material material = new Material(PartShader());
 
             Color color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
 
@@ -249,7 +249,7 @@ namespace VirtueCore.Models
             MeshCollider meshCollider = hexahedron.AddComponent<MeshCollider>();
             meshCollider.enabled = collidersOn;
 
-            Material material = new Material(Shader.Find("Transparent/Diffuse"));
+            Material material = new Material(PartShader());
             material.color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
             material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
             hexahedron.GetComponent<MeshRenderer>().sharedMaterial = material;
@@ -294,6 +294,261 @@ namespace VirtueCore.Models
             return new PieceResult { Piece = hexahedron, Lines = lineObjects, NameTag = nameTag };
         }
 
+        private const int LineSides = 12;
+
+        // A line: drawn as event tracks are (a LineRenderer facing the
+        // camera, in its plain colour), from one point to another. Its own z
+        // axis runs along it and its position is its middle, so it fades and
+        // explodes like any other part. The colour's alpha is its material's
+        // (as the other parts', which tours fade), and it has no outline of
+        // its own. A thin rod mesh, never drawn, gives it something to click
+        // and a place for its name. start, end and thickness are in Unity
+        // metres.
+        public static PieceResult MakeLine(string name, Vector3 start, Vector3 end, float thickness, float[] rgba, int renderQueue, float lineThickness, bool collidersOn)
+        {
+            GameObject rod = new GameObject("Detector Piece", typeof(MeshFilter));
+            rod.tag = "Detector";
+
+            float half = 0.5f * (end - start).magnitude, r = 0.5f * thickness;
+            const int n = LineSides;
+            var vertices = new Vector3[2 * n];
+            var triangles = new List<int>();
+            for (int i = 0; i < n; i++)
+            {
+                float a = 2f * Mathf.PI * i / n;
+                vertices[i] = new Vector3(r * Mathf.Cos(a), r * Mathf.Sin(a), -half);
+                vertices[n + i] = new Vector3(r * Mathf.Cos(a), r * Mathf.Sin(a), half);
+                int j = (i + 1) % n;
+                triangles.AddRange(new[] { i, j, n + j, i, n + j, n + i });
+            }
+            for (int i = 1; i < n - 1; i++)   // the two ends
+                triangles.AddRange(new[] { 0, i + 1, i, n, n + i, n + i + 1 });
+            var mesh = new Mesh { vertices = vertices };
+            mesh.SetTriangles(triangles, 0);
+            rod.GetComponent<MeshFilter>().mesh = mesh;
+
+            MeshCollider meshCollider = rod.AddComponent<MeshCollider>();
+            meshCollider.enabled = collidersOn;
+
+            LineRenderer lineRenderer = rod.AddComponent<LineRenderer>();
+            lineRenderer.positionCount = 2;
+            lineRenderer.useWorldSpace = false;
+            lineRenderer.startWidth = thickness;
+            lineRenderer.endWidth = thickness;
+            lineRenderer.SetPosition(0, new Vector3(0f, 0f, -half));
+            lineRenderer.SetPosition(1, new Vector3(0f, 0f, half));
+            var color = new Color(rgba[0], rgba[1], rgba[2], 1f);
+            lineRenderer.startColor = color;
+            lineRenderer.endColor = color;
+            // (its own material: its queue is set per part, and tours fade
+            // its alpha)
+            Material material = new Material(glowing && VirtueCore.Shared.EventMaterials.GlowLineShader != null
+                ? VirtueCore.Shared.EventMaterials.GlowLineShader : Shader.Find("Sprites/Default")) { name = "Line" };
+            material.color = new Color(1f, 1f, 1f, rgba[3]);
+            material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
+            lineRenderer.sharedMaterial = material;
+            lineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lineRenderer.receiveShadows = false;
+
+            rod.transform.rotation = Quaternion.LookRotation(end - start);
+            rod.transform.position = 0.5f * (start + end);
+
+            NameTagResult? nameTag = null;
+            if (!String.IsNullOrEmpty(name))
+                nameTag = CreateNameTag(rod, name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness);
+
+            return new PieceResult { Piece = rod, Lines = new List<GameObject>(), NameTag = nameTag };
+        }
+
+        // A glow sprite's mesh (Hidden/VIRTUE/EventGlow, standing still):
+        // one quad, its corners all at the middle for the shader to spread,
+        // size across; white, so the colour is the material's _Color.
+        public static Mesh GlowQuad(float size, int number)
+        {
+            var corners = new Vector2[] { new Vector2(-1f, -1f), new Vector2(1f, -1f), new Vector2(1f, 1f), new Vector2(-1f, 1f) };
+            var info = new List<Vector4>();
+            var zero = new List<Vector4>();
+            for (int k = 0; k < 4; k++)
+            {
+                // size, shown from and until (always), dither offset
+                info.Add(new Vector4(size, -1e30f, 1e30f, (number * 37) % 1009));
+                zero.Add(Vector4.zero);
+            }
+            var mesh = new Mesh { name = "Glow" };
+            mesh.vertices = new Vector3[4];               // all at the middle; the shader spreads them
+            var white = new List<Vector4> { Vector4.one, Vector4.one, Vector4.one, Vector4.one };   // (the colour is the material's, as tours fade it)
+            mesh.SetUVs(0, info);
+            mesh.SetUVs(1, zero);
+            mesh.SetUVs(2, zero);
+            mesh.SetUVs(3, zero);
+            mesh.SetUVs(4, new List<Vector2>(corners));
+            mesh.SetUVs(5, white);
+            mesh.SetUVs(6, white);
+            mesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * size);
+            return mesh;
+        }
+
+        // The component being built is glowing ("glow": true): soft light
+        // instead of a lit surface (see PartShader).
+        [ThreadStatic] private static bool glowing;
+
+        // A part's shader: Transparent/Diffuse, or for a glowing one
+        // Hidden/VIRTUE/GlowSolid (unshaded light added to what is behind).
+        private static Shader PartShader()
+        {
+            Shader glow = glowing ? VirtueCore.Shared.EventMaterials.GlowSolidShader : null;
+            return glow != null ? glow : Shader.Find("Transparent/Diffuse");
+        }
+
+        // A glowing spheroid ("glow": true): soft light that always faces
+        // the camera, brightest in the middle and fading to nothing at its
+        // edge (Hidden/VIRTUE/ModelGlow), the shape of its spheroid's outline
+        // on screen: round for a sphere, an ellipse for a stretched or
+        // flattened one, turned with it. Light, haze, far stars, gas. It has
+        // no outline or name tag and can't be clicked.
+        public static PieceResult MakeGlow(Components data, float scale, float[] rgba, int renderQueue, int number)
+        {
+            GameObject glow = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
+            glow.tag = "Detector";
+            float[] p = data.position ?? new float[] { 0f, 0f, 0f };
+            Vector3 position = new Vector3(-scale * p[0], scale * p[1], scale * p[2]);
+            // (white: the colour is the material's, as tours fade it)
+            glow.GetComponent<MeshFilter>().sharedMesh = GlowMesh(new List<Components> { data }, scale, position, number, false);
+            MeshRenderer renderer = glow.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = GlowMaterial(new Color(rgba[0], rgba[1], rgba[2], rgba[3]), renderQueue, "Glow");
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            glow.transform.position = position;
+            return new PieceResult { Piece = glow, Lines = new List<GameObject>(), NameTag = null };
+        }
+
+        private static Material GlowMaterial(Color color, int renderQueue, string name)
+        {
+            Shader shader = Resources.Load<Shader>("VirtueShaders/ModelGlow");
+            var material = new Material(shader != null ? shader : Shader.Find("Transparent/Diffuse")) { name = name };
+            material.color = color;
+            material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
+            return material;
+        }
+
+        // A glow's size, more than 0 (its largest), or a warning and 0.
+        private static float GlowSize(Components c, List<string> warnings)
+        {
+            float size = c.size == null || c.size.Length == 0 ? 0f : Mathf.Max(c.size);
+            if (size > 0f) return size;
+            string label = string.IsNullOrEmpty(c.name) ? "a glow" : "glow \"" + c.name + "\"";
+            string warning = "Skipped " + label + ": its \"size\" must be more than 0.";
+            warnings?.Add(warning);
+            Debug.LogWarning(warning);
+            return 0f;
+        }
+
+        // The quads of glows (ModelGlow's streams), each at its place less
+        // origin: every corner at the middle, for the shader to spread, with
+        // its spheroid as S = M M^T (M's columns its half-axes, turned as a
+        // spheroid part is: size across x, y, z, then rotation), and its
+        // colour (or white).
+        private static Mesh GlowMesh(List<Components> members, float scale, Vector3 origin, int number, bool ownColors)
+        {
+            int n = members.Count;
+            var vertices = new Vector3[4 * n];
+            var info = new Vector4[4 * n];
+            var s0 = new Vector4[4 * n];
+            var s1 = new Vector2[4 * n];
+            var corners = new Vector2[4 * n];
+            var color = new Vector4[4 * n];
+            var triangles = new int[6 * n];
+            Bounds bounds = default;
+            for (int i = 0; i < n; i++)
+            {
+                Components c = members[i];
+                float[] p = c.position ?? new float[] { 0f, 0f, 0f };
+                Vector3 centre = new Vector3(-scale * p[0], scale * p[1], scale * p[2]) - origin;
+                float[] size = c.size;
+                float sx = 0.5f * scale * (size.Length > 0 ? size[0] : 0f);
+                float sy = size.Length > 1 ? 0.5f * scale * size[1] : sx;   // (one number: round)
+                float sz = size.Length > 2 ? 0.5f * scale * size[2] : sx;
+                float[] e = c.euler_angles_deg ?? new float[] { 0f, 0f, 0f };
+                Quaternion turn = e.Length >= 3 ? Quaternion.Euler(e[0], -e[1], e[2]) : Quaternion.identity;
+                Vector3 ax = turn * new Vector3(sx, 0f, 0f), ay = turn * new Vector3(0f, sy, 0f), az = turn * new Vector3(0f, 0f, sz);
+                float Sij(int a, int b) => ax[a] * ax[b] + ay[a] * ay[b] + az[a] * az[b];
+                var m0 = new Vector4(Sij(0, 0), Sij(1, 1), Sij(2, 2), Sij(0, 1));
+                var m1 = new Vector2(Sij(0, 2), Sij(1, 2));
+                float[] rgba = c.color_rgba ?? new float[] { 1f, 1f, 1f, 1f };
+                Vector4 col = ownColors ? new Vector4(rgba[0], rgba[1], rgba[2], rgba[3]) : Vector4.one;
+                for (int k = 0; k < 4; k++)
+                {
+                    int v = 4 * i + k;
+                    vertices[v] = centre;
+                    info[v] = new Vector4(0f, 0f, 0f, ((number + i) * 37) % 1009);
+                    s0[v] = m0;
+                    s1[v] = m1;
+                    corners[v] = new Vector2(k == 1 || k == 2 ? 1f : -1f, k >= 2 ? 1f : -1f);
+                    color[v] = col;
+                }
+                int t = 6 * i, b0 = 4 * i;
+                triangles[t] = b0; triangles[t + 1] = b0 + 2; triangles[t + 2] = b0 + 1;
+                triangles[t + 3] = b0; triangles[t + 4] = b0 + 3; triangles[t + 5] = b0 + 2;
+                var box = new Bounds(centre, 2f * Mathf.Max(sx, sy, sz) * Vector3.one);
+                if (i == 0) bounds = box; else bounds.Encapsulate(box);
+            }
+            var mesh = new Mesh { name = n == 1 ? "Glow" : "Glow Field", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.vertices = vertices;
+            mesh.SetUVs(0, info);
+            mesh.SetUVs(1, s0);
+            mesh.SetUVs(2, s1);
+            mesh.SetUVs(4, corners);
+            mesh.SetUVs(5, color);
+            mesh.SetTriangles(triangles, 0);
+            mesh.bounds = bounds;
+            return mesh;
+        }
+        // The type names BuildComponents takes as a spheroid (after the
+        // token, line, hexahedron, toroid and block checks).
+        private static bool IsSpheroidType(string type)
+        {
+            string t = (type ?? "").ToLowerInvariant().Trim();
+            return t != "token" && t != "line" && !t.Contains("hex") && !t.Contains("t") && !t.Contains("b") && t.Contains("s");
+        }
+
+        // Glowing spheroids that share a group and a draw order, as one part:
+        // one mesh of glows (as MakeGlow's), so tens of thousands can show
+        // at once -- the stars of a sky, the galaxies of a survey, its gas.
+        // Tours show, hide and fade them together, by their group (the part
+        // carries the first one's place in the file).
+        public static PieceResult MakeGlowField(List<Components> members, float scale, int renderQueue, int number, List<string> warnings)
+        {
+            var shown = members.FindAll(c => GlowSize(c, warnings) > 0f);
+            var go = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
+            go.tag = "Detector";
+            go.GetComponent<MeshFilter>().sharedMesh = GlowMesh(shown, scale, Vector3.zero, number, true);
+            MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+            // (each glow's colour is its own; tours fade this alpha)
+            renderer.sharedMaterial = GlowMaterial(Color.white, renderQueue, "Glow Field");
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null };
+        }
+        // The explode slider for a glow field: its glows' places are in its
+        // mesh (the part itself stays at the middle, so moving it does
+        // nothing), so the shader multiplies them by `spread`, as the slider
+        // does a part's place. Their sizes are kept. Other parts are left.
+        public static void SpreadGlowField(GameObject part, float spread)
+        {
+            if (part == null) return;
+            MeshRenderer renderer = part.GetComponent<MeshRenderer>();
+            MeshFilter filter = part.GetComponent<MeshFilter>();
+            if (renderer == null || filter == null || filter.sharedMesh == null) return;
+            Material material = renderer.sharedMaterial;
+            // (by its mesh: its material may have been copied, renamed "... (Instance)")
+            if (material == null || filter.sharedMesh.name != "Glow Field" || !material.HasProperty("_Spread")) return;
+            material.SetFloat("_Spread", spread);
+            // Culled by its bounds, which spread too (the glows' sizes don't).
+            Bounds b = filter.sharedMesh.bounds;
+            renderer.localBounds = new Bounds(b.center * spread, b.size * Mathf.Max(spread, 1f));
+        }
+
         public static PieceResult MakeSpheroid(string name, float[] position, float[] size, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn)
         {
             float[] clear = { 0, 0, 0, 0 };
@@ -311,7 +566,7 @@ namespace VirtueCore.Models
             hiddenBlock.SetActive(false);
 
             // material
-            Material material = new Material(Shader.Find("Transparent/Diffuse"));
+            Material material = new Material(PartShader());
             material.color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
             material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
             spheroid.GetComponent<Renderer>().material = material;
@@ -605,7 +860,7 @@ namespace VirtueCore.Models
                 }
             }
 
-            Material material = new Material(Shader.Find("Transparent/Diffuse"));
+            Material material = new Material(PartShader());
             Color color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
 
             material.color = color;
@@ -762,6 +1017,17 @@ namespace VirtueCore.Models
             };
 
             int detCount = 0;
+            // Glowing spheroids sharing a group and a draw order: built as one
+            // part (GlowField), when the first of them comes up.
+            var glowFields = new Dictionary<string, List<Components>>();
+            foreach (var c in sortedComponents)
+                if (c != null && c.glow && string.IsNullOrEmpty(c.skip_reason) && !string.IsNullOrWhiteSpace(c.group) &&
+                    (c.type ?? "").ToLowerInvariant().Contains("s") && IsSpheroidType(c.type))
+                {
+                    string key = c.group.Trim().ToLowerInvariant() + "|" + c.index;
+                    if (!glowFields.TryGetValue(key, out var members)) glowFields[key] = members = new List<Components>();
+                    members.Add(c);
+                }
             // Each part's requested queue (count - draw_order) before it is
             // clamped into the detector band, so ranking keeps every
             // distinct draw_order apart (see MoveToTransparentBand).
@@ -784,6 +1050,7 @@ namespace VirtueCore.Models
                 }
 
                 string typeLower = (data.type ?? "").ToLowerInvariant();
+                glowing = data.glow;
 
                 // Checked first: the older types below match on a single
                 // letter, so a more specific name has to win before them.
@@ -793,7 +1060,33 @@ namespace VirtueCore.Models
                     result.Tokens.Add(new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
                     continue;
                 }
-                if (typeLower.Contains("hex"))
+
+                if (typeLower.Trim() == "line")
+                {
+                    bool ends = data.start != null && data.start.Length == 3 && data.end != null && data.end.Length == 3;
+                    Vector3 from = ends ? new Vector3(-data.start[0], data.start[1], data.start[2]) * scale : Vector3.zero;
+                    Vector3 to = ends ? new Vector3(-data.end[0], data.end[1], data.end[2]) * scale : Vector3.zero;
+                    if (!((to - from).magnitude > 0f))
+                    {
+                        string label = string.IsNullOrEmpty(name) ? "a line" : "line \"" + name + "\"";
+                        string warning = "Skipped " + label + ": it needs two different ends, \"start\" and \"end\", each [x, y, z].";
+                        result.Warnings.Add(warning);
+                        Debug.LogWarning(warning);
+                        continue;
+                    }
+
+                    PieceResult piece = MakeLine(
+                        name, from, to,
+                        data.thickness >= 0f ? data.thickness * scale : VirtueCore.Events.EventGeometry.DefaultTrackWidth,
+                        rgba,
+                        sortedComponents.Count - index,
+                        lineThickness, collidersOn);
+
+                    AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
+                    detCount++;
+                }
+                else if (typeLower.Contains("hex"))
                 {
                     string problem = ValidateHexahedronVertices(data.vertices);
                     if (problem != null)
@@ -870,6 +1163,23 @@ namespace VirtueCore.Models
                     rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
+                else if (typeLower.Contains("s") && data.glow && !string.IsNullOrWhiteSpace(data.group) &&
+                         glowFields.TryGetValue(data.group.Trim().ToLowerInvariant() + "|" + data.index, out var field) && field.Count > 1)
+                {
+                    if (field[0] != data) continue;   // (built with the first)
+                    PieceResult piece = MakeGlowField(field, scale, sortedComponents.Count - index, detCount, result.Warnings);
+                    AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
+                    detCount++;
+                }
+                else if (typeLower.Contains("s") && data.glow)
+                {
+                    if (!(GlowSize(data, result.Warnings) > 0f)) continue;
+                    PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount);
+                    AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - index);
+                    detCount++;
+                }
                 else if (typeLower.Contains("s"))
                 {
                     PieceResult piece = MakeSpheroid(
@@ -887,6 +1197,7 @@ namespace VirtueCore.Models
                 }
             }
 
+            glowing = false;
             MoveToTransparentBand(result.DetectorParts, rawOrder);
             return result;
         }
@@ -900,16 +1211,20 @@ namespace VirtueCore.Models
         // e.g. the LHC tour model's 9244 and 9245 both clamped to 1).
         private static void MoveToTransparentBand(List<GameObject> parts, List<int> rawOrder)
         {
-            var renderers = new List<(MeshRenderer renderer, int raw)>();
+            var renderers = new List<(Renderer renderer, int raw)>();
             var distinct = new SortedSet<int>();
             for (int i = 0; i < parts.Count; i++)
             {
                 GameObject part = parts[i];
                 if (part == null) continue;
-                foreach (MeshRenderer r in part.GetComponentsInChildren<MeshRenderer>(true))
+                var partRenderers = new List<Renderer>(part.GetComponentsInChildren<MeshRenderer>(true));
+                // (a line part: its own LineRenderer; outlines' use shared
+                // materials and aren't touched here)
+                LineRenderer own = part.GetComponent<LineRenderer>();
+                if (own != null) partRenderers.Add(own);
+                foreach (Renderer r in partRenderers)
                 {
-                    // Each part has its own material (lines use shared ones on
-                    // LineRenderers, which aren't touched here).
+                    // Each part has its own material.
                     Material m = r.sharedMaterial;
                     if (m == null) continue;
                     int raw = i < rawOrder.Count ? rawOrder[i] : m.renderQueue;

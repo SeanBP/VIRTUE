@@ -24,7 +24,29 @@ namespace VirtueCore.Events
     // Compile throws FormatException naming the problem and where it is.
     public static class PathExpression
     {
-        public static Func<double, double> Compile(string text, IDictionary<string, double> constants)
+        public static Func<double, double> Compile(string text, IDictionary<string, double> constants) =>
+            Make(Parse(text, constants), null);
+
+        // Formulas that are always evaluated one after the other, in this
+        // order and at the same t (a path's x, y and z). What they have in
+        // common -- the angle of a circling particle, say -- is worked out
+        // once, by the first that needs it.
+        public sealed class Group
+        {
+            private readonly List<Node> trees = new List<Node>();
+
+            public void Add(string text, IDictionary<string, double> constants) => trees.Add(Parse(text, constants));
+
+            public Func<double, double>[] Compile()
+            {
+                var shared = new Shared(trees);
+                var made = new Func<double, double>[trees.Count];
+                for (int i = 0; i < made.Length; i++) made[i] = Make(trees[i], shared);
+                return made;
+            }
+        }
+
+        private static Node Parse(string text, IDictionary<string, double> constants)
         {
             if (string.IsNullOrWhiteSpace(text))
                 throw new FormatException("empty formula");
@@ -34,7 +56,11 @@ namespace VirtueCore.Events
             if (!parser.AtEnd)
                 throw parser.Error("unexpected '" + parser.Current + "'");
 
-            tree = Fold(tree);
+            return Fold(tree);
+        }
+
+        private static Func<double, double> Make(Node tree, Shared shared)
+        {
             if (tree is Const k)
             {
                 double value = k.Value;
@@ -42,7 +68,7 @@ namespace VirtueCore.Events
             }
             if (tree is TimeNode)
                 return t => t;
-            return new Program(tree).Evaluate;
+            return new Program(tree, shared).Evaluate;
         }
 
         // ---- The parsed formula -------------------------------------------
@@ -141,6 +167,88 @@ namespace VirtueCore.Events
             }
         }
 
+        // ---- Parts that several formulas have in common ---------------------
+
+        private sealed class Shared
+        {
+            // Where the value of each repeated part (by its hash) is kept.
+            private readonly Dictionary<ulong, int> slots = new Dictionary<ulong, int>();
+            private readonly HashSet<int> filled = new HashSet<int>();
+            public readonly double[] Values;
+
+            public Shared(List<Node> trees)
+            {
+                var seen = new HashSet<ulong>();
+                foreach (Node tree in trees) Count(tree, seen);
+                Values = new double[slots.Count];
+            }
+
+            // Notes the parts met a second time (and not what's inside them).
+            private void Count(Node node, HashSet<ulong> seen)
+            {
+                if (!Costly(node)) return;
+                ulong hash = Hash(node);
+                if (!seen.Add(hash))
+                {
+                    if (!slots.ContainsKey(hash)) slots[hash] = slots.Count;
+                    return;
+                }
+                switch (node)
+                {
+                    case Neg n: Count(n.A, seen); break;
+                    case Bin b: Count(b.A, seen); Count(b.B, seen); break;
+                    case Fn1 f: Count(f.A, seen); break;
+                    case Fn2 f2: Count(f2.A, seen); Count(f2.B, seen); break;
+                    case MinMax m: foreach (Node a in m.Args) Count(a, seen); break;
+                }
+            }
+
+            // The slot of a repeated part, or -1; `first`: it isn't filled yet.
+            public int Slot(Node node, out bool first)
+            {
+                first = false;
+                if (slots.Count == 0 || !Costly(node) || !slots.TryGetValue(Hash(node), out int slot)) return -1;
+                first = filled.Add(slot);
+                return slot;
+            }
+
+            // Worth keeping: has a function (or power) in it.
+            private static bool Costly(Node node)
+            {
+                switch (node)
+                {
+                    case Fn1 _: case Fn2 _: case MinMax _: return true;
+                    case Neg n: return Costly(n.A);
+                    case Bin b: return b.Op == '^' || Costly(b.A) || Costly(b.B);
+                    default: return false;
+                }
+            }
+
+            private static ulong Mix(ulong h, ulong v)
+            {
+                h = (h ^ v) * 0x9E3779B97F4A7C15UL;
+                return h ^ (h >> 29);
+            }
+
+            private static ulong Hash(Node node)
+            {
+                switch (node)
+                {
+                    case Const k: return Mix(1, (ulong)BitConverter.DoubleToInt64Bits(k.Value));
+                    case TimeNode _: return Mix(2, 0);
+                    case Neg n: return Mix(3, Hash(n.A));
+                    case Bin b: return Mix(Mix(Mix(4, b.Op), Hash(b.A)), Hash(b.B));
+                    case Fn1 f: return Mix(Mix(5, (ulong)f.Fn), Hash(f.A));
+                    case Fn2 f2: return Mix(Mix(f2.Atan2 ? 6UL : 7UL, Hash(f2.A)), Hash(f2.B));
+                    case MinMax m:
+                        ulong h = Mix(m.Min ? 8UL : 9UL, (ulong)m.Args.Length);
+                        foreach (Node a in m.Args) h = Mix(h, Hash(a));
+                        return h;
+                    default: throw new InvalidOperationException("unknown formula node");
+                }
+            }
+        }
+
         // ---- Evaluation: a flat list of steps on a small stack -------------
 
         private sealed class Program
@@ -156,18 +264,23 @@ namespace VirtueCore.Events
                 // a - b*t, b*t - a (two constants' indices follow), and
                 // sin / cos without the function-number lookup.
                 PushKT = 22, PushLinAdd = 23, PushLinKSub = 24, PushLinSubK = 25,
-                Sin = 26, Cos = 27;
+                Sin = 26, Cos = 27,
+                // A part shared with the other formulas of a Group: keep the
+                // value just worked out, or use the one kept.
+                Keep = 28, UseKept = 29;
 
             private readonly int[] code;
             private readonly double[] k;
             private readonly double[] stack;
+            private readonly double[] kept;
 
-            public Program(Node tree)
+            public Program(Node tree, Shared shared)
             {
+                kept = shared?.Values;
                 var c = new List<int>();
                 var ks = new List<double>();
                 int depth = 0, max = 0;
-                Emit(tree, c, ks, ref depth, ref max);
+                Emit(tree, shared, c, ks, ref depth, ref max);
                 code = c.ToArray();
                 k = ks.ToArray();
                 stack = new double[Math.Max(1, max)];
@@ -183,7 +296,21 @@ namespace VirtueCore.Events
             private static Const KTimesT(Node n) =>
                 n is Bin b && b.Op == '*' ? (b.A is Const k1 && b.B is TimeNode ? k1 : b.A is TimeNode && b.B is Const k2 ? k2 : null) : null;
 
-            private static void Emit(Node node, List<int> c, List<double> ks, ref int depth, ref int max)
+            private static void Emit(Node node, Shared shared, List<int> c, List<double> ks, ref int depth, ref int max)
+            {
+                bool first = false;
+                int slot = shared != null ? shared.Slot(node, out first) : -1;
+                if (slot >= 0 && !first)
+                {
+                    c.Add(UseKept); c.Add(slot);
+                    max = Math.Max(max, ++depth);
+                    return;
+                }
+                EmitSteps(node, shared, c, ks, ref depth, ref max);
+                if (slot >= 0) { c.Add(Keep); c.Add(slot); }
+            }
+
+            private static void EmitSteps(Node node, Shared shared, List<int> c, List<double> ks, ref int depth, ref int max)
             {
                 // b*t, and a +/- b*t: one step (k*t == t*k, and the sum is
                 // the same operation on the same values).
@@ -222,7 +349,7 @@ namespace VirtueCore.Events
                         max = Math.Max(max, ++depth);
                         return;
                     case Neg n:
-                        Emit(n.A, c, ks, ref depth, ref max);
+                        Emit(n.A, shared, c, ks, ref depth, ref max);
                         c.Add(Negate);
                         return;
                     case Bin b:
@@ -232,14 +359,14 @@ namespace VirtueCore.Events
                         {
                             if (b.B is Const kb)
                             {
-                                Emit(b.A, c, ks, ref depth, ref max);
+                                Emit(b.A, shared, c, ks, ref depth, ref max);
                                 c.Add(b.Op == '+' ? AddK : b.Op == '-' ? SubK : b.Op == '*' ? MulK : DivK);
                                 c.Add(K(ks, kb.Value));
                                 return;
                             }
                             if (b.A is Const ka && b.Op != '/')
                             {
-                                Emit(b.B, c, ks, ref depth, ref max);
+                                Emit(b.B, shared, c, ks, ref depth, ref max);
                                 // k + x == x + k and k * x == x * k exactly.
                                 c.Add(b.Op == '+' ? AddK : b.Op == '-' ? KSub : MulK);
                                 c.Add(K(ks, ka.Value));
@@ -247,42 +374,42 @@ namespace VirtueCore.Events
                             }
                             if (b.A is Const kd)   // k / x
                             {
-                                Emit(b.B, c, ks, ref depth, ref max);
+                                Emit(b.B, shared, c, ks, ref depth, ref max);
                                 c.Add(KDiv); c.Add(K(ks, kd.Value));
                                 return;
                             }
                             if (b.B is TimeNode && b.Op != '/')
                             {
-                                Emit(b.A, c, ks, ref depth, ref max);
+                                Emit(b.A, shared, c, ks, ref depth, ref max);
                                 c.Add(b.Op == '+' ? AddT : b.Op == '-' ? SubT : MulT);
                                 return;
                             }
                             if (b.A is TimeNode && b.Op != '/')
                             {
-                                Emit(b.B, c, ks, ref depth, ref max);
+                                Emit(b.B, shared, c, ks, ref depth, ref max);
                                 c.Add(b.Op == '+' ? AddT : b.Op == '-' ? TSub : MulT);
                                 return;
                             }
                         }
-                        Emit(b.A, c, ks, ref depth, ref max);
-                        Emit(b.B, c, ks, ref depth, ref max);
+                        Emit(b.A, shared, c, ks, ref depth, ref max);
+                        Emit(b.B, shared, c, ks, ref depth, ref max);
                         c.Add(b.Op == '+' ? Add : b.Op == '-' ? Sub : b.Op == '*' ? Mul : b.Op == '/' ? Div : Pow);
                         depth--;
                         return;
                     case Fn1 f:
-                        Emit(f.A, c, ks, ref depth, ref max);
+                        Emit(f.A, shared, c, ks, ref depth, ref max);
                         if (f.Fn == 0) c.Add(Sin);
                         else if (f.Fn == 1) c.Add(Cos);
                         else { c.Add(Func1); c.Add(f.Fn); }
                         return;
                     case Fn2 f2:
-                        Emit(f2.A, c, ks, ref depth, ref max);
-                        Emit(f2.B, c, ks, ref depth, ref max);
+                        Emit(f2.A, shared, c, ks, ref depth, ref max);
+                        Emit(f2.B, shared, c, ks, ref depth, ref max);
                         c.Add(f2.Atan2 ? Atan2 : Pow);
                         depth--;
                         return;
                     case MinMax m:
-                        foreach (Node a in m.Args) Emit(a, c, ks, ref depth, ref max);
+                        foreach (Node a in m.Args) Emit(a, shared, c, ks, ref depth, ref max);
                         c.Add(m.Min ? Min : Max); c.Add(m.Args.Length);
                         depth -= m.Args.Length - 1;
                         return;
@@ -321,6 +448,8 @@ namespace VirtueCore.Events
                         case PushLinAdd: { double a = k[c[++pc]]; s[++sp] = a + k[c[++pc]] * t; break; }
                         case PushLinKSub: { double a = k[c[++pc]]; s[++sp] = a - k[c[++pc]] * t; break; }
                         case PushLinSubK: { double a = k[c[++pc]]; s[++sp] = k[c[++pc]] * t - a; break; }
+                        case Keep: kept[c[++pc]] = s[sp]; break;
+                        case UseKept: s[++sp] = kept[c[++pc]]; break;
                         case Sin: s[sp] = Math.Sin(s[sp]); break;
                         case Cos: s[sp] = Math.Cos(s[sp]); break;
                         case Func1: s[sp] = Apply(c[++pc], s[sp]); break;

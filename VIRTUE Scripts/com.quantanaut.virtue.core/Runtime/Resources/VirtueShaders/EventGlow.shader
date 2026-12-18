@@ -1,0 +1,128 @@
+// Glow particles (event particles with "glow": true): soft round sprites
+// that always face the camera, brightest in the middle and fading to nothing
+// at the edge. One mesh holds all of an event's; see
+// VirtueCore.Events.GlowBatch, which fills it; event hits with "glow": true use it
+// too, one still sprite each. (Model glows have their own,
+// Hidden/VIRTUE/ModelGlow.) In Resources so builds include it.
+//
+// Each sprite's position, how fast it changes and its colour are given at two
+// times, and the curve between them is worked out here (the colour blended
+// straight), so they only need working out a few times a second.
+Shader "Hidden/VIRTUE/EventGlow"
+{
+    Properties
+    {
+        _Blend ("Between the two times", Float) = 0
+        _Length ("Second time - first", Float) = 1
+        _Now ("Event time", Float) = 0
+        _Color ("Tint (model glows fade with its alpha)", Color) = (1, 1, 1, 1)
+    }
+
+    SubShader
+    {
+        Tags { "Queue"="Transparent" "IgnoreProjector"="True" "RenderType"="Transparent" }
+
+        Pass
+        {
+            Cull Off
+            Lighting Off
+            ZWrite Off
+            Blend One OneMinusSrcAlpha   // (colour already multiplied by alpha)
+
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #pragma target 3.0
+            #include "UnityCG.cginc"
+
+            float _Blend, _Length, _Now;
+            float4 _Color;
+
+            // Sprites smaller than this many pixels are drawn this size and
+            // dimmer by the area ratio, so far stars don't flicker as they
+            // cross pixels.
+            #define MIN_PIXELS 2.0
+
+            struct appdata
+            {
+                float4 p0 : POSITION;        // xyz: place at one time
+                float4 v0 : TEXCOORD1;       // its change per unit of time
+                float4 c0 : TEXCOORD5;       // colour then
+                float4 p1 : TEXCOORD2;       // the same at the other time
+                float4 v1 : TEXCOORD3;
+                float4 c1 : TEXCOORD6;
+                float4 info : TEXCOORD0;     // size, start, end, dither offset
+                float2 corner : TEXCOORD4;   // -1 or 1 each way
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float4 color : COLOR;
+                float3 uv : TEXCOORD0;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            v2f vert (appdata v)
+            {
+                v2f o;
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_INITIALIZE_OUTPUT(v2f, o);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+
+                // The cubic with these ends and slopes (Hermite).
+                float s = _Blend, r = 1.0 - s;
+                float4 p = (1.0 + 2.0 * s) * r * r * v.p0 + s * s * (3.0 - 2.0 * s) * v.p1
+                         + s * r * _Length * (r * v.v0 - s * v.v1);
+                float4 color = lerp(v.c0, v.c1, s) * _Color;
+                float alpha = saturate(color.a);
+                float size = v.info.x;
+                float3 view = UnityObjectToViewPos(p.xyz);
+                float w = mul(UNITY_MATRIX_P, float4(view, 1)).w;   // 1 in an orthographic view
+
+                // Size on screen, in pixels.
+                float pixels = size * abs(UNITY_MATRIX_P._m11) * 0.5 * _ScreenParams.y / max(w, 1e-5);
+                if (pixels < MIN_PIXELS)
+                {
+                    float grow = pixels / MIN_PIXELS;
+                    alpha *= grow * grow;
+                    size /= max(grow, 1e-5);
+                }
+                // One about to fill the screen fades out: the camera is
+                // inside it (and drawing hundreds of those would be slow).
+                alpha *= 1.0 - smoothstep(0.5, 1.0, pixels / _ScreenParams.y);
+
+                // (Anything placed at 1e30 has no position at this time.)
+                if (_Now < v.info.y || _Now > v.info.z || alpha < 0.0005 || w <= 0 || abs(p.x) > 1e20)
+                {
+                    o.pos = float4(2, 2, 2, 1);   // all four corners off screen: nothing drawn
+                    return o;
+                }
+
+                view.xy += v.corner * size * 0.5;
+                o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
+                o.color = float4(saturate(color.rgb), alpha);
+                o.uv = float3(v.corner, v.info.w);
+                return o;
+            }
+
+            float4 frag (v2f i) : SV_Target
+            {
+                float f = saturate(1.0 - dot(i.uv.xy, i.uv.xy));
+                float a = i.color.a * f * f;
+                clip(a - 0.0002);
+                // Hundreds of very faint sprites add up to smooth light only
+                // if each one's fractions of a colour step survive rounding:
+                // a little noise, different for each sprite (and never more
+                // than the light there is, or it would add a haze).
+                float noise = frac(52.9829189 * frac(dot(i.pos.xy + i.uv.z, float2(0.06711056, 0.00583715))));
+                float3 c = i.color.rgb * a;
+                c += (noise - 0.5) * min(1.0 / 255.0, 2.0 * c);
+                return float4(c, a);
+            }
+            ENDCG
+        }
+    }
+}
