@@ -7,12 +7,11 @@ namespace VirtueCore.Shared
     // Lays out the Desktop and Lite settings menus at run time (the scenes
     // stay as they are). The menu is anchored at its bottom-right corner and
     // so are its controls. From the bottom up:
-    //   - the data-folder row (DataFolderPanel, installed first): its
-    //     buttons, then the folder with the version just above it;
-    //   - the scene's grid of buttons on the right (Manual/Reset,
-    //     Controls/Credits, fullscreen), and on the left the sliders, sharing
-    //     the grid's height between them, each with its caption under it;
-    //   - the title, across the top.
+    //   - the grid of buttons on the right (Manual/Reset, Controls/Credits,
+    //     fullscreen, and any added by SettingsMenuButton), and on the left
+    //     the sliders, sharing the grid's height between them, each with its
+    //     caption under it;
+    //   - the version, then the title across the top.
     // Given the navigation menu beside it, the menu is made exactly as tall
     // and moved level with it, so its edges and its rows of buttons line up
     // with the navigation menu's (both use 30-unit rows).
@@ -29,7 +28,7 @@ namespace VirtueCore.Shared
             var sliders = new List<Slider>();
             foreach (RectTransform child in menu)
             {
-                if (!child.gameObject.activeSelf || child.name == "Data Folder") continue;
+                if (!child.gameObject.activeSelf) continue;
                 if (child.GetComponent<Slider>() is Slider slider) { sliders.Add(slider); continue; }
                 if (child.GetComponent<Selectable>() == null) continue;
                 float y = child.anchoredPosition.y, h = child.sizeDelta.y;
@@ -49,11 +48,8 @@ namespace VirtueCore.Shared
             for (int i = 0; i < sliders.Count; i++)
                 PlaceSlider(sliders[i], columnX, top - i * block, block);
 
-            // The version just under the grid (the top of the data-folder
-            // row's second row), the title in the space above the grid.
-            Stretch(menu.Find("Version"), bottom - VersionRow / 2f, VersionRow);
-
-            float menuHeight = top + TitleRow + TopMargin;
+            // Above the grid: the title across the top, the version under it.
+            float menuHeight = top + VersionRow + TitleRow + TopMargin;
             Transform parent = menu.parent;
             float matchBottom = 0f;
             if (matchTo != null && parent != null)
@@ -64,8 +60,12 @@ namespace VirtueCore.Shared
                 float matchTop = parent.InverseTransformPoint(corners[1]).y;
                 menuHeight = (matchTop - matchBottom) / menu.localScale.y;
             }
-            float titleHeight = Mathf.Min(TitleRow, menuHeight - top);
-            Stretch(menu.Find("Menu Text"), (top + menuHeight) / 2f, titleHeight);
+            float above = menuHeight - top;
+            float titleHeight = Mathf.Min(TitleRow, above * 0.65f);
+            float titleY = menuHeight - TopMargin - titleHeight / 2f;
+            Stretch(menu.Find("Menu Text"), titleY, titleHeight);
+            float versionTop = titleY - titleHeight / 2f;
+            Stretch(menu.Find("Version"), (versionTop + top) / 2f, Mathf.Min(VersionRow, versionTop - top));
             menu.sizeDelta = new Vector2(menu.sizeDelta.x, menuHeight);
 
             // Level with the navigation menu: move the menu so its bottom
@@ -148,6 +148,32 @@ namespace VirtueCore.Shared
                 caption.fontSize = Mathf.Min(caption.fontSize, Mathf.RoundToInt(lh * 0.8f));
                 caption.verticalOverflow = VerticalWrapMode.Overflow;
                 caption.horizontalOverflow = HorizontalWrapMode.Overflow;
+            }
+        }
+
+        // A slider in one cell of a menu's grid, `width` wide and `height`
+        // tall from `bottom` up, centred on `x` (all in the menu's units): the
+        // slider along the bottom of the cell, its caption (its child "Text")
+        // above it. The model menus' Expand slider.
+        public static void PlaceSliderInCell(Slider slider, float x, float bottom, float width, float height)
+        {
+            if (slider == null) return;
+            var rt = (RectTransform)slider.transform;
+            rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
+            PlaceSlider(slider, x, bottom + height, height);
+            float sliderHeight = rt.sizeDelta.y, rest = height - sliderHeight;
+            rt.anchoredPosition = new Vector2(x, bottom + sliderHeight / 2f);
+            if (rt.Find("Text") is RectTransform caption)
+            {
+                caption.gameObject.SetActive(true);
+                caption.anchorMin = caption.anchorMax = caption.pivot = new Vector2(0.5f, 0.5f);
+                caption.anchoredPosition = new Vector2(0f, (sliderHeight + rest) / 2f);
+                caption.sizeDelta = new Vector2(width, rest);
+                if (caption.GetComponent<Text>() is Text text)
+                {
+                    text.alignment = TextAnchor.MiddleCenter;
+                    text.fontSize = Mathf.RoundToInt(rest * 0.75f);
+                }
             }
         }
 

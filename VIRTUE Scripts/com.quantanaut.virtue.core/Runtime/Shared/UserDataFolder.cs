@@ -6,7 +6,7 @@ using UnityEngine;
 namespace VirtueCore.Shared
 {
     // The user's own VIRTUE folder: Documents/VIRTUE unless chosen otherwise
-    // in the settings menu (DataFolderPanel). Its Models, Events and Tours
+    // in the file windows' bottom bar (FileBrowser.DataFolder). Its Models, Events and Tours
     // subfolders are listed after the built-in files in StreamingAssets, and
     // whatever VIRTUE writes (unlocked files, platformer levels) goes there,
     // never into the app's own folder: inside a macOS .app that would break

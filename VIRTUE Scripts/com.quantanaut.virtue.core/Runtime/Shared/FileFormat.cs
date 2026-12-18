@@ -62,6 +62,14 @@ namespace VirtueCore.Shared
                         (Replaced.TryGetValue(key, out string use) ? use : "the current field") + " instead");
         }
 
+        // Whether a normalized file's header gives a length unit
+        // (units.length) or a scale.
+        public static bool GivesUnits(Dictionary<string, object> root)
+        {
+            return root != null && root.TryGetValue("header", out object h) && h is Dictionary<string, object> header &&
+                   (header.ContainsKey("length_unit") || header.ContainsKey("scale"));
+        }
+
         // header.units, filling the internal *_unit fields; returns the angle
         // unit's size in radians.
         private static double ReadUnits(Dictionary<string, object> header, string where, bool time, bool energy)

@@ -19,7 +19,8 @@ namespace VirtueCore.Shared
     // their path inside the data folder (UserDataFolder), so a folder that is
     // in both shows both sets of files together. The user's files are marked.
     // On Mobile the window also adds files (Add File) and removes the ones
-    // added (Remove, after asking); see AddedFiles.
+    // added (Remove, after asking); see AddedFiles. On Desktop and Lite its
+    // bottom bar shows the data folder and changes it (DataFolder).
     //
     // Built in code from a button of the menu (rows, font, colours) and the
     // menu's panel (the window), so it matches the menus; the scenes stay as
@@ -70,6 +71,20 @@ namespace VirtueCore.Shared
         }
 
         private const string UserSuffix = " (user)";
+
+        // ---- The data folder ----
+        // Desktop and Lite: the window's bottom bar shows the data folder
+        // (UserDataFolder), with Browse (choose another), Open (show it in
+        // Explorer/Finder) and Default (back to Documents/VIRTUE). `changed`
+        // runs after the folder changes (the loaders list their files again);
+        // `showError` shows a message. Null (Mobile, VR): no bar.
+        public sealed class FolderBar
+        {
+            public Action changed;
+            public Action<string> showError;
+        }
+
+        public static FolderBar DataFolder;
 
         // Puts an invisible button over the dropdown that opens the browser,
         // so the dropdown's own list never opens.
@@ -363,15 +378,110 @@ namespace VirtueCore.Shared
             }
             if (!InWorld) y -= gap * 2f;
 
-            // The list.
+            // The list, and under it the data folder's bar (Desktop, Lite).
             folderIcon = MakeFolderIcon();
-            BuildList(window, m, y, width - 2f * m, height + y - m);
+            bool bar = DataFolder != null && !InWorld;
+            float barHeight = bar ? row + gap * 2f : 0f;
+            BuildList(window, m, y, width - 2f * m, height + y - m - barHeight);
+            if (bar) BuildFolderBar(window, m, -(height - m - row), width - 2f * m);
 
             // Starts in the folder of the selected file.
             int selected = src.dropdown.value;
             Item? sel = FindItem(selected);
             folder = startFolder ?? (sel.HasValue ? FolderOf(sel.Value.label) : "");
             Refresh();
+        }
+
+        // ---- The data folder's bar ----
+        private Text folderText;
+        private System.Threading.Tasks.Task<FolderPicker.Result> picking;
+
+        // "Data folder: ..." on the left, then Browse, Open and Default.
+        private void BuildFolderBar(RectTransform window, float x, float y, float width)
+        {
+            float buttonWidth = row * 2.6f;
+            string[] captions = { "Browse", "Open", "Default" };
+            Action[] clicks = { BrowseFolder, OpenFolder, DefaultFolder };
+            float right = x + width;
+            for (int i = captions.Length - 1; i >= 0; i--)
+            {
+                right -= buttonWidth;
+                Button b = NewButton(captions[i], window, captions[i]);
+                Place((RectTransform)b.transform, right, y, buttonWidth, row);
+                Action click = clicks[i];
+                b.onClick.AddListener(() => click());
+                right -= gap;
+            }
+            folderText = NewText("Data Folder", window, "", fontSize, ink, TextAnchor.MiddleLeft);
+            folderText.resizeTextForBestFit = false;
+            folderText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            Place((RectTransform)folderText.transform, x, y, right - x - gap, row);
+            ShowFolder();
+        }
+
+        // "Data folder: " and the path, shortened from the start
+        // ("...Documents/VIRTUE") if it's wider than its place.
+        private void ShowFolder()
+        {
+            if (folderText == null) return;
+            const string prefix = "Data folder: ";
+            string path = UserDataFolder.Folder;
+            float room = folderText.rectTransform.rect.width;
+            folderText.text = prefix + path;
+            for (int cut = 1; cut < path.Length && room > 1f && folderText.preferredWidth > room; cut++)
+                // Three dots: the menu font may have no "…".
+                folderText.text = prefix + "..." + path.Substring(cut);
+        }
+
+        private void BrowseFolder()
+        {
+            if (picking != null) return;
+            picking = FolderPicker.PickAsync("Choose the VIRTUE data folder", UserDataFolder.Folder);
+        }
+
+        private void Update()
+        {
+            if (picking == null || !picking.IsCompleted) return;
+            FolderPicker.Result result = picking.Result;
+            picking = null;
+            if (result.Error != null)
+            {
+                DataFolder?.showError?.Invoke("Couldn't choose a folder: " + result.Error);
+                return;
+            }
+            if (string.IsNullOrEmpty(result.Folder)) return;
+            try
+            {
+                UserDataFolder.Set(result.Folder);
+                FolderChanged("");
+            }
+            catch (Exception ex)
+            {
+                DataFolder?.showError?.Invoke("Couldn't use " + result.Folder + ": " + ex.Message);
+            }
+        }
+
+        private void OpenFolder()
+        {
+            string error = UserDataFolder.Open();
+            if (error != null) DataFolder?.showError?.Invoke(error);
+            FolderChanged(folder);   // (opening it may have made its folders)
+        }
+
+        private void DefaultFolder()
+        {
+            if (UserDataFolder.IsDefault) return;
+            UserDataFolder.ResetToDefault();
+            FolderChanged("");
+        }
+
+        // The loaders list their files again; the window opens again on them.
+        private void FolderChanged(string at)
+        {
+            DataFolder?.changed?.Invoke();
+            Source src = source;
+            Close();
+            Open(src, at);
         }
 
         private Item? FindItem(int index)

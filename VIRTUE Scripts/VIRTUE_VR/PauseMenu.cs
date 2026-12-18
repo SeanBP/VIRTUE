@@ -58,6 +58,8 @@ public class PauseMenu : MonoBehaviour
         VirtueCore.Shared.MusicShuffle.Volume = 0.5f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
+        AddNameTagsButton();
+        ArrangeModelMenu();
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
         currentActiveMenu = null;
@@ -78,6 +80,98 @@ public class PauseMenu : MonoBehaviour
         tourMaker = FindAnyObjectByType<TourMaker>();
 
         StartCoroutine(RestoreSettings());
+    }
+
+    // ---- Menu layout ----
+    // The menus' controls are laid out from their top-left corners in the
+    // menus' own units: a button is 3 tall (its 30 at a scale of 0.1) and
+    // the rows are 3 apart.
+    private const float Row = 3f, ControlScale = 0.1f;
+
+    // The switch for all name tags (the model's and the events'), made like
+    // the Credits button, under the volume slider: the right column's empty
+    // bottom cell, as wide as the slider.
+    private void AddNameTagsButton()
+    {
+        Transform menu = mainMenu.transform;
+        Button template = menu.Find("Credits")?.GetComponent<Button>();
+        var volume = menu.Find("Volume") as RectTransform;
+        var credits = template != null ? (RectTransform)template.transform : null;
+        if (template == null || volume == null || menu.Find("Name Tags") != null) return;
+
+        GameObject go = Instantiate(template.gameObject, menu, false);
+        go.name = "Name Tags";
+        var b = (RectTransform)go.transform;
+        b.anchoredPosition = new Vector2(volume.anchoredPosition.x, credits.anchoredPosition.y);
+        b.sizeDelta = new Vector2(volume.sizeDelta.x * volume.localScale.x / b.localScale.x, b.sizeDelta.y);
+        Button button = go.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();
+        UnityEngine.UI.Text text = go.GetComponentInChildren<UnityEngine.UI.Text>(true);
+        if (text != null)
+        {
+            text.text = NameTagsCaption();
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        }
+        button.onClick.AddListener(() =>
+        {
+            VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
+            if (text != null) text.text = NameTagsCaption();
+        });
+    }
+
+    private static string NameTagsCaption() =>
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+
+    // With the name tags' switch in the settings menu, the model menu's own
+    // button goes and the rest close up: the model list across the top, the
+    // Expand slider (its caption above it) across the row under it, then the
+    // grids down the left and Model, Figures and Wireframe down the right.
+    private void ArrangeModelMenu()
+    {
+        Transform menu = modelMenu.transform;
+        Transform tags = menu.Find("Nametags");
+        if (tags != null) tags.gameObject.SetActive(false);
+
+        const float Left = 7f, Right = 20f, Middle = 13.5f, Cell = 120f, Both = 250f;
+        const float TopRow = -5f;
+        PlaceMenuItem(menu, "Detector Dropdown", Middle, TopRow, Both);
+        PlaceMenuItem(menu, "1m Grid", Left, TopRow - 2f * Row, Cell);
+        PlaceMenuItem(menu, "5m Grid", Left, TopRow - 3f * Row, Cell);
+        PlaceMenuItem(menu, "Toggle Full Grid", Left, TopRow - 4f * Row, Cell);
+        PlaceMenuItem(menu, "Toggle Model", Right, TopRow - 2f * Row, Cell);
+        PlaceMenuItem(menu, "Figures", Right, TopRow - 3f * Row, Cell);
+        PlaceMenuItem(menu, "Wireframe", Right, TopRow - 4f * Row, Cell);
+
+        // The slider along the bottom of its row, its caption above it.
+        if (menu.Find("Explode") is RectTransform slider)
+        {
+            const float SliderHeight = 16f, CaptionHeight = 14f;   // slider's units: 3 menu units in all
+            float rowBottom = TopRow - Row - Row / 2f;
+            slider.sizeDelta = new Vector2(Both - 10f, SliderHeight);
+            slider.anchoredPosition = new Vector2(Middle, rowBottom + SliderHeight * ControlScale / 2f);
+            Slider s = slider.GetComponent<Slider>();
+            if (s != null && s.handleRect != null)
+            {
+                s.handleRect.sizeDelta = new Vector2(SliderHeight, s.handleRect.sizeDelta.y);
+                if (s.handleRect.parent is RectTransform slide)
+                    slide.sizeDelta = new Vector2(-SliderHeight, slide.sizeDelta.y);
+            }
+            if (slider.Find("Text") is RectTransform caption)
+            {
+                caption.anchorMin = caption.anchorMax = caption.pivot = new Vector2(0.5f, 0.5f);
+                caption.anchoredPosition = new Vector2(0f, (SliderHeight + CaptionHeight) / 2f);
+                caption.sizeDelta = new Vector2((Both - 10f) / caption.localScale.x, caption.sizeDelta.y);
+                if (caption.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text)
+                    text.alignment = TextAnchor.MiddleCenter;
+            }
+        }
+    }
+
+    private static void PlaceMenuItem(Transform menu, string name, float x, float y, float width)
+    {
+        if (!(menu.Find(name) is RectTransform item)) return;
+        item.anchoredPosition = new Vector2(x, y);
+        item.sizeDelta = new Vector2(width, item.sizeDelta.y);
     }
 
     // ---- Saved settings ----

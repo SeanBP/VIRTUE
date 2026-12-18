@@ -119,23 +119,68 @@ public class ComponentMaker : MonoBehaviour
     private void MoveAddButtonIntoBrowser()
     {
         Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
-        var upload = menu != null ? menu.Find("Upload Model") as RectTransform : null;
-        Button cell = menu != null ? menu.Find("Toggle Model")?.GetComponent<Button>() : null;
-        if (upload == null || cell == null || explodeSlider == null) return;
-        upload.gameObject.SetActive(false);
+        if (menu == null) return;
+        // Adding a model is in the file window, and the name tags' switch in
+        // the settings menu, so those two buttons go and the rest close up in
+        // the menu's 40-unit rows: the model list across the top, the Expand
+        // slider (its caption above it) across the row under it, then the
+        // grids down the left and Model, Figures and Wireframe down the right.
+        foreach (string gone in new[] { "Upload Model", "Toggle Name Tags" })
+        {
+            Transform t = menu.Find(gone);
+            if (t != null) t.gameObject.SetActive(false);
+        }
+        // The dropdown's old caption would sit over the slider's row.
+        Transform modelText = fileDropdown.transform.Find("Model Text");
+        if (modelText != null) modelText.gameObject.SetActive(false);
 
-        // The slider in the Upload button's cell, as wide as it; its own
-        // caption (above it) becomes a caption in the cell to its left.
-        var slider = (RectTransform)explodeSlider.transform;
-        Vector2 captionPos = new Vector2(slider.anchoredPosition.x, upload.anchoredPosition.y);
-        slider.anchoredPosition = upload.anchoredPosition;
-        slider.sizeDelta = new Vector2(upload.sizeDelta.x * upload.localScale.x / Mathf.Max(1e-6f, slider.localScale.x),
-                                       slider.sizeDelta.y);
-        Transform oldCaption = slider.Find("Text");
-        if (oldCaption != null) oldCaption.gameObject.SetActive(false);
-        UnityEngine.UI.Text caption = VirtueCore.Shared.EventSpeedRow.MakeCaption(cell, menu.Find("Menu Text")?.GetComponent<Graphic>(),
-                                                                   captionPos, "Expand Caption");
-        if (caption != null) caption.text = "Expand";
+        const float Left = -245f, Right = -90f, Middle = -167.5f, Cell = 155f, Both = 310f;
+        PlaceMenuItem(menu, "Model Dropdown", Middle, 185f, Both);
+        FitExpandSlider(Middle, Both);
+        PlaceMenuItem(menu, "1m Grid", Left, 105f, Cell);
+        PlaceMenuItem(menu, "5m Grid", Left, 65f, Cell);
+        PlaceMenuItem(menu, "GridRenderToggle", Left, 25f, Cell);
+        PlaceMenuItem(menu, "Toggle Model", Right, 105f, Cell);
+        PlaceMenuItem(menu, "Toggle Figures", Right, 65f, Cell);
+        PlaceMenuItem(menu, "Toggle Lines", Right, 25f, Cell);
+    }
+
+    // The Expand slider in the gap between the model list (bottom at 165)
+    // and the top row of buttons (top at 125): its round handle, taller than
+    // the bar, is sized to sit clear of the buttons below, and the bar is
+    // shortened by a handle's width so the handle stays inside the menu at
+    // either end; the caption fills what's left above it.
+    private void FitExpandSlider(float x, float width)
+    {
+        const float Bottom = 126f, Top = 165f, Handle = 24f;
+        if (explodeSlider == null) return;
+        VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(explodeSlider, x, Bottom, width - Handle, Top - Bottom);
+        var rt = (RectTransform)explodeSlider.transform;
+        if (explodeSlider.handleRect is RectTransform handle)
+        {
+            Rect r = handle.rect;
+            handle.sizeDelta += new Vector2(Handle - r.width, Handle - r.height);
+        }
+        float centre = Bottom + Handle / 2f;
+        rt.anchoredPosition = new Vector2(x, centre);
+        if (rt.Find("Text") is RectTransform caption)
+        {
+            float low = Bottom + Handle, height = Top - low;
+            caption.anchoredPosition = new Vector2(0f, low + height / 2f - centre);
+            caption.sizeDelta = new Vector2(width, height);
+            if (caption.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text)
+            {
+                text.fontSize = Mathf.RoundToInt(height * 0.85f);
+                text.verticalOverflow = VerticalWrapMode.Overflow;
+            }
+        }
+    }
+
+    private static void PlaceMenuItem(Transform menu, string name, float x, float y, float width)
+    {
+        if (!(menu.Find(name) is RectTransform item)) return;
+        item.anchoredPosition = new Vector2(x, y);
+        item.sizeDelta = new Vector2(width, item.sizeDelta.y);
     }
 
     private void AddModelFile()
@@ -195,6 +240,8 @@ public class ComponentMaker : MonoBehaviour
             Permission.RequestUserPermission(Permission.ExternalStorageRead);
         }
         // Event objects stay hidden behind the figures (EventMaterials).
+        // The figures (people for scale) are sized for the model's scale.
+        VirtueCore.Models.ModelScale.ScaleInMetres(figures.transform);
         VirtueCore.Shared.EventMaterials.AddOccluders(figures);
         figures.SetActive(false);
         LoadFilesIntoDropdown();
@@ -229,7 +276,6 @@ public class ComponentMaker : MonoBehaviour
     private const string ModelFileKey = "model.file";
     private const string ExplodeKey = "model.explode";
     private const string WireKey = "model.wireframe";
-    private const string TagsKey = "model.nameTags";
     private const string HiddenKey = "model.hidden";
     private const string FiguresKey = "model.figures";
 
@@ -246,7 +292,6 @@ public class ComponentMaker : MonoBehaviour
         SavedSettings.SetString(ModelFileKey, lastFilename ?? "");
         SavedSettings.SetFloat(ExplodeKey, explodeSlider.value);
         SavedSettings.SetBool(WireKey, wireOn);
-        SavedSettings.SetBool(TagsKey, tagsActive);
         SavedSettings.SetBool(HiddenKey, menagerieActive);
         SavedSettings.SetBool(FiguresKey, figures.activeSelf);
     }
@@ -291,7 +336,6 @@ public class ComponentMaker : MonoBehaviour
         {
             explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
             if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
-            if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
             if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
         }
         if (SavedSettings.GetBool(FiguresKey, false) != figures.activeSelf)
@@ -375,7 +419,6 @@ public class ComponentMaker : MonoBehaviour
             // put back whatever the user had.
             explodeSlider.value = state.explode;
             if (state.wireOn) ToggleLines();
-            if (state.tagsActive) ToggleTags();
             if (state.modelHidden) ToggleMenagerie();
         }
 
@@ -1079,6 +1122,9 @@ public class ComponentMaker : MonoBehaviour
                 if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(unit, out double metresPerUnit))
                     scale = (float)metresPerUnit;
                 scale = scale * componentListWrapper.header.scale;
+                // The grids and figures follow the model's unit and scale (or, if it
+                // gives neither, the event file's).
+                VirtueCore.Models.ModelScale.FromModel(scale, componentListWrapper.header.length_unit, componentListWrapper.header.units_given);
 
                 string companion = componentListWrapper.header.event_file;
                 if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && eventLoader != null)
@@ -1153,6 +1199,11 @@ public class ComponentMaker : MonoBehaviour
     {
         // Name tags face the camera -- only worth doing while they're shown
         // (a large model has thousands of them).
+        // Name tags (model and event) have one switch, NameTagLabel.Shown:
+        // the model's are shown or hidden to match, once it's built.
+        if (!loadingModel && tagsActive != VirtueCore.Events.NameTagLabel.Shown)
+            ApplyTagsToggle();
+
         if (!tagsActive || Camera.main == null)
             return;
 
@@ -1282,7 +1333,11 @@ public class ComponentMaker : MonoBehaviour
         }
     }
 
-    public void ToggleTags()
+    // The model menu's name tag button: the switch for all name tags, model
+    // and event (Update shows or hides the model's to match).
+    public void ToggleTags() => VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
+
+    private void ApplyTagsToggle()
     {
         if (tagsActive)
         {

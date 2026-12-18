@@ -199,7 +199,7 @@ namespace VirtueCore.Shared
             {
                 Debug.LogError("LockedFiles: couldn't unlock " + p.name + ": " + ex.Message);
                 message = "Couldn't write the unlocked files to " + folder + ":\n" + ex.Message +
-                          "\nChoose another data folder in the settings menu and try again.";
+                          "\nChoose another data folder (Browse, at the bottom of any file window) and try again.";
                 return true;
             }
         }

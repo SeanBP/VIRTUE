@@ -78,14 +78,30 @@ public class PauseMenu : MonoBehaviour
         VirtueCore.Shared.CreditsView.Attach(credits, "platformer");
         VirtueCore.Shared.CreditsView.AttachControls(controls, "lite");
 
-        // The data folder row (Browse / Open / Default) along the bottom of
-        // the settings menu, its buttons made like the Credits button; then
-        // the rest of the menu laid out above it (SettingsMenuLayout).
-        Transform creditsButton = mainMenu.transform.Find("Credits");
-        DataFolderPanel.Install(mainMenu.GetComponent<RectTransform>(),
-            creditsButton != null ? creditsButton.GetComponent<Button>() : mainMenu.GetComponentInChildren<Button>(true),
-            RefreshFileLists,
-            message => { if (errorText != null) errorText.text = message; });
+        // The data folder (Browse / Open / Default) is in the file windows'
+        // bottom bar.
+        VirtueCore.Shared.FileBrowser.DataFolder = new VirtueCore.Shared.FileBrowser.FolderBar
+        {
+            changed = RefreshFileLists,
+            showError = message => { if (errorText != null) errorText.text = message; }
+        };
+        // The switch for all name tags (the model's and the events'), made
+        // like the fullscreen button and in the row under it; then the menu
+        // laid out around its grid (SettingsMenuLayout).
+        Transform fullscreenButton = mainMenu.transform.Find("Toggle Fullscreen");
+        Button tagsButton = VirtueCore.Shared.SettingsMenuButton.Add(mainMenu.GetComponent<RectTransform>(),
+            fullscreenButton != null ? fullscreenButton.GetComponent<Button>() : null,
+            "Name Tags", NameTagsCaption());
+        if (tagsButton != null)
+        {
+            Text tagsText = tagsButton.GetComponentInChildren<Text>(true);
+            tagsButton.onClick.AddListener(() =>
+            {
+                VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
+                if (tagsText != null) tagsText.text = NameTagsCaption();
+            });
+        }
+        ArrangeModelMenu();
         // Level with the navigation menu; the slide-in position moves with it.
         float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
@@ -116,6 +132,54 @@ public class PauseMenu : MonoBehaviour
 
         SavedSettings.TrackSliders(gameObject, componentMaker != null ? componentMaker.explodeSlider : null);
         SavedSettings.Register(this, () => SavedSettings.SetBool(HudKey, HUDActive));
+    }
+
+    private static string NameTagsCaption() =>
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+
+    // The name tags' switch is in the settings menu, so the model menu's own
+    // button goes, and a Figures button (the scene has no button for them)
+    // is added, made like the Model one. Then, as in Desktop: the model list
+    // across the top, the Expand slider (its caption above it) across the
+    // row under it, then the grids down the left and Model, Figures and
+    // Wireframe down the right.
+    private void ArrangeModelMenu()
+    {
+        Transform menu = modelMenu.transform;
+        Transform tags = menu.Find("Toggle Name Tags");
+        if (tags != null) tags.gameObject.SetActive(false);
+        AddFiguresButton(menu);
+
+        PlaceModelMenuItem(menu, "Model Dropdown", -130f, 140f, 230f);
+        VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(menu.Find("Explode")?.GetComponent<Slider>(), -130f, 95f, 220f, 30f);
+        PlaceModelMenuItem(menu, "1m Grid", -190f, 80f, 110f);
+        PlaceModelMenuItem(menu, "5m Grid", -190f, 50f, 110f);
+        PlaceModelMenuItem(menu, "GridRenderToggle", -190f, 20f, 110f);
+        PlaceModelMenuItem(menu, "Toggle Model", -75f, 80f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Figures", -75f, 50f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Lines", -75f, 20f, 120f);
+    }
+
+    private void AddFiguresButton(Transform menu)
+    {
+        Button template = menu.Find("Toggle Model")?.GetComponent<Button>();
+        if (template == null || componentMaker == null || menu.Find("Toggle Figures") != null) return;
+        GameObject go = Instantiate(template.gameObject, menu, false);
+        go.name = "Toggle Figures";
+        Button button = go.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();
+        button.onClick.AddListener(componentMaker.ToggleFigures);
+        Text text = go.GetComponentInChildren<Text>(true);
+        componentMaker.figureText = text;
+        if (text != null)
+            text.text = componentMaker.figures != null && componentMaker.figures.activeSelf ? "Hide Figures" : "Show Figures";
+    }
+
+    private static void PlaceModelMenuItem(Transform menu, string name, float x, float y, float width)
+    {
+        if (!(menu.Find(name) is RectTransform item)) return;
+        item.anchoredPosition = new Vector2(x, y);
+        item.sizeDelta = new Vector2(width, item.sizeDelta.y);
     }
 
     private void InitializeMenuPositions()

@@ -24,9 +24,10 @@ namespace VirtueCore.Events
     // Neither the work nor its data may hold a frame up: the work runs on
     // part of the processor's cores, at low priority, and the data for the
     // next pair of times goes to the graphics card a slice a frame, into one
-    // of three meshes that isn't being drawn. A jump in time (the event
-    // starting over) shows the particles still at once and works the
-    // moving curve out behind.
+    // of three meshes that isn't being drawn. A jump in time shows the
+    // particles still at once and works the moving curve out behind; the
+    // start of the event, where the loop goes back to, is worked out ahead,
+    // so the loop carries straight on.
     //
     // They draw in file order, the first furthest back.
     public sealed class GlowBatch
@@ -119,6 +120,10 @@ namespace VirtueCore.Events
             items = list.ToArray();
             this.scale = scale;
             int n = items.Length;
+            double first = double.PositiveInfinity;
+            foreach (Item item in items)
+                if (item.start < first && Math.Abs(item.start) < 1e20) first = item.start;
+            if (first < 1e20) loopStart = first;
 
             // (stream 0 never changes; 1 and 2 hold the two times, the same
             // way: place, its change, colour)
@@ -210,7 +215,10 @@ namespace VirtueCore.Events
             if (jumping != null)
             {
                 bool between = t >= jump[1].time && t < jump[2].time;
-                if (!jumping.IsCompleted)
+                // (the jump's keys start a little ahead of the clock: until
+                // it gets there the particles wait at the first of them)
+                bool waiting = t >= jumpFrom && t < jump[1].time;
+                if (!jumping.IsCompleted || waiting)
                 {
                     // (still the one key of the jump; and if the clock has
                     // run past the keys being worked out, or back, a new
@@ -248,7 +256,11 @@ namespace VirtueCore.Events
 #endif
                 StartWork(step);
             }
-            if (moving) SendAhead(false);
+            if (moving)
+            {
+                SendAhead(false);
+                KeepStartKeys();
+            }
             ShowAt(t, eventTime);
         }
 
@@ -273,6 +285,8 @@ namespace VirtueCore.Events
             working = null;
             try { jumping?.Wait(); } catch (Exception) { }
             jumping = null;
+            try { refreshing?.Wait(); } catch (Exception) { }
+            refreshing = null;
             if (go != null)
             {
                 WorldOrigin.Unregister(go.transform);
@@ -301,23 +315,39 @@ namespace VirtueCore.Events
         // To time t at once: the first time, the event starting over, or
         // the slider moved. Working out the four keys of a moving curve takes
         // a few frames' time, and a frame that long lets the clock run past
-        // them; so the particles show at t, still, and the four keys, from t
-        // on, are worked out behind (and kept: the next jump is usually to
-        // the same place, the start of the event, and then they're ready).
+        // them. Keys that far apart would make a poor curve -- gas circling a
+        // black hole goes round several times between them, and the sprites
+        // swing wildly -- so the keys are as far apart as while playing, but
+        // start a little ahead, where the clock will be once they're worked
+        // out; until then the particles show there, still. (The start of the
+        // event, where the loop goes back to, has its keys worked out ahead:
+        // KeepStartKeys.)
         private void Jump(double t, double step)
         {
             FinishWork();
             FinishJump();
+            FinishRefresh();
             started = true;
             moving = step > 0.0;
+            jumpFrom = t;
+#if VIRTUE_DEV
+            if (Log) Debug.Log(string.Format("[GlowLog] jump t={0:F4} step={1:F4} kept={2} keptSpan={3:F4} jumpSeconds={4:F3} rate={5:F4}",
+                t, step, jumpKept && t >= jump[1].time && t < jump[2].time, jump[2].time - jump[1].time, jumpSeconds, rate));
+#endif
+            // (kept keys closer together than the step are only more exact;
+            // much further apart, they'd make a poor curve)
             if (moving && jumpKept && t >= jump[1].time && t < jump[2].time &&
-                step > 0.25 * (jump[2].time - jump[1].time) && step < 2.0 * (jump[2].time - jump[1].time))
+                step > 0.25 * (jump[2].time - jump[1].time) && step < 4.0 * (jump[2].time - jump[1].time))
             {
                 UseJumpKeys(step);
                 return;
             }
 
-            keys[1].time = t;
+            // (as far apart as the keys while playing, at least: never closer
+            // than the time one takes to work out allows)
+            double length = Math.Max(step, rate * 1.6 * (workSeconds > 0.0 ? workSeconds : 0.25 * jumpSeconds));
+            double ahead = moving ? rate * 1.5 * jumpSeconds : 0.0;
+            keys[1].time = t + ahead;
             Fill(keys[1]);
             for (int i = 0; i < 4; i++) if (i != 1) keys[i].CopyFrom(keys[1]);
             slot = 1;
@@ -327,11 +357,8 @@ namespace VirtueCore.Events
             Upload(shown, 1);
             if (!moving) return;   // standing still, or the speed isn't known yet
 
-            // (long enough that the clock is still inside the first pair when
-            // they're ready)
-            double length = Math.Max(step, rate * 2.0 * jumpSeconds);
             jumpKept = false;
-            for (int i = 0; i < 4; i++) jump[i].time = t + (i - 1) * length;
+            for (int i = 0; i < 4; i++) jump[i].time = t + ahead + (i - 1) * length;
             span = length;
             jumping = Task.Run(() => InBackground(() =>
             {
@@ -346,6 +373,10 @@ namespace VirtueCore.Events
         {
             for (int i = 0; i < 4; i++) keys[i].CopyFrom(jump[i]);
             span = jump[2].time - jump[1].time;
+#if VIRTUE_DEV
+            if (Log) Debug.Log(string.Format("[GlowLog] jump keys used from t={0:F4} span={1:F4} step={2:F4} jumpSeconds={3:F3}",
+                jump[1].time, span, step, jumpSeconds));
+#endif
             slot = 1;
             NextMesh();
             Corners(keys[0], keys[1], keys[2], ready);
@@ -358,6 +389,55 @@ namespace VirtueCore.Events
 
         private Task jumping;
         private double jumpSeconds = 0.5;   // (a guess, until one is timed)
+        private double jumpFrom;            // the clock when the jump began
+
+        // The keys at the start of the event, the loop's usual jump, worked
+        // out behind the playback while it runs, as far apart as the keys of
+        // the moment: when the loop goes round the particles carry straight
+        // on. (The start: the earliest any particle shows, which is where an
+        // event file's loop begins.) Kept up to date as the step changes,
+        // though not more than every few seconds.
+        private Task refreshing;
+        private readonly double loopStart = double.NaN;
+        private double lastRefresh = double.NegativeInfinity;
+
+        private void KeepStartKeys()
+        {
+            if (refreshing != null)
+            {
+                if (refreshing.IsCompleted) FinishRefresh();
+                return;
+            }
+            if (double.IsNaN(loopStart) || jumping != null || !(span > 0.0)) return;
+            double kept = jump[2].time - jump[1].time;
+            if (jumpKept && jump[1].time == loopStart && kept > span / 2.0 && kept < span * 2.0) return;
+            if (Time.realtimeSinceStartup - lastRefresh < 3.0) return;
+            lastRefresh = Time.realtimeSinceStartup;
+            jumpKept = false;
+            double s = span;
+            for (int i = 0; i < 4; i++) jump[i].time = loopStart + (i - 1) * s;
+            refreshing = Task.Run(() => InBackground(() =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 4; i++) Fill(jump[i]);
+                jumpSeconds = clock.Elapsed.TotalSeconds;   // (the same work as a jump's: its time, as it is now)
+            }));
+        }
+
+        private void FinishRefresh()
+        {
+            if (refreshing == null) return;
+            try
+            {
+                refreshing.Wait();
+                jumpKept = true;
+#if VIRTUE_DEV
+                if (Log) Debug.Log(string.Format("[GlowLog] start keys ready from t={0:F4} span={1:F4}", jump[1].time, jump[2].time - jump[1].time));
+#endif
+            }
+            catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
+            refreshing = null;
+        }
 
         private void FinishJump()
         {
@@ -418,6 +498,10 @@ namespace VirtueCore.Events
                 else if (error < 0.05) realStep = Math.Min(LongestStep, 1.2 * realStep);
                 // (never shorter than the work, with room to spare)
                 realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
+#if VIRTUE_DEV
+                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4}",
+                    keys[3].time, span, error, realStep, workSeconds, rate));
+#endif
             }
             catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
             working = null;
@@ -480,6 +564,8 @@ namespace VirtueCore.Events
         // VIRTUE_GLOW_CHECK=1: reads the shown mesh back after each change of
         // keys and logs whether it holds what it should.
         private static readonly bool Check = Environment.GetEnvironmentVariable("VIRTUE_GLOW_CHECK") == "1";
+        // VIRTUE_GLOW_LOG=1: logs each jump and each key's step and error.
+        private static readonly bool Log = Environment.GetEnvironmentVariable("VIRTUE_GLOW_LOG") == "1";
         private int checks;
 
         private void CheckBuffers()

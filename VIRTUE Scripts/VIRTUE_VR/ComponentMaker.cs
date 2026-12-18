@@ -108,6 +108,8 @@ public class ComponentMaker : MonoBehaviour
         eventLoader = FindAnyObjectByType<EventLoader>();
 
         // Event objects stay hidden behind the figures (EventMaterials).
+        // The figures (people for scale) are sized for the model's scale.
+        VirtueCore.Models.ModelScale.ScaleInMetres(figures.transform);
         VirtueCore.Shared.EventMaterials.AddOccluders(figures);
         figures.SetActive(false);
         LoadFilesIntoDropdown();
@@ -141,7 +143,6 @@ public class ComponentMaker : MonoBehaviour
     private const string ModelFileKey = "model.file";
     private const string ExplodeKey = "model.explode";
     private const string WireKey = "model.wireframe";
-    private const string TagsKey = "model.nameTags";
     private const string HiddenKey = "model.hidden";
     private const string FiguresKey = "model.figures";
 
@@ -158,7 +159,6 @@ public class ComponentMaker : MonoBehaviour
         SavedSettings.SetString(ModelFileKey, lastFilename);
         SavedSettings.SetFloat(ExplodeKey, explodeSlider.value);
         SavedSettings.SetBool(WireKey, wireOn);
-        SavedSettings.SetBool(TagsKey, tagsActive);
         SavedSettings.SetBool(HiddenKey, menagerieActive);
         SavedSettings.SetBool(FiguresKey, figures.activeSelf);
     }
@@ -192,7 +192,6 @@ public class ComponentMaker : MonoBehaviour
 
         explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
         if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
-        if (SavedSettings.GetBool(TagsKey, false) && !tagsActive) ToggleTags();
         if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
         if (SavedSettings.GetBool(FiguresKey, false) != figures.activeSelf) ToggleFigures();
 
@@ -712,6 +711,9 @@ public class ComponentMaker : MonoBehaviour
                         scale = (float)metresPerUnit;
 
                     scale *= componentListWrapper.header.scale;
+                    // The grids and figures follow the model's unit and scale (or, if it
+                    // gives neither, the event file's).
+                    VirtueCore.Models.ModelScale.FromModel(scale, componentListWrapper.header.length_unit, componentListWrapper.header.units_given);
 
                     string companion = componentListWrapper.header.event_file;
                     if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && eventLoader != null)
@@ -835,6 +837,11 @@ public class ComponentMaker : MonoBehaviour
     {
         // Name tags face the camera -- only worth doing while they're shown
         // (a large model has thousands of them).
+        // Name tags (model and event) have one switch, NameTagLabel.Shown:
+        // the model's are shown or hidden to match, once it's built.
+        if (!loadingModel && tagsActive != VirtueCore.Events.NameTagLabel.Shown)
+            ApplyTagsToggle();
+
         if (!tagsActive || Camera.main == null)
             return;
 
@@ -954,7 +961,11 @@ public class ComponentMaker : MonoBehaviour
         }
     }
 
-    public void ToggleTags()
+    // The model menu's name tag button: the switch for all name tags, model
+    // and event (Update shows or hides the model's to match).
+    public void ToggleTags() => VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
+
+    private void ApplyTagsToggle()
     {
         if (tagsActive)
         {

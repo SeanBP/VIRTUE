@@ -17,6 +17,10 @@ namespace VirtueCore.Models
         public string detector;
         public string length_unit = "m";
         public float scale = 1.0f;
+        // Whether the file's header gives a length unit or a scale (set by
+        // ModelFile.FromJson). If neither, the grids and figures take the
+        // event file's (ModelScale).
+        [System.NonSerialized] public bool units_given;
         // Optional: event file (StreamingAssets/Events) to auto-load alongside
         // this model file, mirroring EventLoader's header.model_file. Only
         // followed on a direct/manual model load -- if this model was itself

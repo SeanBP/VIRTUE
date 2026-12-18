@@ -71,6 +71,7 @@ public class PauseMenu : MonoBehaviour
         VirtueCore.Shared.MusicShuffle.Volume = 0.05f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
+        AddNameTagsButton();
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
         currentActiveMenu = null;
@@ -86,6 +87,53 @@ public class PauseMenu : MonoBehaviour
 
         RestoreSettings();
     }
+
+    // The switch for all name tags (the model's and the events'), in a new
+    // row of the settings menu under Reset and Credits and as wide as the
+    // two. The menu grows upward by the row (its bottom edge stays put), and
+    // the volume slider is centred beside the two rows of buttons.
+    private const float SettingsRow = 40f;
+
+    private void AddNameTagsButton()
+    {
+        var menu = mainMenu.GetComponent<RectTransform>();
+        Transform credits = mainMenu.transform.Find("Credits"), reset = mainMenu.transform.Find("Reset");
+        if (menu == null || !(credits is RectTransform c) || !(reset is RectTransform r)) return;
+        Button button = VirtueCore.Shared.SettingsMenuButton.Add(menu, c.GetComponent<Button>(), "Name Tags",
+            NameTagsCaption(), SettingsRow);
+        if (button == null) return;
+        menu.anchoredPosition += new Vector2(0f, menu.pivot.y * SettingsRow * menu.localScale.y);
+
+        var b = (RectTransform)button.transform;
+        float left = r.anchoredPosition.x - r.sizeDelta.x / 2f, right = c.anchoredPosition.x + c.sizeDelta.x / 2f;
+        b.anchoredPosition = new Vector2((left + right) / 2f, r.anchoredPosition.y - SettingsRow);
+        b.sizeDelta = new Vector2(right - left, b.sizeDelta.y);
+        UnityEngine.UI.Text text = button.GetComponentInChildren<UnityEngine.UI.Text>(true);
+        if (text != null)
+        {
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            // One font size for both captions, the wider one fitting inside
+            // the button with a margin either side.
+            string shown = text.text;
+            text.text = "Show Name Tags";
+            float wide = Mathf.Max(LayoutUtility.GetPreferredWidth(text.rectTransform), 1f);
+            text.text = "Hide Name Tags";
+            wide = Mathf.Max(wide, LayoutUtility.GetPreferredWidth(text.rectTransform));
+            text.text = shown;
+            float room = b.sizeDelta.x - 16f;
+            if (wide > room) text.fontSize = Mathf.FloorToInt(text.fontSize * room / wide);
+            button.onClick.AddListener(() =>
+            {
+                VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
+                text.text = NameTagsCaption();
+            });
+        }
+        if (mainMenu.transform.Find("Audio Slider") is RectTransform volume)
+            volume.anchoredPosition -= new Vector2(0f, SettingsRow / 2f);
+    }
+
+    private static string NameTagsCaption() =>
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
 
     // The loading and error messages were centred on the screen, where an
     // open menu covers them. Moved to the top, above the menus and between

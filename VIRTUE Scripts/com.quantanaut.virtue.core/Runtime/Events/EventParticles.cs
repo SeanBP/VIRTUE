@@ -88,7 +88,23 @@ namespace VirtueCore.Events
             public int index;
             public LineRenderer renderer;   // made when it first shows
             public ChangingColor color;     // its, if its colour changes
+            public NameTagLabel tag;        // made when it first shows, if it has a name
+            public float peak = -1f;        // its alpha formula's highest value (NameTagLabel.PeakAlpha)
         }
+
+        // A particle given a "name": its tag follows it while it shows.
+        private sealed class Tagged
+        {
+            public Item item;
+            public string name;
+            public float radius;                    // metres, before display scale
+            public Func<double, double>[] colorAt;
+            public float peak;
+            public NameTagLabel tag;                // made when it first shows
+        }
+
+        private readonly List<Tagged> headerTags = new List<Tagged>();
+        private List<Tagged>[] perEventTags = new List<Tagged>[0];
 
         private readonly List<Item> header = new List<Item>();
         private List<Item>[] perEvent = new List<Item>[0];
@@ -139,6 +155,9 @@ namespace VirtueCore.Events
             perEventLines = new List<MovingLine>[perEvent.Length];
             for (int i = 0; i < perEventLines.Length; i++)
                 perEventLines[i] = new List<MovingLine>();
+            perEventTags = new List<Tagged>[perEvent.Length];
+            for (int i = 0; i < perEventTags.Length; i++)
+                perEventTags[i] = new List<Tagged>();
             this.units = units;
             this.scale = scale;
             this.eScale = eScale;
@@ -148,13 +167,51 @@ namespace VirtueCore.Events
 
         public void AddHeader(List<Particle> particles, Func<float[], Material> makeMaterial)
         {
-            Build(particles, header, headerGlow, "header particle", makeMaterial);
+            Build(particles, header, headerGlow, headerTags, "header particle", makeMaterial);
         }
 
         public void AddEvent(int eventIndex, List<Particle> particles, Func<float[], Material> makeMaterial)
         {
             if (eventIndex < 0 || eventIndex >= perEvent.Length) return;
-            Build(particles, perEvent[eventIndex], perEventGlow[eventIndex], "event " + eventIndex + ", particle", makeMaterial);
+            Build(particles, perEvent[eventIndex], perEventGlow[eventIndex], perEventTags[eventIndex],
+                "event " + eventIndex + ", particle", makeMaterial);
+        }
+
+        private Tagged TagFor(Particle p, Item item)
+        {
+            if (string.IsNullOrEmpty(p.name)) return null;
+            return new Tagged
+            {
+                item = item, name = p.name, radius = 0.5f * p.size * units, colorAt = p.colorAt,
+                peak = NameTagLabel.PeakAlpha(p.colorAt, p.color_rgba, item.start, item.end)
+            };
+        }
+
+        private void ShowTags(List<Tagged> tags, double t)
+        {
+            foreach (Tagged g in tags)
+            {
+                Item item = g.item;
+                if (t < item.start || t > item.end || !item.at(t, out Vector3 world))
+                {
+                    g.tag?.Hide();
+                    continue;
+                }
+                g.tag ??= new NameTagLabel(g.name);
+                g.tag.Show(VirtueCore.Shared.WorldOrigin.ToRender(world * scale), g.radius * scale,
+                    NameTagLabel.AlphaOf(g.colorAt, t, g.peak));
+            }
+        }
+
+        private static void HideTags(List<Tagged> tags)
+        {
+            foreach (Tagged g in tags) g.tag?.Hide();
+        }
+
+        private static void DestroyTags(List<Tagged> tags)
+        {
+            foreach (Tagged g in tags) g.tag?.Destroy();
+            tags.Clear();
         }
 
         // Everything of an event that moves: its particles and the lines
@@ -199,19 +256,30 @@ namespace VirtueCore.Events
                     m.renderer.useWorldSpace = false;   // data space, under the root
                     m.color = go.GetComponent<ChangingColor>();
                 }
-                m.renderer.SetPosition(0, new Vector3(-a.x, a.y, a.z) * (units * scale));   // file -> Unity: x mirrored
-                m.renderer.SetPosition(1, new Vector3(-b.x, b.y, b.z) * (units * scale));
+                Vector3 la = new Vector3(-a.x, a.y, a.z) * (units * scale);   // file -> Unity: x mirrored
+                Vector3 lb = new Vector3(-b.x, b.y, b.z) * (units * scale);
+                m.renderer.SetPosition(0, la);
+                m.renderer.SetPosition(1, lb);
                 if (m.color != null) m.color.Apply((float)t);
                 if (!m.renderer.enabled) m.renderer.enabled = true;
+                if (!string.IsNullOrEmpty(m.line.name))
+                {
+                    if (m.peak < 0f)
+                        m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);
+                    m.tag ??= new NameTagLabel(m.line.name);
+                    m.tag.Show(m.renderer.transform.TransformPoint(0.5f * (la + lb)), m.renderer.startWidth,
+                        NameTagLabel.AlphaOf(m.line.colorAt, t, m.peak));
+                }
             }
         }
 
         private static void Hide(MovingLine m)
         {
             if (m.renderer != null && m.renderer.enabled) m.renderer.enabled = false;
+            m.tag?.Hide();
         }
 
-        private void Build(List<Particle> particles, List<Item> into, Glow glow, string label,
+        private void Build(List<Particle> particles, List<Item> into, Glow glow, List<Tagged> tags, string label,
             Func<float[], Material> makeMaterial)
         {
             if (particles == null) return;
@@ -223,6 +291,8 @@ namespace VirtueCore.Events
                 if (p == null) continue;
                 Item item = MakeItem(p, label + " " + j);
                 if (item == null) continue;   // never inside its boundary
+                Tagged tagged = TagFor(p, item);
+                if (tagged != null) tags.Add(tagged);
                 if (p.glow)
                 {
                     glowing.Add(GlowItem(p, item));
@@ -379,6 +449,7 @@ namespace VirtueCore.Events
             var made = new List<Item>(particles.Count);
             Glow glow = perEventGlow[eventIndex];
             var glowing = new List<GlowBatch.Item>();
+            var tagged = new List<Tagged>();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             for (int j = 0; j < particles.Count; j++)
             {
@@ -389,6 +460,8 @@ namespace VirtueCore.Events
                     try
                     {
                         item = MakeItem(p, "event " + eventIndex + ", particle " + j);
+                        Tagged g = item != null ? TagFor(p, item) : null;
+                        if (g != null) tagged.Add(g);
                         if (item != null && p.glow) glowing.Add(GlowItem(p, item));
                         else if (item != null) item.look = LookFor(p, item, makeMaterial);
                     }
@@ -410,6 +483,7 @@ namespace VirtueCore.Events
             made.Sort((a, b) => a.start.CompareTo(b.start));
             into.AddRange(made);
             glow.items.AddRange(glowing);
+            perEventTags[eventIndex].AddRange(tagged);
             into.Sort((a, b) => a.start.CompareTo(b.start));
 
             // The spheres, made ahead: as many per look as this event has.
@@ -471,6 +545,10 @@ namespace VirtueCore.Events
             for (int i = 0; i < perEventLines.Length; i++)
                 if (i == eventIndex) ShowLines(perEventLines[i], t);
                 else foreach (MovingLine m in perEventLines[i]) Hide(m);
+            ShowTags(headerTags, t);
+            for (int i = 0; i < perEventTags.Length; i++)
+                if (i == eventIndex) ShowTags(perEventTags[i], t);
+                else HideTags(perEventTags[i]);
         }
 
         private void ShowGlow(Glow glow, float t) => glow.Show(t, scale);
@@ -523,6 +601,8 @@ namespace VirtueCore.Events
             foreach (Glow glow in perEventGlow) glow.Hide();
             foreach (var list in perEventLines)
                 foreach (MovingLine m in list) Hide(m);
+            HideTags(headerTags);
+            foreach (var list in perEventTags) HideTags(list);
         }
 
         public void DestroyAll()
@@ -541,8 +621,14 @@ namespace VirtueCore.Events
             perEventGlow = new Glow[0];
             foreach (var list in perEventLines)
                 foreach (MovingLine m in list)
+                {
                     if (m.renderer != null) UnityEngine.Object.Destroy(m.renderer.gameObject);
+                    m.tag?.Destroy();
+                }
             perEventLines = new List<MovingLine>[0];
+            DestroyTags(headerTags);
+            foreach (var list in perEventTags) DestroyTags(list);
+            perEventTags = new List<Tagged>[0];
         }
     }
 }

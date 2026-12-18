@@ -84,6 +84,7 @@ namespace VirtueCore.Events
             renderer.enabled = false;
             VanishAt.Add(go, hit.time_end);
             ChangingColor.Add(go, ColorFormula.For(hit, rgba), hit.time_ns, hit.time_end);
+            EventNameTag.Add(go, hit, rgba, hit.time_ns, hit.time_end);
             return go;
         }
 
@@ -217,6 +218,7 @@ namespace VirtueCore.Events
                 SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
+                EventNameTag.Add(hitObject, JsonHitObject, JsonHitObject.color_rgba, JsonHitObject.time_ns, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
 
@@ -247,6 +249,7 @@ namespace VirtueCore.Events
                 SetLook(eventBlockObjects[j].GetComponent<MeshRenderer>(), JsonBlockObject, JsonBlockObject.color_rgba, makeMaterial, RenderOrder.EventKind.Block, j);
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
                 ChangingColor.Add(eventBlockObjects[j], ColorFormula.For(JsonBlockObject, JsonBlockObject.color_rgba), JsonBlockObject.time_ns, JsonBlockObject.time_end);
+                EventNameTag.Add(eventBlockObjects[j], JsonBlockObject, JsonBlockObject.color_rgba, JsonBlockObject.time_ns, JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
         }
@@ -327,6 +330,7 @@ namespace VirtueCore.Events
 
                 VanishAt.Add(hexahedron, data.time_end);
                 ChangingColor.Add(hexahedron, ColorFormula.For(data, data.color_rgba), data.time_ns, data.time_end);
+                EventNameTag.Add(hexahedron, data, data.color_rgba, data.time_ns, data.time_end);
                 objects[j] = hexahedron;
             }
 
@@ -374,6 +378,7 @@ namespace VirtueCore.Events
                 SetLook(eventClusterObjects[j].GetComponent<MeshRenderer>(), JsonClusterObject, JsonClusterObject.color_rgba, makeMaterial, RenderOrder.EventKind.Cluster, j);
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
                 ChangingColor.Add(eventClusterObjects[j], ColorFormula.For(JsonClusterObject, JsonClusterObject.color_rgba), JsonClusterObject.time_ns, JsonClusterObject.time_end);
+                EventNameTag.Add(eventClusterObjects[j], JsonClusterObject, JsonClusterObject.color_rgba, JsonClusterObject.time_ns, JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
         }
@@ -420,6 +425,7 @@ namespace VirtueCore.Events
                 eventJetObjects[j].GetComponent<Renderer>().enabled = false;
                 VanishAt.Add(eventJetObjects[j], JsonJetObject.time_end);
                 ChangingColor.Add(eventJetObjects[j], ColorFormula.For(JsonJetObject, JsonJetObject.color_rgba), JsonJetObject.time_ns, JsonJetObject.time_end);
+                EventNameTag.Add(eventJetObjects[j], JsonJetObject, JsonJetObject.color_rgba, JsonJetObject.time_ns, JsonJetObject.time_end);
             }
 
             return (eventJetObjects, jetTimeData);
@@ -559,11 +565,13 @@ namespace VirtueCore.Events
                 segmentColor = ColorFormula.For(track, track.color_rgba);
                 segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
                 segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
+                int firstSegment = eventTracks.Count;
 
                 if (track.path != null)
                 {
                     AddPathTrack(track.path, units, scale, track.segment, trackSegmentLength, own,
                         lineWidth, color, order, eventTracks, eventTrackTimes);
+                    EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
                     continue;
                 }
 
@@ -598,6 +606,7 @@ namespace VirtueCore.Events
                     eventTrackTimes.Add(t + seg + startTime);
                     eventTracks.Add(MakeSegment(startPosition * scale, endPosition * scale, lineWidth, color, order, "Event Track"));
                 }
+                EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
             }
 
             segmentGlow = false;
@@ -630,6 +639,7 @@ namespace VirtueCore.Events
                 renderer.SetPosition(0, new Vector3(-line.start[0], line.start[1], line.start[2]) * (units * scale));
                 renderer.SetPosition(1, new Vector3(-line.end[0], line.end[1], line.end[2]) * (units * scale));
                 VanishAt.Add(segment, line.time_end);
+                EventNameTag.Add(segment, line, line.color_rgba, line.time_ns, line.time_end);
                 objects.Add(segment);
                 times.Add(line.time_ns);
             }

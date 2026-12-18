@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace VirtueCore.Models
+{
+    // The loaded model file's length unit and scale, for the things drawn
+    // alongside it: the grids are spaced in its unit (a 1 au and a 5 au grid
+    // for a model in au) and the figures (people for scale) are a real
+    // person's size at its scale. A model file whose header gives neither
+    // takes the loaded event file's; with neither file giving them (and
+    // before any file), it's metres at full size.
+    public static class ModelScale
+    {
+        // Unity units per one of the file's length units (the unit times
+        // the header's scale), and per real metre (the header's scale).
+        public static float PerUnit { get; private set; } = 1f;
+        public static float PerMetre { get; private set; } = 1f;
+        // The unit's name as the file gives it ("m", "au", ...).
+        public static string Unit { get; private set; } = "m";
+
+        public static event Action Changed;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            PerUnit = PerMetre = 1f;
+            Unit = "m";
+            Changed = null;
+            model = events = default;
+            scaled.Clear();
+        }
+
+        // Where they come from: the model file, if its header gives a length
+        // unit or a scale; if not, the event file, if its header does; if
+        // neither, metres at full size.
+        private struct Source { public bool given; public float perUnit; public string unit; }
+        private static Source model, events;
+
+        // Called once a model file is read: `perUnit` is the scale the model
+        // is built at (Unity units per file unit), `unit` its length unit,
+        // `given` whether its header sets either. Also with given false
+        // when the model is cleared.
+        public static void FromModel(float perUnit, string unit, bool given)
+        {
+            model = new Source { given = given, perUnit = perUnit, unit = unit };
+            Resolve();
+        }
+
+        // Likewise once an event file is read (perUnit: Unity units per
+        // event-file unit).
+        public static void FromEvents(float perUnit, string unit, bool given)
+        {
+            events = new Source { given = given, perUnit = perUnit, unit = unit };
+            Resolve();
+        }
+
+        private static void Resolve()
+        {
+            if (model.given) Set(model.perUnit, model.unit);
+            else if (events.given) Set(events.perUnit, events.unit);
+            else Set(1f, "m");
+        }
+
+        private static void Set(float perUnit, string unit)
+        {
+            string name = string.IsNullOrWhiteSpace(unit) ? "m" : unit.Trim();
+            float perMetre = perUnit;
+            if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(name.ToLowerInvariant(), out double metres) && metres > 0)
+                perMetre = (float)(perUnit / metres);
+            if (!(perUnit > 0f) || float.IsInfinity(perUnit)) return;
+            if (perUnit == PerUnit && perMetre == PerMetre && name == Unit) return;
+            PerUnit = perUnit;
+            PerMetre = perMetre;
+            Unit = name;
+            Rescale();
+            Changed?.Invoke();
+        }
+
+        // ---- Objects sized in real metres (the figures) ----
+        // Each keeps the place and size it was given, both scaled by
+        // PerMetre about the model's origin (its parent's origin).
+        private struct Original { public Vector3 position, scale; }
+        private static readonly Dictionary<Transform, Original> scaled = new Dictionary<Transform, Original>();
+
+        public static void ScaleInMetres(Transform t)
+        {
+            if (t == null || scaled.ContainsKey(t)) return;
+            scaled[t] = new Original { position = t.localPosition, scale = t.localScale };
+            Apply(t, scaled[t]);
+        }
+
+        private static void Rescale()
+        {
+            var gone = new List<Transform>();
+            foreach (var kv in scaled)
+            {
+                if (kv.Key == null) gone.Add(kv.Key);
+                else Apply(kv.Key, kv.Value);
+            }
+            foreach (Transform t in gone) scaled.Remove(t);
+        }
+
+        private static void Apply(Transform t, Original o)
+        {
+            t.localPosition = o.position * PerMetre;
+            t.localScale = o.scale * PerMetre;
+        }
+
+        // A grid button's caption: "Show 1m Grid" (metres and their
+        // multiples run on, as the buttons always had them), "Hide 5 au Grid".
+        public static string GridCaption(bool shown, int spacing)
+        {
+            string unit = Unit.Length <= 2 && Unit.EndsWith("m") ? Unit : " " + Unit;
+            return (shown ? "Hide " : "Show ") + spacing + unit + " Grid";
+        }
+    }
+}

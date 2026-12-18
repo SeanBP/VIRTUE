@@ -89,6 +89,8 @@ namespace VirtueCore.Events
             EventDataWrapper wrapper = JsonTree.ToObject<EventDataWrapper>(root);
             if (wrapper == null)
                 return wrapper;
+            if (wrapper.header != null)
+                wrapper.header.units_given = FileFormat.GivesUnits(root);
             UseTimeNames(wrapper);
             ReadSecondPass(json, wrapper, root);
             SpreadHeaderObjects(wrapper);

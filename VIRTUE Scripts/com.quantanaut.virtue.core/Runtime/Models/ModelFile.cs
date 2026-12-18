@@ -20,6 +20,8 @@ namespace VirtueCore.Models
             FileFormat.NormalizeModel(root);
 
             ComponentListWrapper wrapper = JsonUtility.FromJson<ComponentListWrapper>(MiniJson.Serialize(root));
+            if (wrapper?.header != null)
+                wrapper.header.units_given = FileFormat.GivesUnits(root);
             if (wrapper?.components != null)
             {
                 for (int i = 0; i < wrapper.components.Length; i++)

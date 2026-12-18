@@ -27,6 +27,10 @@ namespace VirtueCore.Events
         public string color_bar = "";
         public string length_unit = "mm";
         public float scale = 1.0f;
+        // Whether the file's header gives a length unit or a scale (set by
+        // EventFile.FromJson): a model file that gives neither is drawn
+        // alongside in the event file's (ModelScale).
+        [System.NonSerialized] public bool units_given;
         // Optional: model file (StreamingAssets/Models) to auto-load alongside
         // this event file. Ignored during a tour, which manages its own model
         // via the tour file's own header.model_file.
@@ -110,6 +114,9 @@ namespace VirtueCore.Events
         // to nothing at its edges; a block, hexahedron, cluster or jet an
         // unshaded shape adding its light to what is behind it.
         public bool glow = false;
+        // Optional, as on model components: a name tag shown over the object
+        // while it shows, following it (see EventNameTags).
+        public string name = "";
         // A colour that changes: in the [r, g, b, a] form any of the four can
         // be a formula of t (read by EventFile.FromJson). colorAt[k] is
         // channel k's formula, null where it is the number in color_rgba;

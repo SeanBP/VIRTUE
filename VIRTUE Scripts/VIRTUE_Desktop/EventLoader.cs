@@ -969,6 +969,8 @@ public class EventLoader : MonoBehaviour
         scale = eventDataWrapper.header.scale;
         string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
         units = EventHeaderMath.LengthUnitToScale(unit);
+        // A model file that gives no unit or scale takes this file's (ModelScale).
+        VirtueCore.Models.ModelScale.FromEvents(scale * units, eventDataWrapper.header.length_unit, eventDataWrapper.header.units_given);
         totScale = scale * units;
         trackerGeometry = eventDataWrapper.header.tracker_settings.tracker_boundary;
         trackSegmentLength = EventHeaderMath.SegmentTime(eventDataWrapper.header);
