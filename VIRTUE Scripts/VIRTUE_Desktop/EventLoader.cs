@@ -138,13 +138,13 @@ public class EventLoader : MonoBehaviour
 
     private void RestartClock()
     {
-        start_time = Time.time;
+        start_time = VirtueCore.Events.EventClock.PlayTime;
         clockStart = start_time;
         clockBase = 0f;
         clockSpeed = speed;
     }
 
-    private float EventClock() => clockBase + (Time.time - clockStart) * clockSpeed / LightSpeed;
+    private float EventClock() => clockBase + (VirtueCore.Events.EventClock.PlayTime - clockStart) * clockSpeed / LightSpeed;
     private List<string> fileNames = new List<string>();
     private List<string> displayNames = new List<string>();
     // Event files whose header has "hidden": true -- kept out of the
@@ -1148,7 +1148,7 @@ public class EventLoader : MonoBehaviour
             if (speed != clockSpeed)
             {
                 clockBase = EventClock();
-                clockStart = Time.time;
+                clockStart = VirtueCore.Events.EventClock.PlayTime;
                 clockSpeed = speed;
             }
 
@@ -1175,7 +1175,7 @@ public class EventLoader : MonoBehaviour
                     {
 
                         if ((activeCoroutines == 0) && (elapsedTime > timeBeforeCollision + timeAfterCollision) &&
-                            Time.time - start_time >= EventHeaderMath.MinLoopSeconds)
+                            VirtueCore.Events.EventClock.PlayTime - start_time >= EventHeaderMath.MinLoopSeconds)
                         {
                             // Round to the same event (a one-event file): start
                             // it again in place, without the clear that takes

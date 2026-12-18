@@ -79,6 +79,7 @@ namespace VirtueCore.Events
                 return;
             }
             block ??= new MaterialPropertyBlock();
+            target.GetPropertyBlock(block);   // (keeping what else it holds: a glow's size, GlowGrowth)
             block.SetColor("_Color", c);
             target.SetPropertyBlock(block);
         }

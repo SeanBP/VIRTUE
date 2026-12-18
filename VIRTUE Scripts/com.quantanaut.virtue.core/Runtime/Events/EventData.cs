@@ -122,6 +122,12 @@ namespace VirtueCore.Events
         // channel k's formula, null where it is the number in color_rgba;
         // colorAt itself is null when none changes.
         [System.NonSerialized] public System.Func<double, double>[] colorAt;
+        // Other fields given as formulas of t (FileFormat.FormulaFields), by
+        // their file name ("position", "size", ...): one entry per number,
+        // null where it's a number. Angles' already give radians (rotation
+        // degrees). The fields themselves hold the values at the start. Null
+        // when there are none. See FormulaValues.
+        [System.NonSerialized] public System.Collections.Generic.Dictionary<string, System.Func<double, double>[]> formulas;
     }
 
     [System.Serializable]

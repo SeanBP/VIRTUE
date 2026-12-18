@@ -104,6 +104,9 @@ namespace VirtueCore.Events
             bool hasColorLists = json.IndexOf("\"color\":[", StringComparison.Ordinal) >= 0 ||
                               json.IndexOf("\"color\": [", StringComparison.Ordinal) >= 0;
             bool hasLines = json.IndexOf("\"lines\"", StringComparison.Ordinal) >= 0;
+            // (fields given as formulas: FileFormat noticed them)
+            bool hasFormulas = FileFormat.HadFormulas;
+            hasPaths |= hasFormulas;   // (read with the paths)
             if (!hasHexahedrons && !hasPaths && !hasColorLists && !hasLines)
                 return;
 
@@ -135,6 +138,12 @@ namespace VirtueCore.Events
                         (tr, path) => tr.path = path);
                 }
                 ReadLineEnds(rawHeader, wrapper.header?.lines, c, "header line");
+                // (after the paths: a formula's value at the start needs its time)
+                if (hasFormulas && wrapper.header != null)
+                {
+                    ReadFormulas(rawHeader, "particles", wrapper.header.particles, c, "header particle");
+                    ReadFormulas(rawHeader, HeaderObjects(wrapper.header), c, "header ");
+                }
                 if (hasColorLists && wrapper.header != null)
                 {
                     ReadColorFormulas(rawHeader, "particles", wrapper.header.particles, c, "header particle");
@@ -164,6 +173,11 @@ namespace VirtueCore.Events
                             evt.TryGetValue("tracks", out object tv) && tv is List<object> tracks)
                             ReadPaths(tracks, wrapper.events[i].tracks, c, "event " + i + ", track",
                                 (tr, path) => tr.path = path);
+                        if (hasFormulas)
+                        {
+                            ReadFormulas(evt, "particles", wrapper.events[i].particles, c, "event " + i + ", particle");
+                            ReadFormulas(evt, wrapper.events[i], c, "event " + i + ", ");
+                        }
                     }
                 }
             }
@@ -243,6 +257,110 @@ namespace VirtueCore.Events
                 if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj) || !obj.ContainsKey("color_formula"))
                     continue;
                 parsed[j].colorAt = EventPath.ColorChannels(obj, c, label + " " + j);
+            }
+        }
+
+        // Fields given as formulas of t (see EventObject.formulas): every list
+        // but particles of an event (or the header), then one list.
+        private static void ReadFormulas(Dictionary<string, object> owner, EventData parsed, double c, string label)
+        {
+            if (parsed == null) return;
+            ReadFormulas(owner, "hits", parsed.hits, c, label + "hit");
+            ReadFormulas(owner, "clusters", parsed.clusters, c, label + "cluster");
+            ReadFormulas(owner, "tracks", parsed.tracks, c, label + "track");
+            ReadFormulas(owner, "jets", parsed.jets, c, label + "jet");
+            ReadFormulas(owner, "blocks", parsed.blocks, c, label + "block");
+            ReadFormulas(owner, "hexahedrons", parsed.hexahedrons, c, label + "hexahedron");
+            ReadFormulas(owner, "lines", parsed.lines, c, label + "line");
+        }
+
+        private static void ReadFormulas<T>(Dictionary<string, object> owner, string key, List<T> parsed, double c, string label)
+            where T : EventObject
+        {
+            if (parsed == null || owner == null || !owner.TryGetValue(key, out object v) || !(v is List<object> raw)) return;
+            int count = Math.Min(raw.Count, parsed.Count);
+            for (int j = 0; j < count; j++)
+            {
+                if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj) ||
+                    !obj.TryGetValue("formulas", out object fv) || !(fv is Dictionary<string, object> fields))
+                    continue;
+                double rad = obj.TryGetValue("formula_angles", out object r) && r is double rd ? rd : 1.0;
+                var formulas = new Dictionary<string, Func<double, double>[]>();
+                foreach (var kv in fields)
+                {
+                    // An angle's formula gives the file's angle unit: radians
+                    // here, rotation in degrees.
+                    double scale = kv.Key == "angles" || kv.Key == "R" ? rad
+                                 : kv.Key == "rotation" ? rad * 180.0 / Math.PI : 1.0;
+                    formulas[kv.Key] = EventPath.Formulas(obj, kv.Key, kv.Value as List<object>, scale, c, label + " " + j);
+                }
+                T o = parsed[j];
+                o.formulas = formulas;
+                StartValues(o, StartOf(o));
+            }
+        }
+
+        // When an object starts showing (where its formulas are first read).
+        private static double StartOf(EventObject o)
+        {
+            switch (o)
+            {
+                case Particle p: return p.path != null ? p.path.Start : p.time != null && p.time.Length > 0 ? p.time[0] : 0.0;
+                case Tracks tr: return tr.path != null ? tr.path.Start : tr.duration_ns != null && tr.duration_ns.Length > 0 ? tr.duration_ns[0] : 0.0;
+                case Lines l: return l.startPath != null ? l.startPath.Start : Finite(l.time_ns);
+                case Hits h: return Finite(h.time_ns);
+                case Clusters cl: return Finite(cl.time_ns);
+                case Jets jt: return Finite(jt.time_ns);
+                case Blocks b: return Finite(b.time_ns);
+                case Hexahedrons hx: return Finite(hx.time_ns);
+                default: return 0.0;
+            }
+        }
+
+        private static double Finite(float t) => float.IsNaN(t) || Math.Abs(t) > 1e20f ? 0.0 : t;
+
+        // Each field with a formula gets its value at the start, so the object
+        // is built (and its look and name tag sized) as it first shows.
+        private static void StartValues(EventObject o, double t)
+        {
+            float One(string key, float value) => FormulaValues.At(o, key, value, t);
+            float[] Many(string key, float[] values) =>
+                values == null ? null : (float[])FormulaValues.At(o, key, values, t, new float[values.Length]).Clone();
+            switch (o)
+            {
+                case Particle p:
+                    p.size = One("size", p.size);
+                    break;
+                case Hits h:
+                    h.position = Many("position", h.position);
+                    h.size = One("size", h.size);
+                    break;
+                case Blocks b:
+                    b.position = Many("position", b.position);
+                    b.size = Many("size", b.size);
+                    b.euler_angles_deg = Many("rotation", b.euler_angles_deg);
+                    break;
+                case Hexahedrons hx:
+                    hx.position = Many("position", hx.position);
+                    hx.euler_angles_deg = Many("rotation", hx.euler_angles_deg);
+                    break;
+                case Clusters cl:
+                    cl.position = Many("position", cl.position);
+                    cl.length = One("length", cl.length);
+                    cl.granularity = One("granularity", cl.granularity);
+                    break;
+                case Jets jt:
+                    jt.vertex = Many("position", jt.vertex);
+                    jt.length = One("length", jt.length);
+                    jt.angle_rad = Many("angles", jt.angle_rad);
+                    jt.R_rad = One("R", jt.R_rad);
+                    break;
+                case Tracks tr:
+                    tr.width = One("width", tr.width);
+                    break;
+                case Lines l:
+                    l.thickness = One("thickness", l.thickness);
+                    break;
             }
         }
 

@@ -211,6 +211,7 @@ namespace VirtueCore.Shared
         {
             Dictionary<string, object> header = Header(root);
             RequireVersion(header);
+            HadFormulas = false;
             Reject(header, "header", "length_unit", "time_unit", "energy_unit", "tracker_settings",
                 "time_before", "time_after", "speed", "show_time", "experiment");
             double rad = ReadUnits(header, "header", true, true);
@@ -287,6 +288,7 @@ namespace VirtueCore.Shared
                 if (OldObjectFields.Contains(key))
                     Reject(obj, where, key);
 
+            ReadFormulaFields(obj, type, where, rad);
             ReadColor(obj, where, true);
             Angles(obj, "angles", "angle_rad", rad, false, where);
             Angles(obj, "R", "R_rad", rad, false, where);
@@ -339,6 +341,57 @@ namespace VirtueCore.Shared
                         throw new FormatException(where + ": \"time\" must be a time or [start, end]");
                     break;
             }
+        }
+
+        // The fields of each event object that may be formulas of t, as a
+        // colour may (besides "color", and the paths).
+        public static readonly Dictionary<string, string[]> FormulaFields = new Dictionary<string, string[]>
+        {
+            { "hits", new[] { "position", "size" } },
+            { "particles", new[] { "size" } },
+            { "blocks", new[] { "position", "size", "rotation" } },
+            { "hexahedrons", new[] { "position", "rotation" } },
+            { "clusters", new[] { "position", "length", "granularity" } },
+            { "jets", new[] { "position", "length", "angles", "R" } },
+            { "tracks", new[] { "width" } },
+            { "lines", new[] { "thickness" } },
+        };
+
+        // Set while normalizing a file that has a field given as a formula,
+        // so the reader knows to compile them.
+        [ThreadStatic] public static bool HadFormulas;
+
+        // A field given as a formula of t (or a list holding some): the file's
+        // value goes on, by the field's file name, in the object's "formulas"
+        // for EventFile to compile, and the field itself gets 1 in each
+        // formula's place, until EventFile puts its value at the start there.
+        // An angle's formula gives the file's angle unit: "formula_angles"
+        // keeps radians per unit.
+        private static void ReadFormulaFields(Dictionary<string, object> obj, string type, string where, double rad)
+        {
+            if (!FormulaFields.TryGetValue(type, out string[] fields)) return;
+            Dictionary<string, object> formulas = null;
+            foreach (string key in fields)
+            {
+                if (!obj.TryGetValue(key, out object v)) continue;
+                if (v is string)
+                {
+                    (formulas ??= new Dictionary<string, object>())[key] = new List<object> { v };
+                    obj[key] = 1.0;
+                }
+                else if (v is List<object> list && list.Exists(x => x is string))
+                {
+                    foreach (object x in list)
+                        if (!(x is string) && !(x is double))
+                            throw new FormatException(where + ": \"" + key + "\" values must be numbers or formulas of t");
+                    (formulas ??= new Dictionary<string, object>())[key] = list;
+                    obj[key] = list.ConvertAll(x => x is double ? x : (object)1.0);
+                }
+            }
+            if (formulas == null) return;
+            obj["formulas"] = formulas;
+            obj["formula_angles"] = rad;
+            HadFormulas = true;
         }
 
         // A line's two ends are each a point [x, y, z] or a path {"x", "y",

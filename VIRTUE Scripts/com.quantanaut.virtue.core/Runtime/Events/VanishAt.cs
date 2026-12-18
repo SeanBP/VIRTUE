@@ -8,6 +8,31 @@ namespace VirtueCore.Events
     public static class EventClock
     {
         public static float Now = float.NegativeInfinity;
+
+        // Real time for an event's clock to run on: Time.time, except that a
+        // long frame (loading, a hitch) counts for at most MaxStep. The
+        // playback slows through it rather than jumping on: a jump there
+        // left the glow particles' worked-out times behind, and they stood
+        // still until new ones were ready.
+        public const float MaxStep = 0.1f;
+        private static float playTime, lastTime;
+        private static int playFrame = -1;
+
+        public static float PlayTime
+        {
+            get
+            {
+                int frame = Time.frameCount;
+                if (frame != playFrame)
+                {
+                    int frames = playFrame < 0 ? 0 : frame - playFrame;
+                    playTime += Mathf.Min(Time.time - lastTime, frames * MaxStep);
+                    lastTime = Time.time;
+                    playFrame = frame;
+                }
+                return playTime;
+            }
+        }
     }
 
     // On a hit, cluster, jet, block or hexahedron given "time": [start, end]:

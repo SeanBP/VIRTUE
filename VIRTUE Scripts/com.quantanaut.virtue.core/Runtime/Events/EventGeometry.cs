@@ -84,8 +84,124 @@ namespace VirtueCore.Events
             renderer.enabled = false;
             VanishAt.Add(go, hit.time_end);
             ChangingColor.Add(go, ColorFormula.For(hit, rgba), hit.time_ns, hit.time_end);
+            HitShape(go, hit, totScale, true);
             EventNameTag.Add(go, hit, rgba, hit.time_ns, hit.time_end);
             return go;
+        }
+
+        // ---- Fields given as formulas of t (EventObject.formulas): the
+        // object's place and shape worked out again each frame it shows
+        // (ChangingShape), the same way it was built.
+
+        private static Vector3 Place(float[] p, float totScale) =>
+            new Vector3(-p[0] * totScale, p[1] * totScale, p[2] * totScale);   // file -> Unity: x mirrored
+
+        private static Vector3 Euler(float[] r) => new Vector3(r[0], -r[1], r[2]);
+
+        private static void HitShape(GameObject go, Hits hit, float totScale, bool glow)
+        {
+            if (!FormulaValues.Any(hit)) return;
+            Transform tr = go.transform;
+            Renderer renderer = go.GetComponent<Renderer>();
+            float[] buffer = new float[3];
+            ChangingShape.Add(go, t =>
+            {
+                tr.localPosition = Place(FormulaValues.At(hit, "position", hit.position, t, buffer), totScale);
+                float size = FormulaValues.At(hit, "size", hit.size, t);
+                if (glow) GlowGrowth.Set(renderer, hit.size != 0f ? size / hit.size : 0f);
+                else tr.localScale = Vector3.one * (size * totScale);
+            }, hit.time_ns, hit.time_end);
+        }
+
+        private static void BlockShape(GameObject go, Blocks block, float totScale)
+        {
+            if (!FormulaValues.Any(block)) return;
+            Transform tr = go.transform;
+            float[] p = new float[3], s = new float[3], r = new float[3];
+            ChangingShape.Add(go, t =>
+            {
+                tr.localPosition = Place(FormulaValues.At(block, "position", block.position, t, p), totScale);
+                float[] size = FormulaValues.At(block, "size", block.size, t, s);
+                tr.localScale = new Vector3(size[0] * totScale, size[1] * totScale, size[2] * totScale);
+                tr.localEulerAngles = Euler(FormulaValues.At(block, "rotation", block.euler_angles_deg, t, r));
+            }, block.time_ns, block.time_end);
+        }
+
+        private static void HexahedronShape(GameObject go, Hexahedrons hex, float totScale)
+        {
+            if (!FormulaValues.Any(hex)) return;
+            Transform tr = go.transform;
+            float[] p = new float[3], r = new float[3];
+            ChangingShape.Add(go, t =>
+            {
+                tr.localPosition = Place(FormulaValues.At(hex, "position", hex.position, t, p), totScale);
+                tr.localEulerAngles = Euler(FormulaValues.At(hex, "rotation", hex.euler_angles_deg, t, r));
+            }, hex.time_ns, hex.time_end);
+        }
+
+        // A cluster: a bar from its position straight away from the origin,
+        // length long and granularity across.
+        private static void PlaceCluster(Transform tr, float[] position, float length, float granularity, float totScale)
+        {
+            Vector3 at = Place(position, totScale);
+            Vector3 direction = at.sqrMagnitude > 0f ? at.normalized : Vector3.forward;
+            tr.localPosition = at + direction * (length * totScale / 2f);
+            tr.localScale = new Vector3(granularity * totScale, granularity * totScale, length * totScale);
+            tr.localRotation = Quaternion.LookRotation(direction);
+        }
+
+        private static void ClusterShape(GameObject go, Clusters cluster, float totScale)
+        {
+            if (!FormulaValues.Any(cluster)) return;
+            Transform tr = go.transform;
+            float[] p = new float[3];
+            ChangingShape.Add(go, t => PlaceCluster(tr,
+                FormulaValues.At(cluster, "position", cluster.position, t, p),
+                FormulaValues.At(cluster, "length", cluster.length, t),
+                FormulaValues.At(cluster, "granularity", cluster.granularity, t), totScale),
+                cluster.time_ns, cluster.time_end);
+        }
+
+        // A jet's direction from its angles [theta, phi] (radians).
+        private static Vector3 JetDirection(float[] angles) => new Vector3(
+            -Mathf.Sin(angles[0]) * Mathf.Cos(angles[1]),
+            Mathf.Sin(angles[0]) * Mathf.Sin(angles[1]),
+            Mathf.Cos(angles[0])).normalized;
+
+        // A jet whose length or opening changes is a cone 1 across and 1 long,
+        // scaled to them each frame.
+        private static bool JetChanges(Jets jet) =>
+            FormulaValues.Has(jet, "length") || FormulaValues.Has(jet, "R");
+
+        private static void JetShape(GameObject go, Jets jet, float totScale)
+        {
+            if (!FormulaValues.Any(jet)) return;
+            Transform tr = go.transform;
+            float[] p = new float[3], a = new float[2];
+            bool scaled = JetChanges(jet);
+            ChangingShape.Add(go, t =>
+            {
+                tr.localPosition = Place(FormulaValues.At(jet, "position", jet.vertex, t, p), totScale);
+                tr.localRotation = Quaternion.LookRotation(JetDirection(FormulaValues.At(jet, "angles", jet.angle_rad, t, a)))
+                                   * Quaternion.Euler(90, 0, 0);
+                if (!scaled) return;
+                float length = FormulaValues.At(jet, "length", jet.length, t) * totScale;
+                float radius = length * Mathf.Tan(FormulaValues.At(jet, "R", jet.R_rad, t) / 2f);
+                tr.localScale = new Vector3(radius, length, radius);
+            }, jet.time_ns, jet.time_end);
+        }
+
+        // A track's or line's width that changes: each of its segments'.
+        private static Func<double, float> segmentWidth;
+
+        private static Func<double, float> WidthOf(EventObject o, string key, float fixedWidth, float units, float scale)
+        {
+            if (!FormulaValues.Has(o, key)) return null;
+            return t =>
+            {
+                float w = FormulaValues.At(o, key, fixedWidth, t);
+                return w >= 0f ? w * units * scale : DefaultTrackWidth;
+            };
         }
 
         public static Mesh CreateConeMesh(float radius, float height)
@@ -218,6 +334,7 @@ namespace VirtueCore.Events
                 SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
+                HitShape(hitObject, JsonHitObject, totScale, false);
                 EventNameTag.Add(hitObject, JsonHitObject, JsonHitObject.color_rgba, JsonHitObject.time_ns, JsonHitObject.time_end);
                 eventHitObjects[j] = hitObject;
             }
@@ -249,6 +366,7 @@ namespace VirtueCore.Events
                 SetLook(eventBlockObjects[j].GetComponent<MeshRenderer>(), JsonBlockObject, JsonBlockObject.color_rgba, makeMaterial, RenderOrder.EventKind.Block, j);
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
                 ChangingColor.Add(eventBlockObjects[j], ColorFormula.For(JsonBlockObject, JsonBlockObject.color_rgba), JsonBlockObject.time_ns, JsonBlockObject.time_end);
+                BlockShape(eventBlockObjects[j], JsonBlockObject, totScale);
                 EventNameTag.Add(eventBlockObjects[j], JsonBlockObject, JsonBlockObject.color_rgba, JsonBlockObject.time_ns, JsonBlockObject.time_end);
             }
             return (eventBlockObjects, blockTimeData);
@@ -330,6 +448,7 @@ namespace VirtueCore.Events
 
                 VanishAt.Add(hexahedron, data.time_end);
                 ChangingColor.Add(hexahedron, ColorFormula.For(data, data.color_rgba), data.time_ns, data.time_end);
+                HexahedronShape(hexahedron, data, totScale);
                 EventNameTag.Add(hexahedron, data, data.color_rgba, data.time_ns, data.time_end);
                 objects[j] = hexahedron;
             }
@@ -378,6 +497,7 @@ namespace VirtueCore.Events
                 SetLook(eventClusterObjects[j].GetComponent<MeshRenderer>(), JsonClusterObject, JsonClusterObject.color_rgba, makeMaterial, RenderOrder.EventKind.Cluster, j);
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
                 ChangingColor.Add(eventClusterObjects[j], ColorFormula.For(JsonClusterObject, JsonClusterObject.color_rgba), JsonClusterObject.time_ns, JsonClusterObject.time_end);
+                ClusterShape(eventClusterObjects[j], JsonClusterObject, totScale);
                 EventNameTag.Add(eventClusterObjects[j], JsonClusterObject, JsonClusterObject.color_rgba, JsonClusterObject.time_ns, JsonClusterObject.time_end);
             }
             return (eventClusterObjects, clusterTimeData);
@@ -411,7 +531,7 @@ namespace VirtueCore.Events
                 ).normalized;
 
                 eventJetObjects[j] = new GameObject();
-                Mesh coneMesh = CreateConeMesh(radius, length);
+                Mesh coneMesh = JetChanges(JsonJetObject) ? CreateConeMesh(1f, 1f) : CreateConeMesh(radius, length);
                 MeshFilter meshFilter = eventJetObjects[j].AddComponent<MeshFilter>();
                 meshFilter.mesh = coneMesh;
 
@@ -425,6 +545,7 @@ namespace VirtueCore.Events
                 eventJetObjects[j].GetComponent<Renderer>().enabled = false;
                 VanishAt.Add(eventJetObjects[j], JsonJetObject.time_end);
                 ChangingColor.Add(eventJetObjects[j], ColorFormula.For(JsonJetObject, JsonJetObject.color_rgba), JsonJetObject.time_ns, JsonJetObject.time_end);
+                JetShape(eventJetObjects[j], JsonJetObject, totScale);
                 EventNameTag.Add(eventJetObjects[j], JsonJetObject, JsonJetObject.color_rgba, JsonJetObject.time_ns, JsonJetObject.time_end);
             }
 
@@ -565,6 +686,7 @@ namespace VirtueCore.Events
                 segmentColor = ColorFormula.For(track, track.color_rgba);
                 segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
                 segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
+                segmentWidth = WidthOf(track, "width", track.width, units, scale);
                 int firstSegment = eventTracks.Count;
 
                 if (track.path != null)
@@ -611,6 +733,7 @@ namespace VirtueCore.Events
 
             segmentGlow = false;
             segmentColor = null;
+            segmentWidth = null;
             return (eventTracks, eventTrackTimes);
         }
 
@@ -655,6 +778,7 @@ namespace VirtueCore.Events
             segmentColor = ColorFormula.For(line, c);
             segmentStart = line.startPath != null ? (float)line.startPath.Start : line.time_ns;
             segmentEnd = line.startPath != null ? (float)line.startPath.End : line.time_end;
+            segmentWidth = WidthOf(line, "thickness", line.thickness, units, scale);
             try
             {
                 return MakeSegment(Vector3.zero, Vector3.zero,
@@ -666,6 +790,7 @@ namespace VirtueCore.Events
             {
                 segmentGlow = false;
                 segmentColor = null;
+                segmentWidth = null;
             }
         }
 
@@ -686,6 +811,11 @@ namespace VirtueCore.Events
             lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) && !segmentGlow ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
             segment.GetComponent<Renderer>().enabled = false;
             ChangingColor.Add(segment, segmentColor, segmentStart, segmentEnd);
+            if (segmentWidth != null)
+            {
+                Func<double, float> width = segmentWidth;
+                ChangingShape.Add(segment, t => lineRenderer.startWidth = lineRenderer.endWidth = width(t), segmentStart, segmentEnd);
+            }
             return segment;
         }
 

@@ -45,6 +45,7 @@ namespace VirtueCore.Events
             public int look;
             public float[] color;                  // with colorAt: the channels without a formula
             public Func<double, double>[] colorAt; // null = its look's colour
+            public Func<double, double> grows;     // size as a multiple of its look's; null = the look's
         }
 
         // One list's glow particles, in file order, and the batch drawing
@@ -79,6 +80,8 @@ namespace VirtueCore.Events
             public readonly List<Renderer> renderers = new List<Renderer>();
             public int used;      // spheres placed this frame
             public int shown;     // spheres left enabled last frame
+            public bool grows;    // some of its spheres change size (see Item.grows)
+            public Vector3 scale; // a sphere's own scale, while it doesn't
         }
 
         // A line joining two moving ends.
@@ -88,6 +91,7 @@ namespace VirtueCore.Events
             public int index;
             public LineRenderer renderer;   // made when it first shows
             public ChangingColor color;     // its, if its colour changes
+            public ChangingShape shape;     // its, if its thickness changes
             public NameTagLabel tag;        // made when it first shows, if it has a name
             public float peak = -1f;        // its alpha formula's highest value (NameTagLabel.PeakAlpha)
         }
@@ -255,12 +259,14 @@ namespace VirtueCore.Events
                     m.renderer = go.GetComponent<LineRenderer>();
                     m.renderer.useWorldSpace = false;   // data space, under the root
                     m.color = go.GetComponent<ChangingColor>();
+                    m.shape = go.GetComponent<ChangingShape>();
                 }
                 Vector3 la = new Vector3(-a.x, a.y, a.z) * (units * scale);   // file -> Unity: x mirrored
                 Vector3 lb = new Vector3(-b.x, b.y, b.z) * (units * scale);
                 m.renderer.SetPosition(0, la);
                 m.renderer.SetPosition(1, lb);
                 if (m.color != null) m.color.Apply((float)t);
+                if (m.shape != null) m.shape.Apply((float)t);
                 if (!m.renderer.enabled) m.renderer.enabled = true;
                 if (!string.IsNullOrEmpty(m.line.name))
                 {
@@ -313,8 +319,25 @@ namespace VirtueCore.Events
             at = new GlowBatch.PlaceAt(item.at),
             colorAt = p.colorAt,
             size = p.size * units,
+            grows = GrowthOf(p),
             color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f }
         };
+
+        // A size that changes, as a multiple of its size at the start
+        // (Particle.size); null when it doesn't.
+        private static Func<double, double> GrowthOf(Particle p)
+        {
+            if (p.formulas == null || !p.formulas.TryGetValue("size", out Func<double, double>[] sizes) ||
+                sizes.Length == 0 || sizes[0] == null || !(p.size > 0f)) return null;
+            Func<double, double> f = sizes[0];
+            double baseSize = p.size;
+            return t =>
+            {
+                double g = f(t) / baseSize;
+                // (never 0: the glow shader reads that as a still sprite)
+                return g > 1e-6 ? Math.Min(g, 1e6) : 1e-6;
+            };
+        }
 
         private Item MakeItem(Particle p, string label)
         {
@@ -408,10 +431,14 @@ namespace VirtueCore.Events
                 color = new float[] { 1f, 1f, 1f, fades ? 0.5f : 1f };
                 key = p.size.ToString("R") + "|changing" + (fades ? ", fading" : "");
             }
-            if (lookIndex.TryGetValue(key, out int index)) return index;
-            looks.Add(new Look { size = p.size, color = color, makeMaterial = makeMaterial });
-            lookIndex[key] = looks.Count - 1;
-            return looks.Count - 1;
+            item.grows = GrowthOf(p);
+            if (!lookIndex.TryGetValue(key, out int index))
+            {
+                looks.Add(new Look { size = p.size, color = color, makeMaterial = makeMaterial });
+                index = lookIndex[key] = looks.Count - 1;
+            }
+            if (item.grows != null) looks[index].grows = true;
+            return index;
         }
 
         private Renderer Take(Look look)
@@ -430,6 +457,7 @@ namespace VirtueCore.Events
             sphere.name = "Event Particle";
             Renderer r = sphere.GetComponent<Renderer>();
             if (r != null) r.enabled = false;
+            if (look.pool.Count == 0) look.scale = sphere.transform.localScale;
             look.pool.Add(sphere);
             look.renderers.Add(r);
         }
@@ -561,10 +589,14 @@ namespace VirtueCore.Events
                 if (t > item.end) continue;
                 if (!item.at(t, out Vector3 world)) continue;
 
-                Renderer r = Take(looks[item.look]);
+                Look look = looks[item.look];
+                Renderer r = Take(look);
                 if (r == null) continue;
                 // (world is data space; the sphere lives in render space, see WorldOrigin)
                 r.transform.position = VirtueCore.Shared.WorldOrigin.ToRender(world * scale);
+                // (a look's spheres are shared: one that grew is set back for the next)
+                if (look.grows)
+                    r.transform.localScale = item.grows == null ? look.scale : look.scale * (float)item.grows(t);
                 if (item.colorAt != null) SetColor(r, item, t);
                 if (!r.enabled) r.enabled = true;
             }

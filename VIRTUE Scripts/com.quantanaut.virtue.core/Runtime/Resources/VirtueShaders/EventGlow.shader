@@ -16,6 +16,7 @@ Shader "Hidden/VIRTUE/EventGlow"
         _Length ("Second time - first", Float) = 1
         _Now ("Event time", Float) = 0
         _Color ("Tint (model glows fade with its alpha)", Color) = (1, 1, 1, 1)
+        _Grow ("Size, as a multiple of the mesh's (a hit whose size changes)", Float) = 1
     }
 
     SubShader
@@ -36,7 +37,7 @@ Shader "Hidden/VIRTUE/EventGlow"
             #pragma target 3.0
             #include "UnityCG.cginc"
 
-            float _Blend, _Length, _Now;
+            float _Blend, _Length, _Now, _Grow;
             float4 _Color;
 
             // Sprites smaller than this many pixels are drawn this size and
@@ -78,7 +79,10 @@ Shader "Hidden/VIRTUE/EventGlow"
                          + s * r * _Length * (r * v.v0 - s * v.v1);
                 float4 color = lerp(v.c0, v.c1, s) * _Color;
                 float alpha = saturate(color.a);
-                float size = v.info.x;
+                // (p.w: the size as a multiple of info.x, for a size that
+                // changes; 1 otherwise. A still sprite (ModelGeometry.GlowQuad)
+                // has no second time: its own size.)
+                float size = v.info.x * (v.p0.w > 0.0 && v.p1.w > 0.0 ? max(p.w, 0.0) : 1.0) * _Grow;
                 float3 view = UnityObjectToViewPos(p.xyz);
                 float w = mul(UNITY_MATRIX_P, float4(view, 1)).w;   // 1 in an orthographic view
 

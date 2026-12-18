@@ -29,6 +29,8 @@ namespace VirtueCore.Events
             public int[] byEnd = Array.Empty<int>();
             public ChangingColor[] changing = Array.Empty<ChangingColor>();   // colours that change, with their renderers' index
             public int[] changingIndex = Array.Empty<int>();
+            public ChangingShape[] shapes = Array.Empty<ChangingShape>();   // places and shapes that change, likewise
+            public int[] shapeIndex = Array.Empty<int>();
             public int reveal, hide;
             public float lastT = float.NegativeInfinity;
         }
@@ -86,11 +88,13 @@ namespace VirtueCore.Events
             var end = new List<float>();
             var changing = new List<ChangingColor>();
             var changingIndex = new List<int>();
-            Add(hits, hitTimes, renderers, start, end, changing, changingIndex);
-            Add(blocks, blockTimes, renderers, start, end, changing, changingIndex);
-            Add(clusters, clusterTimes, renderers, start, end, changing, changingIndex);
-            Add(jets, jetTimes, renderers, start, end, changing, changingIndex);
-            Add(tracks, trackTimes, renderers, start, end, changing, changingIndex);
+            var shapes = new List<ChangingShape>();
+            var shapeIndex = new List<int>();
+            Add(hits, hitTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
+            Add(blocks, blockTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
+            Add(clusters, clusterTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
+            Add(jets, jetTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
+            Add(tracks, trackTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
 
             var ev = new Ev
             {
@@ -98,7 +102,9 @@ namespace VirtueCore.Events
                 start = start.ToArray(),
                 end = end.ToArray(),
                 changing = changing.ToArray(),
-                changingIndex = changingIndex.ToArray()
+                changingIndex = changingIndex.ToArray(),
+                shapes = shapes.ToArray(),
+                shapeIndex = shapeIndex.ToArray()
             };
             ev.byStart = Order(ev.start, all: true);
             ev.byEnd = Order(ev.end, all: false);
@@ -112,7 +118,8 @@ namespace VirtueCore.Events
 
         private static void Add(IReadOnlyList<GameObject> objects, IReadOnlyList<float> times,
                                 List<Renderer> renderers, List<float> start, List<float> end,
-                                List<ChangingColor> changing, List<int> changingIndex)
+                                List<ChangingColor> changing, List<int> changingIndex,
+                                List<ChangingShape> shapes, List<int> shapeIndex)
         {
             if (objects == null || times == null) return;
             int n = Math.Min(objects.Count, times.Count);
@@ -124,6 +131,11 @@ namespace VirtueCore.Events
                 {
                     changing.Add(cc);
                     changingIndex.Add(renderers.Count);
+                }
+                if (go.TryGetComponent(out ChangingShape cs))
+                {
+                    shapes.Add(cs);
+                    shapeIndex.Add(renderers.Count);
                 }
                 renderers.Add(r);
                 start.Add(times[k]);
@@ -200,6 +212,12 @@ namespace VirtueCore.Events
             {
                 Renderer r = ev.renderers[ev.changingIndex[c]];
                 if (r != null && r.enabled && ev.changing[c] != null) ev.changing[c].Apply(t);
+            }
+            // Places and shapes that change: likewise.
+            for (int c = 0; c < ev.shapes.Length; c++)
+            {
+                Renderer r = ev.renderers[ev.shapeIndex[c]];
+                if (r != null && r.enabled && ev.shapes[c] != null) ev.shapes[c].Apply(t);
             }
         }
 

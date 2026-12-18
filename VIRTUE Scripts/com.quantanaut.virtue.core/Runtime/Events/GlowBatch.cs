@@ -41,6 +41,7 @@ namespace VirtueCore.Events
             public float size;                  // metres, before display scale
             public float[] color;               // rgba
             public Func<double, double>[] colorAt;   // per channel, null = color's; null = none change
+            public Func<double, double> grows;  // size as a multiple of `size`; null = it doesn't change
         }
 
         // Real time between worked-out positions, in seconds.
@@ -49,6 +50,9 @@ namespace VirtueCore.Events
         // then kept above the time it takes, so a frame never waits for one.
         private const double LongestStepWhenSlow = 1.5;
         private double workSeconds;   // how long the last key took, real time
+#if VIRTUE_DEV
+        private double fillPart, cornersPart;
+#endif
 
         // A colour, as four halves.
         [StructLayout(LayoutKind.Sequential)]
@@ -105,7 +109,7 @@ namespace VirtueCore.Events
         private bool started, moving;
         // The keys of the last jump, kept for the next one: it is usually to
         // the same place, the start of the event.
-        private readonly Key[] jump = new Key[4];
+        private readonly Key[] jump = new Key[JumpKeys];   // (and the one after, ready to go on to)
         private bool jumpKept;
         private Task<double> working;   // gives the curves' error within a step
         // (starting short: it grows while the curves stay close, and a step
@@ -193,6 +197,7 @@ namespace VirtueCore.Events
                 keys[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
                 jump[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
             }
+            jump[4] = new Key { places = new Vector4[n], colors = new Half4[n] };
             next = new Key { places = new Vector4[n], colors = new Half4[n] };
             ready = new Corner[4 * n];
             shown = new Corner[4 * n];
@@ -268,6 +273,14 @@ namespace VirtueCore.Events
         {
             double length = keys[2].time - keys[1].time;
             float f = length > 0.0 ? Mathf.Clamp01((float)((t - keys[1].time) / length)) : 0f;
+#if VIRTUE_DEV
+            if (Log && logFrames > 0)
+            {
+                logFrames--;
+                Debug.Log(string.Format("[GlowLog] frame {0} t={1:F4} now={2:F4} k1={3:F4} k2={4:F4} f={5:F3} slot={6} mesh={7} jumping={8}",
+                    Time.frameCount, t, eventTime, keys[1].time, keys[2].time, f, slot, current, jumping != null));
+            }
+#endif
             material.SetFloat("_Blend", slot == 1 ? f : 1f - f);
             material.SetFloat("_Length", (float)(slot == 1 ? length : -length));
             material.SetFloat("_Now", eventTime);
@@ -331,8 +344,11 @@ namespace VirtueCore.Events
             moving = step > 0.0;
             jumpFrom = t;
 #if VIRTUE_DEV
-            if (Log) Debug.Log(string.Format("[GlowLog] jump t={0:F4} step={1:F4} kept={2} keptSpan={3:F4} jumpSeconds={4:F3} rate={5:F4}",
-                t, step, jumpKept && t >= jump[1].time && t < jump[2].time, jump[2].time - jump[1].time, jumpSeconds, rate));
+            logFrames = 6;
+#endif
+#if VIRTUE_DEV
+            if (Log) Debug.Log(string.Format("[GlowLog] jump t={0:F4} step={1:F4} kept={2} keptSpan={3:F4} jumpSeconds={4:F3} rate={5:F4} fillSeconds={6:F3}",
+                t, step, jumpKept && t >= jump[1].time && t < jump[2].time, jump[2].time - jump[1].time, jumpSeconds, rate, fillSeconds));
 #endif
             // (kept keys closer together than the step are only more exact;
             // much further apart, they'd make a poor curve)
@@ -343,12 +359,21 @@ namespace VirtueCore.Events
                 return;
             }
 
-            // (as far apart as the keys while playing, at least: never closer
-            // than the time one takes to work out allows)
-            double length = Math.Max(step, rate * 1.6 * (workSeconds > 0.0 ? workSeconds : 0.25 * jumpSeconds));
-            double ahead = moving ? rate * 1.5 * jumpSeconds : 0.0;
+            // (as far apart as the keys while playing: never closer than the
+            // time one takes to work out allows, once that's known; before,
+            // the step itself -- a guess there made the first keys several
+            // times too far apart, and the first loop's gas swung about)
+            double length = workSeconds > 0.0 ? Math.Max(step, rate * 1.6 * workSeconds) : step;
+            // The first time the particles move, if four keys are quick to
+            // work out, they're worked out at once (this frame waits for them,
+            // just after loading): the particles move from the start rather
+            // than standing still while the keys are worked out behind.
+            bool atOnce = moving && !everMoved && fillSeconds > 0.0 && 4.0 * fillSeconds < AtOnceSeconds;
+            double ahead = moving && !atOnce ? rate * 1.5 * jumpSeconds : 0.0;
             keys[1].time = t + ahead;
+            var fillClock = System.Diagnostics.Stopwatch.StartNew();
             Fill(keys[1]);
+            fillSeconds = fillClock.Elapsed.TotalSeconds;
             for (int i = 0; i < 4; i++) if (i != 1) keys[i].CopyFrom(keys[1]);
             slot = 1;
             Corners(keys[1], keys[1], keys[1], shown);   // (not moving)
@@ -358,12 +383,20 @@ namespace VirtueCore.Events
             if (!moving) return;   // standing still, or the speed isn't known yet
 
             jumpKept = false;
-            for (int i = 0; i < 4; i++) jump[i].time = t + ahead + (i - 1) * length;
+            for (int i = 0; i < JumpKeys; i++) jump[i].time = t + ahead + (i - 1) * length;
             span = length;
+            if (atOnce)
+            {
+                jump[1].CopyFrom(keys[1]);
+                for (int i = 0; i < JumpKeys; i++) if (i != 1) Fill(jump[i]);
+                jumpKept = true;
+                UseJumpKeys(step);
+                return;
+            }
             jumping = Task.Run(() => InBackground(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                for (int i = 0; i < 4; i++) Fill(jump[i]);
+                for (int i = 0; i < JumpKeys; i++) Fill(jump[i]);
                 jumpSeconds = clock.Elapsed.TotalSeconds;
             }));
         }
@@ -384,8 +417,34 @@ namespace VirtueCore.Events
             Corners(keys[1], keys[2], keys[3], shown);
             Upload(shown, 1);
             moving = true;
-            StartWork(step);
+            everMoved = true;
+            // (the start keys wait a while: worked out now, alongside the
+            // first keys on, both come late and the particles wait)
+            lastRefresh = Time.realtimeSinceStartup;
+            // (the first key behind, before one has been timed: never
+            // shorter than the jump's key took, on half the cores, allows)
+            if (!(workSeconds > 0.0) && fillSeconds > 0.0)
+                realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * 2.0 * fillSeconds));
+            // The key after [3] comes with them, as if worked out behind: the
+            // first step on needn't wait for one (just after a jump, the
+            // frames are the busiest, and the particles stood still for a
+            // few of them as the loop came round).
+            next.CopyFrom(jump[4]);
+            Key c = keys[3], d = next;
+            Corners(keys[2], c, d, ready);
+            working = Task.FromResult(double.NaN);
         }
+
+        private const int JumpKeys = 5;
+
+        // Has moved at least once; how long a key took on this thread, all
+        // cores (the last jump's); how long the first move may hold a frame.
+        private bool everMoved;
+        private double fillSeconds;
+        // (worked out behind instead, the first move's keys come late: the
+        // speed isn't known yet, the clock runs past them, and a second jump
+        // follows -- a longer wait than this frame's)
+        private const double AtOnceSeconds = 0.6;
 
         private Task jumping;
         private double jumpSeconds = 0.5;   // (a guess, until one is timed)
@@ -415,11 +474,11 @@ namespace VirtueCore.Events
             lastRefresh = Time.realtimeSinceStartup;
             jumpKept = false;
             double s = span;
-            for (int i = 0; i < 4; i++) jump[i].time = loopStart + (i - 1) * s;
+            for (int i = 0; i < JumpKeys; i++) jump[i].time = loopStart + (i - 1) * s;
             refreshing = Task.Run(() => InBackground(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                for (int i = 0; i < 4; i++) Fill(jump[i]);
+                for (int i = 0; i < JumpKeys; i++) Fill(jump[i]);
                 jumpSeconds = clock.Elapsed.TotalSeconds;   // (the same work as a jump's: its time, as it is now)
             }));
         }
@@ -479,7 +538,13 @@ namespace VirtueCore.Events
                 InBackground(() =>
                 {
                     Fill(d);
+#if VIRTUE_DEV
+                    fillPart = clock.Elapsed.TotalSeconds;
+#endif
                     Corners(b, c, d, into);
+#if VIRTUE_DEV
+                    cornersPart = clock.Elapsed.TotalSeconds - fillPart;
+#endif
                     error = Error(a, b, c, d);
                 });
                 workSeconds = clock.Elapsed.TotalSeconds;
@@ -493,14 +558,17 @@ namespace VirtueCore.Events
             try
             {
                 double error = working.Result;   // (waits, if it isn't done)
-                // (the further off, the shorter at once)
-                if (error > 0.2) realStep = Math.Max(ShortestStep, realStep * Math.Max(0.25, Math.Min(0.6, 0.15 / error)));
+                // (the further off, the shorter at once; unknown, as it was:
+                // growing it there left the loop's start with keys far too
+                // far apart)
+                if (double.IsNaN(error)) { }
+                else if (error > 0.2) realStep = Math.Max(ShortestStep, realStep * Math.Max(0.25, Math.Min(0.6, 0.15 / error)));
                 else if (error < 0.05) realStep = Math.Min(LongestStep, 1.2 * realStep);
                 // (never shorter than the work, with room to spare)
                 realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
 #if VIRTUE_DEV
-                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4}",
-                    keys[3].time, span, error, realStep, workSeconds, rate));
+                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3}",
+                    keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart));
 #endif
             }
             catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
@@ -567,6 +635,7 @@ namespace VirtueCore.Events
         // VIRTUE_GLOW_LOG=1: logs each jump and each key's step and error.
         private static readonly bool Log = Environment.GetEnvironmentVariable("VIRTUE_GLOW_LOG") == "1";
         private int checks;
+        private int logFrames;   // frames still to log after a jump
 
         private void CheckBuffers()
         {
@@ -629,6 +698,15 @@ namespace VirtueCore.Events
             MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2 - 1)
         };
         private static readonly ParallelOptions AllCores = new ParallelOptions();
+
+        // (the pool's threads ready from the start: it adds them slowly, and
+        // the first keys behind waited for them)
+        static GlowBatch()
+        {
+            System.Threading.ThreadPool.GetMinThreads(out int workers, out int io);
+            int want = Environment.ProcessorCount + 2;
+            if (workers < want) System.Threading.ThreadPool.SetMinThreads(want, io);
+        }
 
         private void InChunks(Action<int, int> work)
         {
@@ -740,7 +818,10 @@ namespace VirtueCore.Events
                     w += (w - near) * (float)(Math.Abs(t - edge) / d);
             }
             else if (!item.at(t, out w)) return Nowhere;
-            return new Vector4(w.x * scale, w.y * scale, w.z * scale, 1f);
+            // (w: the size, as a multiple of item.size; the shader follows
+            // it along the same curve as the place)
+            float grown = item.grows == null ? 1f : (float)item.grows(Math.Min(Math.Max(t, item.start), item.end));
+            return new Vector4(w.x * scale, w.y * scale, w.z * scale, grown);
         }
 
         // How far the curve between keys b and c is from the true path at its
@@ -750,27 +831,43 @@ namespace VirtueCore.Events
         // inner edge of a disc -- would otherwise be left to cut corners: the
         // curves fall inside their circles, and the ring pulses.
         private int lastShowing;
+        private float[] measured;
 
         private double Error(Key a, Key b, Key c, Key d)
         {
             double middle = 0.5 * (b.time + c.time);
-            var errors = new List<double>();
             float length = (float)(c.time - b.time);
             int n = items.Length, every = Math.Max(1, lastShowing / 1500), showing = 0;
-            for (int i = 0; i < n; i++)
+            // (on the worker threads, as the keys are: one thread alone took
+            // a third of a key's time; every so many of all the particles,
+            // those showing measured)
+            if (measured == null || measured.Length != n) measured = new float[n];
+            float[] into = measured;
+            InChunks((i, end) =>
             {
-                Item item = items[i];
-                if (item.start > a.time || item.end < d.time || !(item.size > 0f)) continue;
-                if (showing++ % every != 0) continue;
-                Vector4 pb = b.places[i], pc = c.places[i];
-                if (pb.x > 1e20f || pc.x > 1e20f || !item.at(middle, out Vector3 w)) continue;
-                Vector4 curve = 0.5f * (pb + pc) + length / 8f * (Velocity(a, b, c, i) - Velocity(b, c, d, i));
-                Vector3 off = w * scale - new Vector3(curve.x, curve.y, curve.z);
-                errors.Add(off.magnitude / (item.size * scale));
-            }
+                int shown = 0;
+                for (; i < end; i++)
+                {
+                    into[i] = float.NaN;
+                    Item item = items[i];
+                    if (item.start > a.time || item.end < d.time || !(item.size > 0f)) continue;
+                    shown++;
+                    if (i % every != 0) continue;
+                    Vector4 pb = b.places[i], pc = c.places[i];
+                    if (pb.x > 1e20f || pc.x > 1e20f || !item.at(middle, out Vector3 w)) continue;
+                    Vector4 curve = 0.5f * (pb + pc) + length / 8f * (Velocity(a, b, c, i) - Velocity(b, c, d, i));
+                    Vector3 off = w * scale - new Vector3(curve.x, curve.y, curve.z);
+                    into[i] = off.magnitude / (item.size * Math.Max(pb.w, 1e-3f) * scale);
+                }
+                System.Threading.Interlocked.Add(ref showing, shown);
+            });
+            var errors = new List<double>();
+            for (int i = 0; i < n; i += every) if (!float.IsNaN(into[i])) errors.Add(into[i]);
             lastShowing = showing;
             errors.Sort();
-            return errors.Count > 0 ? errors[(errors.Count - 1) * 199 / 200] : 0.0;
+            // (none to measure -- every particle starting or ending within the
+            // keys, as at the end of a loop -- says nothing about the step)
+            return errors.Count > 0 ? errors[(errors.Count - 1) * 199 / 200] : double.NaN;
         }
     }
 }

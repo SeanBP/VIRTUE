@@ -14,6 +14,9 @@ namespace VirtueCore.Events
         {
             switch ((unit ?? "").Trim().ToLowerInvariant())
             {
+                // Nuclei and their collisions.
+                case "fm":
+                case "fermi": metres = 1e-15; return true;
                 case "um":
                 case "µm":
                 case "μm": metres = 1e-6; return true;
@@ -82,6 +85,8 @@ namespace VirtueCore.Events
         {
             switch ((unit ?? "").Trim())
             {
+                // The time light takes to cross a femtometre (nuclear collisions).
+                case "fm/c": nsPerUnit = 1e-15 / 299792458.0 * 1e9; return true;
                 case "fs": nsPerUnit = 1e-6; return true;
                 case "ps": nsPerUnit = 1e-3; return true;
                 case "":

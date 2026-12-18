@@ -162,6 +162,30 @@ namespace VirtueCore.Events
             return channels;
         }
 
+        // A field given as formulas of t (FileFormat keeps the file's list in
+        // the object's "formulas"), with the same names as its path's: one
+        // per number, null for a number; each value times scale.
+        public static Func<double, double>[] Formulas(Dictionary<string, object> obj, string field, List<object> list,
+            double scale, double c, string label)
+        {
+            if (list == null) return Array.Empty<Func<double, double>>();
+            var made = new Func<double, double>[list.Count];
+            Dictionary<string, double> constants = null;
+            for (int k = 0; k < list.Count; k++)
+            {
+                if (!(list[k] is string text)) continue;
+                constants ??= Constants(obj, c, label);
+                Func<double, double> f;
+                try { f = PathExpression.Compile(text, constants); }
+                catch (FormatException ex)
+                {
+                    throw new FormatException(label + ", " + field + (list.Count > 1 ? " " + k : "") + ": " + ex.Message);
+                }
+                made[k] = scale == 1.0 ? f : t => f(t) * scale;
+            }
+            return made;
+        }
+
         private static readonly string[] Axes = { "x", "y", "z" };
 
         // The names a formula can use besides t: c and the object's params.

@@ -213,7 +213,7 @@ namespace VirtueCore.Events
             }
 
             // Worth keeping: has a function (or power) in it.
-            private static bool Costly(Node node)
+            public static bool Costly(Node node)
             {
                 switch (node)
                 {
@@ -230,7 +230,7 @@ namespace VirtueCore.Events
                 return h ^ (h >> 29);
             }
 
-            private static ulong Hash(Node node)
+            public static ulong Hash(Node node)
             {
                 switch (node)
                 {
@@ -245,6 +245,51 @@ namespace VirtueCore.Events
                         foreach (Node a in m.Args) h = Mix(h, Hash(a));
                         return h;
                     default: throw new InvalidOperationException("unknown formula node");
+                }
+            }
+        }
+
+        // ---- Parts that many objects' formulas have in common ---------------
+        //
+        // Thousands of particles often share most of their formula -- the
+        // universe's expansion, a fade every one of them has -- and are all
+        // worked out at the same t, one after another. A costly part met in
+        // more than one formula is remembered with the t it was worked out
+        // for (each thread its own), and the next formula at that t uses it.
+        // Only parts met in many formulas are remembered: one shared by a
+        // handful saves little, and thousands of those make the remembered
+        // values too many to stay at hand. (The formulas a part is met in
+        // before then work it out each time.)
+        private static class Remembered
+        {
+            private const int Often = 16;
+            private static readonly object gate = new object();
+            private static readonly Dictionary<ulong, int> seen = new Dictionary<ulong, int>();
+            private static readonly Dictionary<ulong, int> slots = new Dictionary<ulong, int>();
+            public static volatile int Count;
+
+            // The part's slot, or -1 when it hasn't been met often enough.
+            public static int SlotFor(Node node)
+            {
+                if (!Shared.Costly(node)) return -1;
+                ulong hash = Shared.Hash(node);
+                lock (gate)
+                {
+                    if (slots.TryGetValue(hash, out int slot)) return slot;
+                    seen.TryGetValue(hash, out int times);
+                    if (++times < Often)
+                    {
+                        // (a file of particles each with its own formulas would
+                        // fill this for nothing: started over now and then)
+                        if (seen.Count > 1000000) seen.Clear();
+                        seen[hash] = times;
+                        return -1;
+                    }
+                    seen.Remove(hash);
+                    slot = slots.Count;
+                    slots[hash] = slot;
+                    Count = slots.Count;
+                    return slot;
                 }
             }
         }
@@ -267,23 +312,45 @@ namespace VirtueCore.Events
                 Sin = 26, Cos = 27,
                 // A part shared with the other formulas of a Group: keep the
                 // value just worked out, or use the one kept.
-                Keep = 28, UseKept = 29;
+                Keep = 28, UseKept = 29,
+                // A part other objects' formulas have too (see Remembered):
+                // its slot and how many entries to skip when its value at
+                // this t is known; then, after its steps, keep the value.
+                Recall = 30, Remember = 31;
 
             private readonly int[] code;
             private readonly double[] k;
-            private readonly double[] stack;
-            private readonly double[] kept;
+            // The stack, and the parts kept for the group's next formula, are
+            // each thread's own: glow particles are worked out on several
+            // threads, and two working out the same particle at once (the
+            // next key, and the loop's start kept ready) used to overwrite
+            // each other's values -- a particle flung somewhere for a step.
+            // (A group's formulas run one after the other on one thread.)
+            // All in one object, as reaching a thread's own field is slow.
+            private sealed class Scratch
+            {
+                public double[] stack = new double[64], kept = new double[64];
+                // the remembered parts, with the t each was worked out for
+                public double[] memoValue = Array.Empty<double>(), memoTime = Array.Empty<double>();
+            }
+            [ThreadStatic] private static Scratch scratch;
+            private readonly int stackSize, keptSize;
+            private readonly bool remembers;   // has Recall steps
 
             public Program(Node tree, Shared shared)
             {
-                kept = shared?.Values;
+                keptSize = shared != null ? shared.Values.Length : 0;
                 var c = new List<int>();
                 var ks = new List<double>();
                 int depth = 0, max = 0;
                 Emit(tree, shared, c, ks, ref depth, ref max);
                 code = c.ToArray();
                 k = ks.ToArray();
-                stack = new double[Math.Max(1, max)];
+                stackSize = Math.Max(1, max);
+                for (int i = 0; i < code.Length; i++)
+                    if (code[i] == Recall) { remembers = true; break; }
+                // (a step's argument could equal Recall too: then it only
+                // checks the remembered values' room, needlessly)
             }
 
             private static int K(List<double> ks, double v)
@@ -306,7 +373,20 @@ namespace VirtueCore.Events
                     max = Math.Max(max, ++depth);
                     return;
                 }
-                EmitSteps(node, shared, c, ks, ref depth, ref max);
+                int memo = Remembered.SlotFor(node);
+                if (memo >= 0)
+                {
+                    c.Add(Recall); c.Add(memo);
+                    int skipAt = c.Count;
+                    c.Add(0);
+                    // (nothing inside is kept for the group: it's skipped when
+                    // recalled, so the group's next use works it out instead)
+                    EmitSteps(node, null, c, ks, ref depth, ref max);
+                    c.Add(Remember); c.Add(memo);
+                    c[skipAt] = c.Count - 1 - skipAt;
+                }
+                else
+                    EmitSteps(node, shared, c, ks, ref depth, ref max);
                 if (slot >= 0) { c.Add(Keep); c.Add(slot); }
             }
 
@@ -420,7 +500,24 @@ namespace VirtueCore.Events
             public double Evaluate(double t)
             {
                 int[] c = code;
-                double[] s = stack;
+                Scratch own = scratch ??= new Scratch();
+                double[] s = own.stack;
+                if (s.Length < stackSize) own.stack = s = new double[stackSize];
+                double[] kept = own.kept;
+                if (kept.Length < keptSize) own.kept = kept = new double[keptSize];
+                double[] mv = own.memoValue, mt = own.memoTime;
+                if (remembers)
+                {
+                    int memos = Remembered.Count;
+                    if (mt.Length < memos)
+                    {
+                        int size = Math.Max(memos * 2, 64), had = mt.Length;
+                        Array.Resize(ref own.memoValue, size);
+                        Array.Resize(ref own.memoTime, size);
+                        mv = own.memoValue; mt = own.memoTime;
+                        for (int i = had; i < size; i++) mt[i] = double.NaN;   // (nothing remembered yet)
+                    }
+                }
                 int sp = -1;
                 for (int pc = 0; pc < c.Length; pc++)
                 {
@@ -450,6 +547,20 @@ namespace VirtueCore.Events
                         case PushLinSubK: { double a = k[c[++pc]]; s[++sp] = k[c[++pc]] * t - a; break; }
                         case Keep: kept[c[++pc]] = s[sp]; break;
                         case UseKept: s[++sp] = kept[c[++pc]]; break;
+                        case Recall:
+                        {
+                            int slot = c[++pc];
+                            int skip = c[++pc];
+                            if (mt[slot] == t) { s[++sp] = mv[slot]; pc += skip; }
+                            break;
+                        }
+                        case Remember:
+                        {
+                            int slot = c[++pc];
+                            mv[slot] = s[sp];
+                            mt[slot] = t;
+                            break;
+                        }
                         case Sin: s[sp] = Math.Sin(s[sp]); break;
                         case Cos: s[sp] = Math.Cos(s[sp]); break;
                         case Func1: s[sp] = Apply(c[++pc], s[sp]); break;
