@@ -24,6 +24,7 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>STAR:</b> real p+p collisions at 510 GeV, Run 22, via the BNL SDCC
 > <b>sPHENIX:</b> real data and one HIJING event, github.com/sPHENIX-Collaboration/sPHENIXDisplayEventCache
 > <b>ePIC:</b> Pythia 8 NC DIS at 18×275 GeV, abconv, npsim (dd4hep.web.cern.ch), EICrecon (github.com/eic/EICrecon)
+> <b>Au+Au collisions:</b> AMPT v1.51/v2.51 (string melting), Z.-W. Lin, C. M. Ko, B.-A. Li, B. Zhang and S. Pal, Phys. Rev. C 72 (2005) 064901; code at myweb.ecu.edu/linz/ampt
 ## Layout
 > OSM; STAR Note 121; BNL-222485; BNL-228299-2025; arXiv:2509.18558; arXiv:2606.22265; PAC 2009 MO6RFP025
 > <b>Beamline:</b> RHIC Design Manual; LHC Design Report; V. Ptitsyn, Yu. Shatunov, NIM A 398 (1997) 126; A. Luccio, F. Pilat, PAC 1997; EPAC 1998 TUP05F
@@ -105,6 +106,7 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>Milky Way:</b> simplified model; disc and bulge sizes and masses from J. Bland-Hawthorn and O. Gerhard, ARA&A 54 (2016) 529, M. Jurić et al., ApJ 673 (2008) 864, and M. Portail et al., MNRAS 465 (2017) 1621; bulge and bar shape from C. Wegg and O. Gerhard, MNRAS 435 (2013) 1874, and C. Wegg, O. Gerhard and M. Portail, MNRAS 450 (2015) 4050; rotation curve from A.-C. Eilers et al., ApJ 871 (2019) 120
 > <b>Milky Way + Andromeda:</b> simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9; rotation curves from A.-C. Eilers et al., ApJ 871 (2019) 120, and L. Chemin, C. Carignan and T. Foster, ApJ 705 (2009) 1395; Andromeda's stellar mass from A. Tamm et al., A&A 546 (2012) A4
 > <b>Cygnus X-1, Cygnus X-1 System:</b> simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
+> <b>Gravitational Wave:</b> simplified model of a black hole merger; masses, distance and peak strain of GW150914 from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 116 (2016) 061102; ring distortions amplified
 > <b>Rose Galaxy:</b> simplified simulation of the encounter, after P. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991)
 > <b>SN 2011fe:</b> simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
 # Biochemistry

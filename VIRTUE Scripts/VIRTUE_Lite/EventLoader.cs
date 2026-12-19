@@ -55,7 +55,13 @@ public class EventLoader : MonoBehaviour
     // While looping, an event's clock stops at its end (time after) and
     // holds there until the loop moves on (EventHeaderMath.MinLoopSeconds).
     private float LoopClock(float t) =>
-        looping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+        looping || TourLooping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+
+    // A tour scene with "loop": true replays its event while it shows
+    // (AnimateEvent); its "time_after", if given, replaces the file's.
+    private bool tourLoop = false;
+    private float tourAfter = float.NaN;
+    private bool TourLooping => tourLoop && inTour;
 
     // The energy scale labels, formatted once per event (Update reads them
     // every frame).
@@ -489,6 +495,8 @@ public class EventLoader : MonoBehaviour
     private IEnumerator ClearTourEventCoroutine()
     {
         yield return new WaitUntil(() => activeCoroutines == 0);
+        tourLoop = false;
+        tourAfter = float.NaN;
         StartClearHits();
         animateEventCoroutine = null;
     }
@@ -504,6 +512,8 @@ public class EventLoader : MonoBehaviour
         // Apply per-scene event settings
         timeBeforeCollision = settings.time_before;
         speed = settings.speed;
+        tourLoop = settings.loop && settings.index != -1;
+        tourAfter = settings.time_after;
 
         if (settings.index != -1)
         {
@@ -980,7 +990,7 @@ public class EventLoader : MonoBehaviour
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
         scale = eventDataWrapper.header.scale;
         string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
-        units = EventHeaderMath.LengthUnitToScale(unit);
+        units = EventHeaderMath.LengthUnitToScale(unit);
         // A model file that gives no unit or scale takes this file's (ModelScale).
         VirtueCore.Models.ModelScale.FromEvents(scale * units, eventDataWrapper.header.length_unit, eventDataWrapper.header.units_given);
         totScale = scale * units;
@@ -1152,7 +1162,7 @@ public class EventLoader : MonoBehaviour
                 speed = Mathf.Min(fileSpeed * speedScale, EventHeaderMath.MaxSpeed);
                 timeBeforeCollision = fileBefore;
             }
-            timeAfterCollision = fileAfter;
+            timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : fileAfter;
 
             // The speed changed (the slider moved): the clock carries on
             // from where it is at the new speed.
@@ -1198,6 +1208,14 @@ public class EventLoader : MonoBehaviour
                             elapsedTime = EventClock();
                             iEvt = nextEvt;
                         }
+                    }
+                    else if (TourLooping && elapsedTime > timeBeforeCollision + timeAfterCollision &&
+                             VirtueCore.Events.EventClock.PlayTime - start_time >= EventHeaderMath.MinLoopSeconds)
+                    {
+                        // A looping tour scene: the same event again, in place.
+                        RestartEventInPlace(iEvt);
+                        RestartClock();
+                        elapsedTime = EventClock();
                     }
 
                     if (activeCoroutines == 0)
