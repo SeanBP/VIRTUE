@@ -46,6 +46,7 @@ namespace VirtueCore.Events
 
         // Real time between worked-out positions, in seconds.
         private const double LongestStep = 0.25, ShortestStep = 0.016;
+        private const int EveryFrame = 256;
         // ... unless working out a key takes longer than that: the step is
         // then kept above the time it takes, so a frame never waits for one.
         private const double LongestStepWhenSlow = 1.5;
@@ -216,6 +217,17 @@ namespace VirtueCore.Events
             // not the long frames of loading, which the smoothed time still
             // remembers just after)
             double step = rate * Math.Max(realStep, 1.5 * Math.Min(Time.smoothDeltaTime, 0.05f));
+
+            // A few particles are simply worked out every frame, as spheres
+            // are: keys can't be closer than a frame or so, and a glow round
+            // a black hole circling faster than that would cut across its
+            // orbit and trail the hole.
+            if (items.Length <= EveryFrame)
+            {
+                if (!started || t != keys[1].time) Jump(t, 0.0);
+                ShowAt(t, eventTime);
+                return;
+            }
 
             if (jumping != null)
             {
