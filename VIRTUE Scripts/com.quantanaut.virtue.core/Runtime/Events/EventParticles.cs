@@ -479,6 +479,9 @@ namespace VirtueCore.Events
             var glowing = new List<GlowBatch.Item>();
             var tagged = new List<Tagged>();
             var clock = System.Diagnostics.Stopwatch.StartNew();
+#if VIRTUE_DEV
+            var whole = System.Diagnostics.Stopwatch.StartNew();
+#endif
             for (int j = 0; j < particles.Count; j++)
             {
                 Particle p = particles[j];
@@ -536,6 +539,11 @@ namespace VirtueCore.Events
                 }
             }
             progress?.Invoke(1f);
+#if VIRTUE_DEV
+            Debug.Log("[LoadLog] particles: " + particles.Count + " (" + glowing.Count + " glows) made in " +
+                whole.Elapsed.TotalSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " s (frames included); managed memory " +
+                (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
+#endif
         }
 
 #if VIRTUE_DEV

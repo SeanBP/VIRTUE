@@ -78,9 +78,14 @@ namespace VirtueCore.Shared
         // only for see-through event objects; solid ones all share
         // EventOpaqueSortingOrder and the depth buffer decides. The bands
         // start at 1, after the solid objects.
-        public enum EventKind { Block = 0, Cluster = 1, Jet = 2, Track = 3, Particle = 4, Hit = 5 }
+        //
+        // Lines (single segments, often a wireframe's edges) are the
+        // exception: they all share one value (index 0 of their band), so
+        // Unity sorts them back to front and a nearer edge draws over a
+        // farther one whatever their order in the file.
+        public enum EventKind { Block = 0, Cluster = 1, Jet = 2, Track = 3, Line = 4, Particle = 5, Hit = 6 }
 
-        public const int EventBandSize = 4000;   // 6 bands: 1 .. 24000, inside short.MaxValue
+        public const int EventBandSize = 4000;   // 7 bands: 1 .. 28000, below HandHeldSortingOrder
 
         public static int EventSortingOrder(EventKind kind, int index, bool opaque = false)
         {

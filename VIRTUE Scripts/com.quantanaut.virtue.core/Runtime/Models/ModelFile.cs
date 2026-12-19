@@ -25,7 +25,8 @@ namespace VirtueCore.Models
             if (wrapper?.components != null)
             {
                 for (int i = 0; i < wrapper.components.Length; i++)
-                    if (wrapper.components[i] != null) wrapper.components[i].listPosition = i;
+                    if (wrapper.components[i] != null)
+                        wrapper.components[i].listPosition = wrapper.components[i].list_position >= 0 ? wrapper.components[i].list_position : i;
             }
             if (wrapper?.components == null ||
                 !root.TryGetValue("components", out object componentsValue) ||

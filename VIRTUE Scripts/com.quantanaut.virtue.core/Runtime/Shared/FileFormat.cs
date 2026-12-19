@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using UnityEngine;
 
 namespace VirtueCore.Shared
 {
@@ -34,6 +35,7 @@ namespace VirtueCore.Shared
             { "from", "one path per object (a new object for each piece)" },
             { "index", "draw_order" },
             { "opacity", "the colour's alpha (in the [r, g, b, a] form any of them can be a formula of t)" },
+            { "shapes", "header.collections" }, { "shape", "collection" },
         };
 
         // ---------------------------------------------------------------- common
@@ -238,8 +240,15 @@ namespace VirtueCore.Shared
                     typeDefaults[kv.Key] = Section(defaults, kv.Key, "header.defaults");
                 }
             header.Remove("defaults");
+            foreach (var kv in typeDefaults)
+            {
+                if (kv.Value != null && kv.Value.ContainsKey("collection"))
+                    throw new FormatException("header.defaults." + kv.Key + ": \"collection\" can only be set on an object");
+                if (kv.Value != null) NoPathOffset(kv.Value, "header.defaults." + kv.Key);
+            }
+            Dictionary<string, object> collections = Collections(header);
 
-            NormalizeObjectLists(header, "header", typeDefaults, rad);
+            NormalizeObjectLists(header, "header", typeDefaults, rad, collections);
 
             if (root.TryGetValue("events", out object ev) && ev is List<object> events)
             {
@@ -252,13 +261,13 @@ namespace VirtueCore.Shared
                     if (evt.TryGetValue("info_text", out object info)) { data["info_text"] = info; evt.Remove("info_text"); }
                     if (evt.TryGetValue("energy_scale", out object es)) { data["energy_scale"] = es; evt.Remove("energy_scale"); }
                     if (data.Count > 0) evt["event_data"] = data;
-                    NormalizeObjectLists(evt, where, typeDefaults, rad);
+                    NormalizeObjectLists(evt, where, typeDefaults, rad, collections);
                 }
             }
         }
 
         private static void NormalizeObjectLists(Dictionary<string, object> owner, string where,
-            Dictionary<string, Dictionary<string, object>> defaults, double rad)
+            Dictionary<string, Dictionary<string, object>> defaults, double rad, Dictionary<string, object> collections)
         {
             foreach (string type in EventObjectTypes)
             {
@@ -267,9 +276,31 @@ namespace VirtueCore.Shared
                     throw new FormatException(where + ": \"" + type + "\" must be a list");
                 defaults.TryGetValue(type, out Dictionary<string, object> d);
                 string single = type == "hexahedrons" ? "hexahedron" : type.TrimEnd('s');
+                // (a list with no collection in it is normalized in place)
+                List<object> placed = null;
                 for (int j = 0; j < list.Count; j++)
-                    if (list[j] is Dictionary<string, object> obj)
-                        NormalizeEventObject(obj, type, where + ", " + single + " " + j, d, rad);
+                {
+                    if (!(list[j] is Dictionary<string, object> obj)) { placed?.Add(list[j]); continue; }
+                    string at = where + ", " + single + " " + j;
+                    Reject(obj, at, "shape");
+                    NoPathOffset(obj, at);
+                    if (!obj.ContainsKey("collection"))
+                    {
+                        NormalizeEventObject(obj, type, at, d, rad);
+                        placed?.Add(obj);
+                        continue;
+                    }
+                    if (placed == null) placed = list.GetRange(0, j);
+                    string name = CollectionName(obj, at);
+                    if (collections == null || !collections.ContainsKey(name))
+                        throw new FormatException(at + ": no collection named \"" + name + "\" in header.collections");
+                    foreach (Dictionary<string, object> member in Expand(obj, collections, at, rad, 0))
+                    {
+                        NormalizeEventObject(member, type, at + " (collection \"" + name + "\")", d, rad);
+                        placed.Add(member);
+                    }
+                }
+                if (placed != null) owner[type] = placed;
             }
         }
 
@@ -449,10 +480,9 @@ namespace VirtueCore.Shared
             Dictionary<string, object> defaults = Section(header, "defaults", "header");
             Dictionary<string, object> groupDefaults = defaults != null ? Section(defaults, "groups", "header.defaults") : null;
             header.Remove("defaults");
-            Dictionary<string, object> shapes = Section(header, "shapes", "header");
-            header.Remove("shapes");
+            Dictionary<string, object> collections = Collections(header);
 
-            // Only a component names its shape; its type comes from it or its shape.
+            // Only a component names its collection; its type comes from it or its collection.
             if (defaults != null)
                 foreach (var kv in defaults)
                     if (kv.Key != "groups" && kv.Value is Dictionary<string, object> d)
@@ -461,41 +491,57 @@ namespace VirtueCore.Shared
                 foreach (var kv in groupDefaults)
                     if (kv.Value is Dictionary<string, object> d)
                         NoShapeOrType(d, "header.defaults.groups." + kv.Key, true);
-            if (shapes != null)
-                foreach (var kv in shapes)
-                {
-                    if (!(kv.Value is Dictionary<string, object> d))
-                        throw new FormatException("header.shapes: \"" + kv.Key + "\" must be an object");
-                    NoShapeOrType(d, "header.shapes." + kv.Key, false);
-                }
 
             if (!(root.TryGetValue("components", out object cv) && cv is List<object> components)) return;
+            // A component naming a collection becomes its members, in its
+            // place; each keeps the component's list position (list_position,
+            // what tours number parts by), so later numbers don't shift.
+            var built = new List<object>(components.Count);
             for (int i = 0; i < components.Count; i++)
             {
-                if (!(components[i] is Dictionary<string, object> c)) continue;
+                if (!(components[i] is Dictionary<string, object> c0)) { built.Add(components[i]); continue; }
                 string where = "component " + i;
-                Reject(c, where, "color_rgba", "euler_angles_deg", "index");
+                Reject(c0, where, "color_rgba", "euler_angles_deg", "index", "shape");
 
-                // own field, then its shape, then its group's defaults, then its type's
-                if (c.TryGetValue("shape", out object sv))
+                var parts = new List<Dictionary<string, object>>();
+                if (c0.ContainsKey("collection"))
                 {
-                    c.Remove("shape");
-                    string name = (sv as string ?? "").Trim();
-                    if (shapes == null || !shapes.TryGetValue(name, out object sd))
+                    string name = CollectionName(c0, where);
+                    if (collections == null || !collections.ContainsKey(name))
                     {
                         // kept in the list (tours number parts by position), not drawn
-                        object label = c.TryGetValue("name", out object nv) && nv is string s && s != "" ? "\"" + s + "\"" : where;
-                        c.TryGetValue("group", out object keepGroup);
-                        c.Clear();
-                        if (nv is string) c["name"] = nv;
-                        if (keepGroup is string) c["group"] = keepGroup;
-                        c["skip_reason"] = "Skipped " + label + ": no shape named \"" + name + "\" in header.shapes.";
-                        c["type"] = "";
-                        c["index"] = (double)i;
+                        object label = c0.TryGetValue("name", out object nv) && nv is string s && s != "" ? "\"" + s + "\"" : where;
+                        c0.TryGetValue("group", out object keepGroup);
+                        c0.Clear();
+                        if (nv is string) c0["name"] = nv;
+                        if (keepGroup is string) c0["group"] = keepGroup;
+                        c0["skip_reason"] = "Skipped " + label + ": no collection named \"" + name + "\" in header.collections.";
+                        c0["type"] = "";
+                        c0["index"] = (double)i;
+                        c0["list_position"] = (double)i;
+                        built.Add(c0);
                         continue;
                     }
-                    Fill(c, (Dictionary<string, object>)sd);
+                    parts.AddRange(Expand(c0, collections, where, rad, 0));
                 }
+                else parts.Add(c0);
+
+                foreach (Dictionary<string, object> c in parts)
+                {
+                    NormalizeComponent(c, where, i, rad, defaults, groupDefaults);
+                    built.Add(c);
+                }
+            }
+            root["components"] = built;
+        }
+
+        // A component's own fields, after its collection's: then its group's
+        // defaults, then its type's.
+        private static void NormalizeComponent(Dictionary<string, object> c, string where, int i, double rad,
+            Dictionary<string, object> defaults, Dictionary<string, object> groupDefaults)
+        {
+            {
+                c["list_position"] = (double)i;
                 if (c.TryGetValue("type", out object tv) && tv is string t0 && t0.Trim().ToLowerInvariant() == "sphereoid")
                     throw new FormatException(where + ": type \"sphereoid\" is now spelled \"spheroid\"");
                 if (groupDefaults != null && c.TryGetValue("group", out object gv) && gv is string g &&
@@ -521,12 +567,272 @@ namespace VirtueCore.Shared
 
         private static void NoShapeOrType(Dictionary<string, object> d, string where, bool noType)
         {
-            if (d.ContainsKey("shape"))
-                throw new FormatException(where + ": \"shape\" can only be set on a component");
+            Reject(d, where, "shape");
+            if (d.ContainsKey("collection"))
+                throw new FormatException(where + ": \"collection\" can only be set on a component");
             if (noType && d.ContainsKey("type"))
-                throw new FormatException(where + ": \"type\" can only be set on a component or its shape");
+                throw new FormatException(where + ": \"type\" can only be set on a component or its collection");
         }
 
+        // ------------------------------------------------------------ collections
+        //
+        // header.collections names reusable objects, in model and event files
+        // alike: each is one object, or a list of them (its members). An
+        // object (a component, or an event object of any type) that names
+        // one with "collection" stands for its members, each placed relative
+        // to it:
+        //   - its own fields win over a member's (as over defaults), except
+        //   - placement adds up: a member's position (or path) is taken from
+        //     the object's position (or path), turned by its rotation, and
+        //     the rotations combine; a line member's ends likewise;
+        //   - params merge, the object's winning.
+        // A member may itself name a collection (up to MaxDepth deep). In an
+        // event file the members are objects of the list the object is in.
+
+        private const int MaxDepth = 8;
+        private static readonly string[] Placement = { "position", "rotation", "path", "start", "end", "params", "collection" };
+
+        private static Dictionary<string, object> Collections(Dictionary<string, object> header)
+        {
+            Reject(header, "header", "shapes");
+            Dictionary<string, object> collections = Section(header, "collections", "header");
+            header.Remove("collections");
+            if (collections == null) return null;
+            foreach (var kv in collections)
+            {
+                bool ok = kv.Value is Dictionary<string, object> ||
+                          (kv.Value is List<object> l && l.Count > 0 && l.TrueForAll(x => x is Dictionary<string, object>));
+                if (!ok)
+                    throw new FormatException("header.collections: \"" + kv.Key + "\" must be an object or a list of objects");
+            }
+            return collections;
+        }
+
+        private static string CollectionName(Dictionary<string, object> obj, string where)
+        {
+            if (!(obj["collection"] is string name) || name.Trim().Length == 0)
+                throw new FormatException(where + ": \"collection\" must be a collection's name");
+            return name.Trim();
+        }
+
+        // The members obj stands for, placed (obj names a known collection).
+        private static List<Dictionary<string, object>> Expand(Dictionary<string, object> obj,
+            Dictionary<string, object> collections, string where, double rad, int depth)
+        {
+            string name = CollectionName(obj, where);
+            if (depth >= MaxDepth)
+                throw new FormatException(where + ": collections nested more than " + MaxDepth + " deep (does \"" + name + "\" contain itself?)");
+            if (!collections.TryGetValue(name, out object def))
+                throw new FormatException(where + ": no collection named \"" + name + "\" in header.collections");
+
+            var placed = new List<Dictionary<string, object>>();
+            List<object> members = def is List<object> list ? list : new List<object> { def };
+            for (int k = 0; k < members.Count; k++)
+            {
+                var member = (Dictionary<string, object>)Copy(members[k]);
+                string at = where + " (collection \"" + name + "\"" + (members.Count > 1 ? ", member " + k : "") + ")";
+                Reject(member, at, "shape");
+                NoPathOffset(member, at);
+                if (member.ContainsKey("collection"))
+                    foreach (var inner in Expand(member, collections, at, rad, depth + 1))
+                        placed.Add(Place(inner, obj, rad, at));
+                else
+                    placed.Add(Place(member, obj, rad, at));
+            }
+            return placed;
+        }
+
+        // A member (a fresh copy) placed relative to the object using it.
+        private static Dictionary<string, object> Place(Dictionary<string, object> m, Dictionary<string, object> user,
+            double rad, string where)
+        {
+            // (a member placed by an inner collection, placed again: its
+            // shared path and offset become one path of its own)
+            if (m.TryGetValue(PathOffset, out object inner))
+            {
+                m["path"] = AddPaths(m["path"], inner, where);
+                m.Remove(PathOffset);
+            }
+            foreach (var kv in user)
+                if (Array.IndexOf(Placement, kv.Key) < 0)
+                    m[kv.Key] = kv.Value;
+
+            if (user.TryGetValue("params", out object up) && up is Dictionary<string, object> ups)
+            {
+                var merged = m.TryGetValue("params", out object mp) && mp is Dictionary<string, object> mps
+                    ? new Dictionary<string, object>(mps) : new Dictionary<string, object>();
+                foreach (var kv in ups) merged[kv.Key] = kv.Value;
+                m["params"] = merged;
+            }
+
+            // the object's turn, if it has one (null: none)
+            Quaternion? turn = null;
+            if (user.TryGetValue("rotation", out object ur))
+            {
+                if (!(Numbers(ur, 3) is double[] e))
+                    throw new FormatException(where + ": a collection's object can't have a rotation that changes (a formula of t)");
+                if (e[0] != 0 || e[1] != 0 || e[2] != 0)
+                    turn = ToUnity(e, rad);
+                if (m.TryGetValue("rotation", out object mr))
+                {
+                    if (!(Numbers(mr, 3) is double[] me))
+                        throw new FormatException(where + ": a member turned by its collection's object can't have a rotation that changes");
+                    m["rotation"] = turn.HasValue ? FromUnity(turn.Value * ToUnity(me, rad), rad) : mr;
+                }
+                else m["rotation"] = ur;
+            }
+
+            user.TryGetValue("position", out object upos);
+            user.TryGetValue("path", out object upath);
+            bool memberPlaced = m.ContainsKey("position") || m.ContainsKey("path");
+            object offset = null;                          // the member's place, turned
+            if (m.TryGetValue("path", out object mpath))
+            {
+                if (turn.HasValue) throw new FormatException(where + ": a member with a path can't be turned (its collection's object has a rotation)");
+                offset = mpath;
+                m.Remove("path");
+            }
+            else if (m.TryGetValue("position", out object mpos))
+                offset = Turned(mpos, turn, where);
+            m.Remove("position");
+
+            object at = upath ?? upos;                     // the object's place
+            bool line = m.ContainsKey("start") || m.ContainsKey("end");
+            if (line) { if (memberPlaced) throw new FormatException(where + ": a line member has ends, not a position or path"); }
+            else if (!memberPlaced) { if (upath != null) m["path"] = upath; else if (upos != null) m["position"] = upos; }
+            else if (at == null) { if (offset is Dictionary<string, object>) m["path"] = offset; else m["position"] = offset; }
+            else if (at is Dictionary<string, object> && Numbers(offset, 3) != null)
+            {
+                // A fixed step from the object's path: the members keep that
+                // one path (EventFile compiles it once) and their steps.
+                m["path"] = at;
+                m[PathOffset] = offset;
+            }
+            else if (at is Dictionary<string, object> || offset is Dictionary<string, object>)
+                m["path"] = AddPaths(at, offset, where);
+            else
+                m["position"] = AddPoints(at, offset, where);
+
+            // a line member's ends follow the object's place and turn
+            foreach (string end in new[] { "start", "end" })
+            {
+                if (!m.TryGetValue(end, out object e0)) continue;
+                if (user.ContainsKey(end))
+                    throw new FormatException(where + ": a line's ends come from its collection; the object using it gives a position (and rotation)");
+                object turned = e0 is Dictionary<string, object> ? e0 : Turned(e0, turn, where);
+                if (e0 is Dictionary<string, object> && turn.HasValue)
+                    throw new FormatException(where + ": a line end with a path can't be turned (its collection's object has a rotation)");
+                m[end] = at == null ? turned
+                        : at is Dictionary<string, object> || turned is Dictionary<string, object> ? AddPaths(at, turned, where)
+                        : AddPoints(at, turned, where);
+            }
+            if (!line)
+            {
+                if (user.TryGetValue("start", out object us)) m["start"] = us;
+                if (user.TryGetValue("end", out object ue)) m["end"] = ue;
+            }
+            return m;
+        }
+
+        // Set by Place only: a member's fixed step [x, y, z] from the path it
+        // shares with the others of its collection (see EventPath).
+        public const string PathOffset = "path_offset";
+
+        private static void NoPathOffset(Dictionary<string, object> obj, string where)
+        {
+            if (obj.ContainsKey(PathOffset))
+                throw new FormatException(where + ": \"" + PathOffset + "\" isn't a file field (give a collection member a position instead)");
+        }
+
+        // [x, y, z] of plain numbers, or null (a formula among them, or not a list).
+        private static double[] Numbers(object v, int n)
+        {
+            if (!(v is List<object> l) || l.Count != n) return null;
+            var d = new double[n];
+            for (int i = 0; i < n; i++) { if (!(l[i] is double x)) return null; d[i] = x; }
+            return d;
+        }
+
+        // VIRTUE mirrors x when it builds a scene: a file's rotation (x, y, z)
+        // is Unity's Euler(x, -y, z) and a point (x, y, z) is (-x, y, z).
+        private static Quaternion ToUnity(double[] e, double rad)
+        {
+            double f = rad * 180.0 / Math.PI;
+            return Quaternion.Euler((float)(e[0] * f), (float)(-e[1] * f), (float)(e[2] * f));
+        }
+
+        private static List<object> FromUnity(Quaternion q, double rad)
+        {
+            Vector3 v = q.eulerAngles;
+            double f = Math.PI / 180.0 / rad;
+            return new List<object> { Tidy(v.x * f), Tidy(-v.y * f), Tidy(v.z * f) };
+        }
+
+        private static double Tidy(double x) => Math.Round(x, 6);
+
+        // A member's position, turned by its object's rotation.
+        private static object Turned(object pos, Quaternion? turn, string where)
+        {
+            if (!turn.HasValue) return pos;
+            if (!(Numbers(pos, 3) is double[] p))
+                throw new FormatException(where + ": a member's position that changes (a formula of t) can't be turned (its collection's object has a rotation)");
+            Vector3 r = turn.Value * new Vector3((float)-p[0], (float)p[1], (float)p[2]);
+            return new List<object> { Tidy(-r.x), Tidy(r.y), Tidy(r.z) };
+        }
+
+        private static List<object> AddPoints(object a, object b, string where)
+        {
+            if (!(a is List<object> la) || la.Count != 3 || !(b is List<object> lb) || lb.Count != 3)
+                throw new FormatException(where + ": a position must be [x, y, z]");
+            var sum = new List<object>(3);
+            for (int i = 0; i < 3; i++) sum.Add(Add(la[i], lb[i]));
+            return sum;
+        }
+
+        // A path ({x, y, z} formulas) plus a path or a point.
+        private static Dictionary<string, object> AddPaths(object a, object b, string where)
+        {
+            var sum = new Dictionary<string, object>();
+            string[] axes = { "x", "y", "z" };
+            for (int i = 0; i < 3; i++)
+                sum[axes[i]] = Add(Axis(a, i, axes[i], where), Axis(b, i, axes[i], where));
+            return sum;
+        }
+
+        private static object Axis(object place, int i, string axis, string where)
+        {
+            if (place is Dictionary<string, object> path)
+            {
+                if (path.ContainsKey("from")) Reject(path, where + ", path", "from");
+                return path.TryGetValue(axis, out object v) ? v : 0.0;
+            }
+            if (place is List<object> p && p.Count == 3) return p[i];
+            throw new FormatException(where + ": a position must be [x, y, z] and a path {\"x\", \"y\", \"z\"}");
+        }
+
+        // Two numbers or formulas of t, added.
+        private static object Add(object a, object b)
+        {
+            if (a is double x && b is double y) return x + y;
+            if (b is double y0 && y0 == 0) return a;
+            if (a is double x0 && x0 == 0) return b;
+            string sa = a is double da ? da.ToString("R", CultureInfo.InvariantCulture) : "(" + a + ")";
+            if (b is double db)
+                return sa + (db < 0 ? "-" : "+") + Math.Abs(db).ToString("R", CultureInfo.InvariantCulture);
+            return sa + "+(" + b + ")";
+        }
+
+        private static object Copy(object v)
+        {
+            if (v is Dictionary<string, object> d)
+            {
+                var c = new Dictionary<string, object>(d.Count);
+                foreach (var kv in d) c[kv.Key] = Copy(kv.Value);
+                return c;
+            }
+            if (v is List<object> l) return l.ConvertAll(Copy);
+            return v;
+        }
         // ------------------------------------------------------------------ tours
 
         public static void NormalizeTour(Dictionary<string, object> root)

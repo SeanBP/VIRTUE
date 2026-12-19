@@ -94,7 +94,7 @@ public class PauseMenu : MonoBehaviour
             "Name Tags", NameTagsCaption());
         if (tagsButton != null)
         {
-            Text tagsText = tagsButton.GetComponentInChildren<Text>(true);
+            tagsText = tagsButton.GetComponentInChildren<Text>(true);
             tagsButton.onClick.AddListener(() =>
             {
                 VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
@@ -102,6 +102,7 @@ public class PauseMenu : MonoBehaviour
             });
         }
         ArrangeModelMenu();
+        MakeLogosToggleMenu();
         // Level with the navigation menu; the slide-in position moves with it.
         float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
@@ -136,6 +137,17 @@ public class PauseMenu : MonoBehaviour
 
     private static string NameTagsCaption() =>
         VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+
+    // Name tags are off during a tour (its scenes are framed without them)
+    // and come back as they were when it ends.
+    private Text tagsText;
+    private bool tagsBeforeTour;
+
+    private void SetNameTags(bool on)
+    {
+        if (VirtueCore.Events.NameTagLabel.Shown != on) VirtueCore.Events.NameTagLabel.Shown = on;
+        if (tagsText != null) tagsText.text = NameTagsCaption();
+    }
 
     // The name tags' switch is in the settings menu, so the model menu's own
     // button goes, and a Figures button (the scene has no button for them)
@@ -283,11 +295,7 @@ public class PauseMenu : MonoBehaviour
             if (isTransitioning) return;
 
             if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.M) || escapePressed)
-            {
-                menuText.SetActive(false);
-                if (GameIsPaused) Resume();
-                else Pause();
-            }
+                ToggleMenu();
 
             if (!GameIsPaused && Input.GetKeyDown(KeyCode.R))
             {
@@ -300,10 +308,7 @@ public class PauseMenu : MonoBehaviour
             if (isTransitioning) return;
 
             if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.M) || escapePressed)
-            {
-                if (GameIsPaused) Resume();
-                else Pause();
-            }
+                ToggleMenu();
 
             // In tours, H hides or shows the scene text box and the HUD together.
             if (Input.GetKeyDown(KeyCode.H) && tourMaker != null)
@@ -317,6 +322,49 @@ public class PauseMenu : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.F)) ToggleFullscreen();
     }
 
+    // Opens or closes the menu, as E, M and Escape do. Closed from the logo,
+    // the cursor stays free (the keys lock it for looking around).
+    private void ToggleMenu() => ToggleMenu(false);
+
+    private void ToggleMenu(bool keepCursor)
+    {
+        if (isTransitioning || VirtueCore.Shared.FileBrowser.IsOpen) return;
+        if (!inTour) menuText.SetActive(false);
+        if (GameIsPaused)
+        {
+            Resume();
+            if (keepCursor) Cursor.lockState = CursorLockMode.None;
+        }
+        else Pause();
+    }
+
+    // The VIRTUE logo on top of the menus (the normal and the tour menu)
+    // opens and closes the menu too when clicked, as E does.
+    private static bool IsLogo(Image image)
+    {
+        Sprite s = image.sprite;
+        return s != null && (s.name == "LibraryLogo" || (s.texture != null && s.texture.name == "LibraryLogo"));
+    }
+
+    private void MakeLogosToggleMenu()
+    {
+        foreach (Image image in FindObjectsByType<Image>(FindObjectsInactive.Include))
+        {
+            if (!IsLogo(image)) continue;
+            image.raycastTarget = true;
+            Button button = image.GetComponent<Button>();
+            if (button == null)
+            {
+                button = image.gameObject.AddComponent<Button>();
+                button.transition = Selectable.Transition.None;
+                Navigation none = button.navigation;
+                none.mode = Navigation.Mode.None;
+                button.navigation = none;
+            }
+            button.onClick.AddListener(() => ToggleMenu(true));
+        }
+    }
+
     // Wired to the tour start button after TourMaker.StartTour, so
     // TourMaker has already decided whether the tour could be opened.
     public void StartTour()
@@ -324,6 +372,8 @@ public class PauseMenu : MonoBehaviour
         if (tourMaker != null && !tourMaker.TourActive) return;
 
         CloseTexts();
+        if (!inTour) tagsBeforeTour = VirtueCore.Events.NameTagLabel.Shown;
+        SetNameTags(false);
         inTour = true;
     }
 
@@ -332,6 +382,7 @@ public class PauseMenu : MonoBehaviour
     // (which used to reset everything, volume and HUD included).
     public void ExitTour()
     {
+        if (inTour) SetNameTags(tagsBeforeTour);
         if (tourMaker == null)
         {
             // Reloads without forgetting the saved settings (unlike Reset).
@@ -354,6 +405,7 @@ public class PauseMenu : MonoBehaviour
     // before TourMaker.StartTour instead of after.
     public void CancelTour()
     {
+        if (inTour) SetNameTags(tagsBeforeTour);
         inTour = false;
     }
 

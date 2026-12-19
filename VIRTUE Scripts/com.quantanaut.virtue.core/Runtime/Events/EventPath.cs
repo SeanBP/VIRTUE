@@ -28,17 +28,63 @@ namespace VirtueCore.Events
         public double End { get; }
 
         private readonly double[] from;
-        private readonly Func<double, double>[] fx, fy, fz;
+        private readonly Core core;
+        private readonly double ox, oy, oz;         // a collection member's step from the path it shares
 
-        private EventPath(double start, double end, double[] from,
-            Func<double, double>[] fx, Func<double, double>[] fy, Func<double, double>[] fz)
+        private EventPath(double start, double end, double[] from, Core core, double ox, double oy, double oz)
         {
             Start = start;
             End = end;
             this.from = from;
-            this.fx = fx;
-            this.fy = fy;
-            this.fz = fz;
+            this.core = core;
+            this.ox = ox;
+            this.oy = oy;
+            this.oz = oz;
+        }
+
+        // The compiled formulas of a path, shared by every object with the
+        // same pieces and constants (a collection's members, mostly): made
+        // once per file, and when shared, worked out once per time.
+        internal sealed class Core
+        {
+            public readonly Func<double, double>[] fx, fy, fz;
+            public bool shared;
+            private int lastPiece = -1;
+            private double lastT, lastX, lastY, lastZ;
+
+            public Core(Func<double, double>[] fx, Func<double, double>[] fy, Func<double, double>[] fz)
+            {
+                this.fx = fx;
+                this.fy = fy;
+                this.fz = fz;
+            }
+
+            public void At(int k, double t, out double x, out double y, out double z)
+            {
+                if (!shared)
+                {
+                    x = fx[k](t); y = fy[k](t); z = fz[k](t);
+                    return;
+                }
+                // (members sit side by side, so the next asks for the same time)
+                lock (this)
+                {
+                    if (k != lastPiece || t != lastT)
+                    {
+                        lastX = fx[k](t); lastY = fy[k](t); lastZ = fz[k](t);
+                        lastPiece = k;
+                        lastT = t;
+                    }
+                    x = lastX; y = lastY; z = lastZ;
+                }
+            }
+        }
+
+        // Compiled paths of one file, by their formulas and constants.
+        public sealed class Cache
+        {
+            internal readonly Dictionary<string, Core> cores = new Dictionary<string, Core>();
+            internal readonly System.Text.StringBuilder key = new System.Text.StringBuilder();
         }
 
         public bool Covers(double t) => t >= Start && t <= End;
@@ -61,7 +107,8 @@ namespace VirtueCore.Events
                 if (t >= from[i]) k = i;
                 else break;
             }
-            double x = fx[k](t), y = fy[k](t), z = fz[k](t);
+            core.At(k, t, out double x, out double y, out double z);
+            x += ox; y += oy; z += oz;
             position = new Vector3((float)x, (float)y, (float)z);
             return IsFinite(x) && IsFinite(y) && IsFinite(z);
         }
@@ -72,7 +119,9 @@ namespace VirtueCore.Events
         // object (as parsed by MiniJson). c is the speed of light in the
         // file's length unit per time unit. label names the object in error messages
         // ("event 3, track 12"). Returns null when the object has no "path".
-        public static EventPath FromJson(Dictionary<string, object> obj, double c, string label)
+        // With a cache, objects with the same formulas and constants share one
+        // compiled path.
+        public static EventPath FromJson(Dictionary<string, object> obj, double c, string label, Cache cache = null)
         {
             if (obj == null || !obj.TryGetValue("path", out object pathValue))
                 return null;
@@ -92,9 +141,22 @@ namespace VirtueCore.Events
                 throw new FormatException(label + ": \"path\" has no pieces");
             int n = pieces.Count;
             var from = new double[n];
-            var fx = new Func<double, double>[n];
-            var fy = new Func<double, double>[n];
-            var fz = new Func<double, double>[n];
+
+            double ox = 0, oy = 0, oz = 0;
+            if (obj.TryGetValue(Shared.FileFormat.PathOffset, out object step))
+            {
+                if (!(step is List<object> s) || s.Count != 3 || !(s[0] is double sx) || !(s[1] is double sy) || !(s[2] is double sz))
+                    throw new FormatException(label + ": a collection member's step must be [x, y, z]");
+                ox = sx; oy = sy; oz = sz;
+            }
+
+            string key = cache != null ? Key(pieces, constants, cache.key) : null;
+            Core core = null;
+            if (key != null && cache.cores.TryGetValue(key, out core))
+                core.shared = true;
+            var fx = core == null ? new Func<double, double>[n] : null;
+            var fy = core == null ? new Func<double, double>[n] : null;
+            var fz = core == null ? new Func<double, double>[n] : null;
             for (int i = 0; i < n; i++)
             {
                 string pieceLabel = n > 1 ? label + ", path piece " + i : label;
@@ -115,6 +177,7 @@ namespace VirtueCore.Events
                 if (i > 0 && from[i] <= from[i - 1])
                     throw new FormatException(pieceLabel + ": \"from\" must be later than the previous piece's");
 
+                if (core != null) continue;
                 // (TryEvaluate always works out x, y and z in turn at one time)
                 var group = new PathExpression.Group();
                 foreach (string axis in Axes)
@@ -127,7 +190,36 @@ namespace VirtueCore.Events
             // The first piece covers the start even if its "from" was later.
             from[0] = Math.Min(from[0], start);
 
-            return new EventPath(start, end, from, fx, fy, fz);
+            if (core == null)
+            {
+                core = new Core(fx, fy, fz);
+                if (key != null) cache.cores[key] = core;
+            }
+            return new EventPath(start, end, from, core, ox, oy, oz);
+        }
+
+        // What a compiled path depends on: its pieces' formulas and the
+        // constants; null when a piece isn't plain formulas (its error is
+        // given as it compiles).
+        private static string Key(List<object> pieces, Dictionary<string, double> constants, System.Text.StringBuilder b)
+        {
+            b.Clear();
+            foreach (object p in pieces)
+            {
+                if (!(p is Dictionary<string, object> piece)) return null;
+                foreach (string axis in Axes)
+                {
+                    if (!piece.TryGetValue(axis, out object v)) return null;
+                    if (v is double d) b.Append(d.ToString("R", CultureInfo.InvariantCulture));
+                    else if (v is string s) b.Append(s);
+                    else return null;
+                    b.Append('\u0001');
+                }
+                b.Append('\u0002');
+            }
+            foreach (var kv in constants)
+                b.Append(kv.Key).Append('=').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\u0001');
+            return b.ToString();
         }
 
         // One end of a moving line (key: "start_path" or "end_path", see

@@ -146,6 +146,8 @@ public class TourMaker : MonoBehaviour
         tourDropdown.RefreshShownValue();
     }
 
+    public bool TagsBeforeTour { get; private set; }
+
     public void StartTour()
     {
         int index = tourDropdown.value;
@@ -160,10 +162,14 @@ public class TourMaker : MonoBehaviour
         if (tour == null)
             return;
 
+        // Name tags are off during a tour (its scenes are framed without
+        // them); Quit Tour puts back the user's choice (PauseMenu.Reset).
+        if (currentTour == null) TagsBeforeTour = VirtueCore.Events.NameTagLabel.Shown;
         currentTour = tour;
         // The tour's rig position, model and events aren't the user's
         // settings; nothing is recorded until the tour is quit.
         SavedSettings.Suspended = true;
+        VirtueCore.Events.NameTagLabel.Shown = false;
 
         // An event file still loading is dropped now rather than waited for.
         eventLoader.CancelLoadForTour();

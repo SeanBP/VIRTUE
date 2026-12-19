@@ -770,7 +770,8 @@ namespace VirtueCore.Events
         }
 
         // An event line's object, hidden; the caller places its two ends.
-        // index: its place in the tracks' draw order.
+        // index: its place among the event's tracks and lines (unused for
+        // drawing: see-through lines sort back to front, RenderOrder).
         public static GameObject MakeLine(Lines line, float units, float scale, int index)
         {
             float[] c = line.color_rgba;
@@ -784,7 +785,7 @@ namespace VirtueCore.Events
                 return MakeSegment(Vector3.zero, Vector3.zero,
                     line.thickness >= 0f ? line.thickness * units * scale : DefaultTrackWidth,
                     new Color(c[0], c[1], c[2], c[3]),
-                    RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, index), "Event Line");
+                    RenderOrder.EventSortingOrder(RenderOrder.EventKind.Line, 0), "Event Line");
             }
             finally
             {

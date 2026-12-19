@@ -282,6 +282,8 @@ public class TourMaker : MonoBehaviour
         }
     }
 
+    private bool tagsBeforeTour;
+
     public void StartTour()
     {
 
@@ -311,10 +313,13 @@ public class TourMaker : MonoBehaviour
             componentMaker.CaptureTourReturnState();
             eventLoader.CaptureTourReturnState();
             playerController?.CaptureTourReturnState();
+            tagsBeforeTour = VirtueCore.Events.NameTagLabel.Shown;
         }
         TourActive = true;
         // The tour's camera, model and events aren't the user's settings.
         SavedSettings.Suspended = true;
+        // Name tags are off during a tour (its scenes are framed without them).
+        VirtueCore.Events.NameTagLabel.Shown = false;
 
         currentTour = tour;
         CurrentTourName = tourFiles[index].name;
@@ -434,6 +439,7 @@ public class TourMaker : MonoBehaviour
         TourActive = false;
         currentTour = null;
         currentSceneIndex = 0;
+        VirtueCore.Events.NameTagLabel.Shown = tagsBeforeTour;
 
         tourMenu.SetActive(false);
         ShowSceneText(null);

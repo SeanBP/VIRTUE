@@ -78,7 +78,7 @@ TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
 TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
 FORMAT = "4.0.0"                   # the only file format VIRTUE (and this preview) reads
-LENGTH_M = {"um": 1e-6, "µm": 1e-6, "μm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
+LENGTH_M = {"nm": 1e-9, "um": 1e-6, "µm": 1e-6, "μm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
             # large systems (a solar system in au, ...); with a small header scale
             "au": 1.495978707e11, "ly": 9.4607304725808e15, "pc": 3.0856775814913673e16,
             "kpc": 3.0856775814913673e19, "mpc": 3.0856775814913673e22}
@@ -162,6 +162,136 @@ def with_defaults(obj, *layers):
         r.update(layer or {})
     r.update(obj)
     return r
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Collections (header.collections; "collection": name on a component or event object), as FileFormat.Expand
+# ----------------------------------------------------------------------------------------------------------
+PLACEMENT = ("position", "rotation", "path", "start", "end", "params", "collection")
+
+
+def euler_of(R):
+    """file euler angles (degrees) of a rotation matrix made by file_rotation"""
+    a = math.degrees(math.asin(max(-1.0, min(1.0, -R[1][2]))))
+    b = math.degrees(math.atan2(R[0][2], R[2][2]))
+    c = math.degrees(math.atan2(R[1][0], R[1][1]))
+    return [a, -b, c]
+
+
+def _add(a, b):
+    """two numbers or formulas of t, added"""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if num(a) and num(b):
+        return a + b
+    if num(b) and b == 0:
+        return a
+    if num(a) and a == 0:
+        return b
+    sa = repr(float(a)) if num(a) else f"({a})"
+    if num(b):
+        return f"{sa}{'-' if b < 0 else '+'}{abs(b)!r}"
+    return f"{sa}+({b})"
+
+
+def _axis(place, i, ax):
+    return place.get(ax, 0.0) if isinstance(place, dict) else place[i]
+
+
+def _sum(at, off):
+    if isinstance(at, dict) or isinstance(off, dict):
+        return {ax: _add(_axis(at, i, ax), _axis(off, i, ax)) for i, ax in enumerate("xyz")}
+    return [_add(at[i], off[i]) for i in range(3)]
+
+
+def _numbers(v):
+    return isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)
+
+
+def _place(m, user, ang, where):
+    for k, v in user.items():
+        if k not in PLACEMENT:
+            m[k] = v
+    if isinstance(user.get("params"), dict):
+        m["params"] = {**(m.get("params") or {}), **user["params"]}
+    turn = None
+    if "rotation" in user:
+        ur = user["rotation"]
+        if not _numbers(ur):
+            raise SystemExit(f"{where}: a collection's object can't have a rotation that changes")
+        if any(x != 0 for x in ur):
+            turn = file_rotation(to_deg(ur, ang))
+        if "rotation" in m:
+            if not _numbers(m["rotation"]):
+                raise SystemExit(f"{where}: a member turned by its collection's object can't have a rotation that changes")
+            if turn is not None:
+                e = euler_of(turn @ file_rotation(to_deg(m["rotation"], ang)))
+                m["rotation"] = e if ang == "deg" else [math.radians(x) for x in e]
+        else:
+            m["rotation"] = ur
+
+    def turned(p):
+        if turn is None:
+            return p
+        if not _numbers(p):
+            raise SystemExit(f"{where}: a position that changes can't be turned (its collection's object has a rotation)")
+        r = turn @ np.array([-p[0], p[1], p[2]], float)
+        return [-r[0], r[1], r[2]]
+
+    upos, upath = user.get("position"), user.get("path")
+    placed = "position" in m or "path" in m
+    off = None
+    if "path" in m:
+        if turn is not None:
+            raise SystemExit(f"{where}: a member with a path can't be turned")
+        off = m.pop("path")
+    elif "position" in m:
+        off = turned(m["position"])
+    m.pop("position", None)
+    at = upath if upath is not None else upos
+    line = "start" in m or "end" in m
+    if line:
+        if placed:
+            raise SystemExit(f"{where}: a line member has ends, not a position or path")
+    elif not placed:
+        if upath is not None:
+            m["path"] = upath
+        elif upos is not None:
+            m["position"] = upos
+    elif at is None:
+        m["path" if isinstance(off, dict) else "position"] = off
+    else:
+        r = _sum(at, off)
+        m["path" if isinstance(r, dict) else "position"] = r
+    for end in ("start", "end"):
+        if end in m:
+            e0 = m[end] if isinstance(m[end], dict) else turned(m[end])
+            m[end] = e0 if at is None else _sum(at, e0)
+    if not line:
+        for end in ("start", "end"):
+            if end in user:
+                m[end] = user[end]
+    return m
+
+
+def expand(o, collections, ang, where, depth=0):
+    """the objects o stands for: itself, or, if it names a collection, each member placed relative to it"""
+    if "shape" in o:
+        raise SystemExit(f"{where}: \"shape\" is now \"collection\" (format {FORMAT})")
+    if "collection" not in o:
+        return [o]
+    name = str(o["collection"]).strip()
+    if depth >= 8:
+        raise SystemExit(f"{where}: collections nested more than 8 deep")
+    if name not in (collections or {}):
+        raise KeyError(name)
+    d = collections[name]
+    out = []
+    for k, mem in enumerate(d if isinstance(d, list) else [d]):
+        mem = json.loads(json.dumps(mem))
+        at = f"{where} (collection {name!r}, member {k})"
+        for inner in (expand(mem, collections, ang, at, depth + 1) if "collection" in mem else [mem]):
+            out.append(_place(inner, o, ang, at))
+    return out
 
 
 def to_unity(p, s):
@@ -412,21 +542,23 @@ def build_model(model):
     ang = u.get("angle", "deg")
     D = h.get("defaults") or {}
     groups = D.get("groups") or {}
-    shapes = h.get("shapes") or {}
-    # a field comes from the component itself, then its shape, then its group's defaults, then its type's
-    # (draw_order: its place in the list); the type is the component's own, else its shape's
+    if "shapes" in h:
+        raise SystemExit(f"header: \"shapes\" is now \"collections\" (format {FORMAT})")
+    collections = h.get("collections") or {}
+    # a component naming a collection stands for its members, each keeping its place in the list; a field
+    # comes from the component itself, then its collection, then its group's defaults, then its type's
+    # (draw_order: its place in the list)
     comps = []
     for i, c in enumerate(model.get("components", [])):
         if "index" in c:
             raise SystemExit(f"component {c.get('name', i)!r}: \"index\" is now \"draw_order\" (format {FORMAT})")
-        sh = {}
-        if "shape" in c:
-            if c["shape"] not in shapes:
-                print(f"  warning: skipped component {c.get('name', i)!r}: unknown shape {c['shape']!r}")
-                continue
-            sh = shapes[c["shape"]]
-        t = c.get("type", sh.get("type"))
-        comps.append((i, with_defaults(c, D.get(t), groups.get(c.get("group")), sh)))
+        try:
+            members = expand(c, collections, ang, f"component {i}")
+        except KeyError as e:
+            print(f"  warning: skipped component {c.get('name', i)!r}: unknown collection {e.args[0]!r}")
+            continue
+        for m in members:
+            comps.append((i, with_defaults(m, D.get(m.get("type")), groups.get(m.get("group")))))
     comps.sort(key=lambda pc: pc[1].get("draw_order", pc[0]) if pc[1].get("draw_order", pc[0]) != -1
                else sys.maxsize)
     count, built, parts = len(comps), 0, []
@@ -538,6 +670,7 @@ _PATH_FUNCS = {
     "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh, "exp": math.exp, "log": math.log, "ln": math.log,
     "log10": math.log10, "sqrt": math.sqrt, "abs": abs, "floor": math.floor, "ceil": math.ceil,
     "sign": lambda x: (x > 0) - (x < 0), "atan2": math.atan2, "pow": math.pow, "min": min, "max": max,
+    "smoothstep": lambda a, b, x: (lambda s: s * s * (3 - 2 * s))(min(1.0, max(0.0, (x - a) / (b - a)))),
 }
 _PATH_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Constant, ast.Load,
                ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
@@ -662,9 +795,18 @@ def build_event(header, ev, time=None):
     escale = {"ev": 1e0, "kev": 1e3, "mev": 1e6, "gev": 1e9, "tev": 1e12, "pev": 1e15, "eev": 1e18}.get(
         str(u.get("energy", "GeV")).lower(), 1e9)
     D = header.get("defaults") or {}
+    if "shapes" in header:
+        raise SystemExit(f"header: \"shapes\" is now \"collections\" (format {FORMAT})")
+    collections = header.get("collections") or {}
 
     def objs(kind):
-        return [with_defaults(o, D.get(kind)) for o in (header.get(kind) or []) + (ev.get(kind) or [])]
+        out = []
+        for j, o in enumerate((header.get(kind) or []) + (ev.get(kind) or [])):
+            try:
+                out += [with_defaults(m, D.get(kind)) for m in expand(o, collections, ang, f"{kind} {j}")]
+            except KeyError as e:
+                raise SystemExit(f"{kind} {j}: no collection named {e.args[0]!r} in header.collections")
+        return out
 
     def shown(o):
         t = o.get("time", 0.0)

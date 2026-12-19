@@ -80,13 +80,27 @@ namespace VirtueCore.Events
         // problem.
         public static EventDataWrapper FromJson(string json)
         {
+#if VIRTUE_DEV
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            double lap = 0.0;
+            string Lap() { double now = clock.Elapsed.TotalSeconds, d = now - lap; lap = now; return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " s"; }
+#endif
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
                 throw new FormatException("not an event file (no JSON object)");
+#if VIRTUE_DEV
+            string parse = Lap();
+#endif
             FileFormat.NormalizeEvents(root);
+#if VIRTUE_DEV
+            string normalize = Lap();
+#endif
 
             // (Straight from the tree: writing it out for JsonUtility took
             // several times longer on big files.)
             EventDataWrapper wrapper = JsonTree.ToObject<EventDataWrapper>(root);
+#if VIRTUE_DEV
+            string tree = Lap();
+#endif
             if (wrapper == null)
                 return wrapper;
             if (wrapper.header != null)
@@ -94,6 +108,10 @@ namespace VirtueCore.Events
             UseTimeNames(wrapper);
             ReadSecondPass(json, wrapper, root);
             SpreadHeaderObjects(wrapper);
+#if VIRTUE_DEV
+            UnityEngine.Debug.Log("[LoadLog] event file: parse " + parse + ", normalize " + normalize + ", objects " + tree +
+                ", formulas " + Lap() + "; managed memory " + (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
+#endif
             return wrapper;
         }
         private static void ReadSecondPass(string json, EventDataWrapper wrapper, Dictionary<string, object> root)
@@ -124,17 +142,19 @@ namespace VirtueCore.Events
                 string unit = (wrapper.header?.length_unit ?? "mm").ToLowerInvariant();
                 double c = EventHeaderMath.SpeedOfLightMPerUnit(EventHeaderMath.NsPerTimeUnit(wrapper.header))
                            / EventHeaderMath.LengthUnitToScale(unit);
+                // (objects with the same path formulas share one compiled path)
+                var compiled = new EventPath.Cache();
 
                 if (wrapper.header?.particles != null && rawHeader != null &&
                     rawHeader.TryGetValue("particles", out object hp) && hp is List<object> headerParticles)
                 {
-                    ReadPaths(headerParticles, wrapper.header.particles, c, "header particle",
+                    ReadPaths(headerParticles, wrapper.header.particles, c, compiled, "header particle",
                         (p, path) => p.path = path);
                 }
                 if (wrapper.header?.tracks != null && rawHeader != null &&
                     rawHeader.TryGetValue("tracks", out object ht) && ht is List<object> headerTracks)
                 {
-                    ReadPaths(headerTracks, wrapper.header.tracks, c, "header track",
+                    ReadPaths(headerTracks, wrapper.header.tracks, c, compiled, "header track",
                         (tr, path) => tr.path = path);
                 }
                 ReadLineEnds(rawHeader, wrapper.header?.lines, c, "header line");
@@ -160,7 +180,7 @@ namespace VirtueCore.Events
                         if (wrapper.events[i].particles != null &&
                             evt.TryGetValue("particles", out object pv) && pv is List<object> particles)
                         {
-                            ReadPaths(particles, wrapper.events[i].particles, c, "event " + i + ", particle",
+                            ReadPaths(particles, wrapper.events[i].particles, c, compiled, "event " + i + ", particle",
                                 (p, path) => p.path = path);
                         }
                         ReadLineEnds(evt, wrapper.events[i].lines, c, "event " + i + ", line");
@@ -171,7 +191,7 @@ namespace VirtueCore.Events
                         }
                         if (wrapper.events[i].tracks != null &&
                             evt.TryGetValue("tracks", out object tv) && tv is List<object> tracks)
-                            ReadPaths(tracks, wrapper.events[i].tracks, c, "event " + i + ", track",
+                            ReadPaths(tracks, wrapper.events[i].tracks, c, compiled, "event " + i + ", track",
                                 (tr, path) => tr.path = path);
                         if (hasFormulas)
                         {
@@ -364,7 +384,7 @@ namespace VirtueCore.Events
             }
         }
 
-        private static void ReadPaths<T>(List<object> raw, List<T> parsed, double c, string label,
+        private static void ReadPaths<T>(List<object> raw, List<T> parsed, double c, EventPath.Cache compiled, string label,
             Action<T, EventPath> assign)
         {
             int count = Math.Min(raw.Count, parsed.Count);
@@ -372,7 +392,7 @@ namespace VirtueCore.Events
             {
                 if (parsed[j] != null && raw[j] is Dictionary<string, object> obj)
                 {
-                    EventPath path = EventPath.FromJson(obj, c, label + " " + j);
+                    EventPath path = EventPath.FromJson(obj, c, label + " " + j, compiled);
                     if (path != null)
                         assign(parsed[j], path);
                 }

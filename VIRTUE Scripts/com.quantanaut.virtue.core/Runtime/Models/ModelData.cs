@@ -41,7 +41,7 @@ namespace VirtueCore.Models
     {
         public string type;
         // Set by FileFormat.NormalizeModel when the component can't be drawn
-        // (e.g. its "shape" isn't in header.shapes): the part is skipped with
+        // (e.g. its "collection" isn't in header.collections): the part is skipped with
         // this as its warning, keeping its place in the list for tours.
         public string skip_reason = "";
         // Render order only ("draw_order" in the file) (lower draws later, i.e. on top). Parts may share
@@ -52,8 +52,11 @@ namespace VirtueCore.Models
         // carries it, instead of listing the parts by number. Never shown.
         public string group = "";
         // This entry's position in the file's "components" list, from 0 --
-        // what a tour's numbers refer to. Set by ModelFile.FromJson.
+        // what a tour's numbers refer to. Set by ModelFile.FromJson. The
+        // members of a collection a component names all share its position.
         [System.NonSerialized] public int listPosition = -1;
+        // (internal: listPosition as FileFormat.NormalizeModel gives it)
+        public int list_position = -1;
         public int sides;
         public float[] position = new float[] { 0f, 0f, 0f };
         public Radii radii;
@@ -98,7 +101,7 @@ namespace VirtueCore.Models
     // render index, which is simply its detectorParts index.
     public sealed class PartLookup
     {
-        private readonly int[] byListPosition;
+        private readonly System.Collections.Generic.List<int>[] byListPosition;
         private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>> byGroup =
             new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>>(System.StringComparer.OrdinalIgnoreCase);
         private readonly int partCount;
@@ -106,15 +109,14 @@ namespace VirtueCore.Models
         public PartLookup(System.Collections.Generic.IList<Components> builtSources, int componentCount)
         {
             partCount = builtSources.Count;
-            byListPosition = new int[System.Math.Max(componentCount, 0)];
-            for (int i = 0; i < byListPosition.Length; i++) byListPosition[i] = -1;
+            byListPosition = new System.Collections.Generic.List<int>[System.Math.Max(componentCount, 0)];
 
             for (int part = 0; part < builtSources.Count; part++)
             {
                 Components c = builtSources[part];
                 if (c == null) continue;
                 if (c.listPosition >= 0 && c.listPosition < byListPosition.Length)
-                    byListPosition[c.listPosition] = part;
+                    (byListPosition[c.listPosition] ??= new System.Collections.Generic.List<int>()).Add(part);
                 string label = c.group == null ? "" : c.group.Trim();
                 if (label.Length == 0) continue;
                 if (!byGroup.TryGetValue(label, out var parts))
@@ -139,8 +141,8 @@ namespace VirtueCore.Models
                 {
                     if (lookup == null || legacyNumbering)
                         into.Add(n);
-                    else if (n >= 0 && n < lookup.byListPosition.Length && lookup.byListPosition[n] >= 0)
-                        into.Add(lookup.byListPosition[n]);
+                    else if (n >= 0 && n < lookup.byListPosition.Length && lookup.byListPosition[n] != null)
+                        into.UnionWith(lookup.byListPosition[n]);
                 }
             }
 

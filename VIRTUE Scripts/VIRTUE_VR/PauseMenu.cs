@@ -382,6 +382,7 @@ public class PauseMenu : MonoBehaviour
     {
         if (tourMaker != null && tourMaker.TourActive)
         {
+            VirtueCore.Events.NameTagLabel.Shown = tourMaker.TagsBeforeTour;
             SavedSettings.ReloadScene();
             return;
         }

@@ -19,7 +19,9 @@ namespace VirtueCore.Events
     //                "params"
     //   functions    sin cos tan asin acos atan sinh cosh tanh exp log (or ln,
     //                natural) log10 sqrt abs sign floor ceil, atan2(y, x),
-    //                pow(a, b), min(a, b, ...), max(a, b, ...)
+    //                pow(a, b), min(a, b, ...), max(a, b, ...),
+    //                smoothstep(a, b, x) (0 up to a, 1 from b, easing in
+    //                and out between; a < b)
     //
     // Compile throws FormatException naming the problem and where it is.
     public static class PathExpression
@@ -718,6 +720,18 @@ namespace VirtueCore.Events
                     case "max":
                         if (args.Count < 2) { pos = nameStart; throw Error(name + " takes 2 or more arguments"); }
                         return new MinMax { Min = name == "min", Args = args.ToArray() };
+                    case "smoothstep":
+                    {
+                        if (args.Count != 3) { pos = nameStart; throw Error(name + " takes 3 arguments (a, b, x)"); }
+                        // s = min(1, max(0, (x - a) / (b - a))); s*s*(3 - 2*s), with
+                        // s one part (worked out once, as any repeated part is)
+                        Node a = args[0], b = args[1], x = args[2];
+                        Node s = new MinMax { Min = true, Args = new Node[] { new Const { Value = 1 },
+                            new MinMax { Min = false, Args = new Node[] { new Const { Value = 0 },
+                                new Bin { Op = '/', A = new Bin { Op = '-', A = x, B = a }, B = new Bin { Op = '-', A = b, B = a } } } } } };
+                        return new Bin { Op = '*', A = new Bin { Op = '*', A = s, B = s },
+                            B = new Bin { Op = '-', A = new Const { Value = 3 }, B = new Bin { Op = '*', A = new Const { Value = 2 }, B = s } } };
+                    }
                 }
                 pos = nameStart;
                 throw Error("unknown function '" + name + "'");
