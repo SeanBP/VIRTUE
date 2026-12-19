@@ -109,10 +109,38 @@ namespace VirtueCore.Models
 
         // A grid button's caption: "Show 1m Grid" (metres and their
         // multiples run on, as the buttons always had them), "Hide 5 au Grid".
-        public static string GridCaption(bool shown, int spacing)
+        public static string GridCaption(bool shown, int spacing) => GridCaption(shown, (double)spacing);
+
+        public static string GridCaption(bool shown, double spacing)
         {
             string unit = Unit.Length <= 2 && Unit.EndsWith("m") ? Unit : " " + Unit;
-            return (shown ? "Hide " : "Show ") + spacing + unit + " Grid";
+            return (shown ? "Hide " : "Show ") + Number(spacing) + unit + " Grid";
+        }
+
+        // A grid's spacing as text: "1", "20", "0.5", "1e-6".
+        private static string Number(double x)
+        {
+            double a = Math.Abs(x);
+            if (a >= 1e-4 && a < 1e7)
+                return x.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+            return x.ToString("0.#e0", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        // A round number of the file's length units (1, 2 or 5 times a power
+        // of ten) nearest `unity` Unity units at the model's scale: the
+        // grids' spacing, so they fill about the same room whatever the unit.
+        public static double RoundUnits(float unity)
+        {
+            double want = unity / (double)PerUnit;
+            if (!(want > 0) || double.IsInfinity(want)) return 1.0;
+            double p = Math.Pow(10, Math.Floor(Math.Log10(want)));
+            double best = p, err = double.MaxValue;
+            foreach (double m in new[] { 1.0, 2.0, 5.0, 10.0 })
+            {
+                double e = Math.Abs(Math.Log(m * p / want));
+                if (e < err) { err = e; best = m * p; }
+            }
+            return best;
         }
     }
 }

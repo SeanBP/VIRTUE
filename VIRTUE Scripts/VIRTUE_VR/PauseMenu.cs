@@ -137,7 +137,7 @@ public class PauseMenu : MonoBehaviour
         PlaceMenuItem(menu, "Detector Dropdown", Middle, TopRow, Both);
         PlaceMenuItem(menu, "1m Grid", Left, TopRow - 2f * Row, Cell);
         PlaceMenuItem(menu, "5m Grid", Left, TopRow - 3f * Row, Cell);
-        PlaceMenuItem(menu, "Toggle Full Grid", Left, TopRow - 4f * Row, Cell);
+        PlaceMenuItem(menu, "Toggle Full Grid", Left, TopRow - 3f * Row, Cell);
         PlaceMenuItem(menu, "Toggle Model", Right, TopRow - 2f * Row, Cell);
         PlaceMenuItem(menu, "Figures", Right, TopRow - 3f * Row, Cell);
         PlaceMenuItem(menu, "Wireframe", Right, TopRow - 4f * Row, Cell);

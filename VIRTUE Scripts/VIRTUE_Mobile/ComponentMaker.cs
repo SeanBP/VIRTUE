@@ -139,7 +139,7 @@ public class ComponentMaker : MonoBehaviour
         FitExpandSlider(Middle, Both);
         PlaceMenuItem(menu, "1m Grid", Left, 105f, Cell);
         PlaceMenuItem(menu, "5m Grid", Left, 65f, Cell);
-        PlaceMenuItem(menu, "GridRenderToggle", Left, 25f, Cell);
+        PlaceMenuItem(menu, "GridRenderToggle", Left, 65f, Cell);
         PlaceMenuItem(menu, "Toggle Model", Right, 105f, Cell);
         PlaceMenuItem(menu, "Toggle Figures", Right, 65f, Cell);
         PlaceMenuItem(menu, "Toggle Lines", Right, 25f, Cell);

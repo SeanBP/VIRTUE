@@ -166,7 +166,7 @@ public class PauseMenu : MonoBehaviour
         VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(menu.Find("Explode")?.GetComponent<Slider>(), -130f, 95f, 220f, 30f);
         PlaceModelMenuItem(menu, "1m Grid", -190f, 80f, 110f);
         PlaceModelMenuItem(menu, "5m Grid", -190f, 50f, 110f);
-        PlaceModelMenuItem(menu, "GridRenderToggle", -190f, 20f, 110f);
+        PlaceModelMenuItem(menu, "GridRenderToggle", -190f, 50f, 110f);
         PlaceModelMenuItem(menu, "Toggle Model", -75f, 80f, 120f);
         PlaceModelMenuItem(menu, "Toggle Figures", -75f, 50f, 120f);
         PlaceModelMenuItem(menu, "Toggle Lines", -75f, 20f, 120f);

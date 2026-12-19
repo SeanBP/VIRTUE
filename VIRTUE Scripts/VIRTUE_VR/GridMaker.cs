@@ -7,10 +7,15 @@ using VirtueCore.Models;
 
 #pragma warning disable 0618
 
-// The 1 and 5 unit grids, in the loaded model file's length unit and at its
-// scale (ModelScale): a model in metres gets the 1 m and 5 m grids, one in au
-// a 1 au and a 5 au grid. The lines are kept in grid units and placed (and
-// sized) again whenever the model's scale changes.
+// The small and large grids, in the loaded model file's length unit and at
+// its scale (ModelScale). The small grid's spacing is the round number of the
+// file's units (1, 2 or 5 times a power of ten) nearest a metre as shown, and
+// the large grid's five times that: a full-size model in metres gets the 1 m
+// and 5 m grids, a galaxy at 10 cm per kpc a 10 kpc and a 50 kpc grid, so the
+// grids fill about the same room whatever the unit. The lines are kept in
+// grid units and placed (and sized) again whenever the model's scale changes.
+// One button steps through them: small grid, large grid, none. (The scene's
+// second grid button is hidden.)
 public class GridMaker : MonoBehaviour
 {
     public Transform lookAhead;
@@ -33,6 +38,7 @@ public class GridMaker : MonoBehaviour
     private bool toggleGrid = true;
 
     private float renderDistance = 0f;   // grid units
+    private double cell = 1.0;            // file units per grid unit
 
     // Parent of the grid lines, at the data-space origin: it follows the
     // floating origin (WorldOrigin), and the lines are in its local space.
@@ -44,8 +50,9 @@ public class GridMaker : MonoBehaviour
         // Create both grids and set initial states
         oneMeterGrid = CreateGrid(1f, 5);
         fiveMeterGrid = CreateGrid(5f, 15);
-        foreach (UnityEngine.UI.Text caption in new[] { OmText, FmText, lineRenderText })
+        foreach (UnityEngine.UI.Text caption in new[] { OmText, lineRenderText })
             if (caption != null) fullSize[caption] = caption.fontSize;
+        MergeButtons();
         ModelScale.Changed += Rescale;
         Rescale();
 
@@ -56,6 +63,27 @@ public class GridMaker : MonoBehaviour
     }
 
     void OnDestroy() => ModelScale.Changed -= Rescale;
+
+    // The small grid's button steps through the grids; the large grid's goes.
+    private void MergeButtons()
+    {
+        Button one = OmText != null ? OmText.GetComponentInParent<Button>(true) : null;
+        if (one != null)
+        {
+            for (int i = 0; i < one.onClick.GetPersistentEventCount(); i++)
+                one.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            one.onClick.AddListener(CycleGrid);
+        }
+        Button five = FmText != null ? FmText.GetComponentInParent<Button>(true) : null;
+        if (five != null && five != one) five.gameObject.SetActive(false);
+    }
+
+    // Off -> small grid -> large grid -> off.
+    public void CycleGrid()
+    {
+        if (isOneMeterGridActive || isFiveMeterGridActive) FiveMGrid();   // to the large grid, or off
+        else OneMGrid();
+    }
 
     // ---- Saved settings ----
     // Which grid is shown and whether it's drawn in full are remembered
@@ -144,14 +172,17 @@ public class GridMaker : MonoBehaviour
 
     private void UpdateCaptions()
     {
-        if (OmText != null) OmText.text = ModelScale.GridCaption(isOneMeterGridActive, 1);
-        if (FmText != null) FmText.text = ModelScale.GridCaption(isFiveMeterGridActive, 5);
+        // The one button says what it does next.
+        if (OmText != null)
+            OmText.text = isFiveMeterGridActive ? "Hide Grid"
+                        : ModelScale.GridCaption(false, isOneMeterGridActive ? 5 * cell : cell);
+        if (FmText != null) FmText.text = ModelScale.GridCaption(isFiveMeterGridActive, 5 * cell);
         FitCaptions();
     }
 
-    // The three grid buttons' captions share one size: the buttons' usual
+    // The two grid buttons' captions share one size: the buttons' usual
     // size, or, when one is too long for its button at that size (a longer
-    // unit: "Show 5 Mpc Grid"), the largest at which all three fit with a
+    // unit: "Show 5 Mpc Grid"), the largest at which both fit with a
     // margin at each side.
     private readonly Dictionary<UnityEngine.UI.Text, int> fullSize = new Dictionary<UnityEngine.UI.Text, int>();
     private const float CaptionMargin = 0.05f;   // of the button's width, each side
@@ -176,7 +207,8 @@ public class GridMaker : MonoBehaviour
     // named for its unit.
     private void Rescale()
     {
-        float k = ModelScale.PerUnit;
+        cell = ModelScale.RoundUnits(1f);
+        float k = (float)(ModelScale.PerUnit * cell);
         foreach (List<GridLine> grid in new[] { oneMeterGrid, fiveMeterGrid })
         {
             if (grid == null) continue;
@@ -250,7 +282,7 @@ public class GridMaker : MonoBehaviour
     private void UpdateGridVisibility(List<GridLine> grid)
     {
         // The viewer's place in grid units (data space over the scale).
-        Vector3 eye = WorldOrigin.ToWorld(lookAhead.position) / ModelScale.PerUnit;
+        Vector3 eye = WorldOrigin.ToWorld(lookAhead.position) / (float)(ModelScale.PerUnit * cell);
         foreach (GridLine line in grid)
         {
             Vector3 startPoint = line.start;
