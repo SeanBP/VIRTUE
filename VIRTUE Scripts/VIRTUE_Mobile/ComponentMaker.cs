@@ -124,7 +124,8 @@ public class ComponentMaker : MonoBehaviour
         // the settings menu, so those two buttons go and the rest close up in
         // the menu's 40-unit rows: the model list across the top, the Expand
         // slider (its caption above it) across the row under it, then the
-        // grids down the left and Model, Figures and Wireframe down the right.
+        // grids down the left and Model and Figures down the right, and
+        // Wireframe across the bottom row.
         foreach (string gone in new[] { "Upload Model", "Toggle Name Tags" })
         {
             Transform t = menu.Find(gone);
@@ -134,7 +135,7 @@ public class ComponentMaker : MonoBehaviour
         Transform modelText = fileDropdown.transform.Find("Model Text");
         if (modelText != null) modelText.gameObject.SetActive(false);
 
-        const float Left = -245f, Right = -90f, Middle = -167.5f, Cell = 155f, Both = 310f;
+        const float Left = -245f, Right = -90f, Middle = MenuMiddle, Cell = 155f, Both = MenuBoth;
         PlaceMenuItem(menu, "Model Dropdown", Middle, 185f, Both);
         FitExpandSlider(Middle, Both);
         PlaceMenuItem(menu, "1m Grid", Left, 105f, Cell);
@@ -142,7 +143,7 @@ public class ComponentMaker : MonoBehaviour
         PlaceMenuItem(menu, "GridRenderToggle", Left, 65f, Cell);
         PlaceMenuItem(menu, "Toggle Model", Right, 105f, Cell);
         PlaceMenuItem(menu, "Toggle Figures", Right, 65f, Cell);
-        PlaceMenuItem(menu, "Toggle Lines", Right, 25f, Cell);
+        PlaceMenuItem(menu, "Toggle Lines", Middle, 25f, Both);
     }
 
     // The Expand slider in the gap between the model list (bottom at 165)
@@ -156,11 +157,11 @@ public class ComponentMaker : MonoBehaviour
         if (explodeSlider == null) return;
         VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(explodeSlider, x, Bottom, width - Handle, Top - Bottom);
         var rt = (RectTransform)explodeSlider.transform;
+        // (the slider sets the handle's anchors to its own height, from 0 to
+        // 1, only once it updates: its height is the bar's plus sizeDelta.y,
+        // whatever its rect says now)
         if (explodeSlider.handleRect is RectTransform handle)
-        {
-            Rect r = handle.rect;
-            handle.sizeDelta += new Vector2(Handle - r.width, Handle - r.height);
-        }
+            handle.sizeDelta = new Vector2(Handle, Handle - rt.sizeDelta.y);
         float centre = Bottom + Handle / 2f;
         rt.anchoredPosition = new Vector2(x, centre);
         if (rt.Find("Text") is RectTransform caption)
@@ -229,6 +230,26 @@ public class ComponentMaker : MonoBehaviour
         else
             FileSelection.ShowSelection(fileDropdown, -1);
     }
+
+    // The menu as tall as the navigation menu and level with it (same rows),
+    // its title centred across it. In Awake, before PauseMenu.Start records
+    // the menus' places; the slider itself is fitted in Start, after the
+    // event menu has copied it for its speed row.
+    void Awake()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        if (!(menu is RectTransform rt) || pause == null || pause.navigationMenu == null) return;
+        VirtueCore.Shared.SettingsMenuLayout.MatchHeight(rt, pause.navigationMenu.GetComponent<RectTransform>());
+        if (menu.Find("Menu Text") is RectTransform title)
+        {
+            title.anchoredPosition = new Vector2(MenuMiddle, title.anchoredPosition.y);
+            title.sizeDelta = new Vector2(MenuBoth, title.sizeDelta.y);
+            if (title.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text) text.alignment = TextAnchor.MiddleCenter;
+        }
+    }
+
+    private const float MenuMiddle = -167.5f, MenuBoth = 310f;
 
     // Start is called before the first frame update
     void Start()
