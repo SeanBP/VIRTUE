@@ -124,8 +124,8 @@ public class ComponentMaker : MonoBehaviour
         // the settings menu, so those two buttons go and the rest close up in
         // the menu's 40-unit rows: the model list across the top, the Expand
         // slider (its caption above it) across the row under it, then the
-        // grids down the left and Model and Figures down the right, and
-        // Wireframe across the bottom row.
+        // grids and Cutaway down the left and Model, Figures and Wireframe
+        // down the right.
         foreach (string gone in new[] { "Upload Model", "Toggle Name Tags" })
         {
             Transform t = menu.Find(gone);
@@ -143,7 +143,9 @@ public class ComponentMaker : MonoBehaviour
         PlaceMenuItem(menu, "GridRenderToggle", Left, 65f, Cell);
         PlaceMenuItem(menu, "Toggle Model", Right, 105f, Cell);
         PlaceMenuItem(menu, "Toggle Figures", Right, 65f, Cell);
-        PlaceMenuItem(menu, "Toggle Lines", Middle, 25f, Both);
+        PlaceMenuItem(menu, "Toggle Lines", Right, 25f, Cell);
+        VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), ToggleCutaway);
+        PlaceMenuItem(menu, "Toggle Cutaway", Left, 25f, Cell);
     }
 
     // The Expand slider in the gap between the model list (bottom at 165)
@@ -791,6 +793,13 @@ public class ComponentMaker : MonoBehaviour
         catch { }
     }
 
+    // The model cut open, to see inside (VirtueCore.Models.Cutaway): each
+    // press the next cut (side, top, none).
+    public void ToggleCutaway()
+    {
+        VirtueCore.Models.Cutaway.Cycle(activeModel != null ? activeModel.transform : null, Camera.main);
+    }
+
     public void ToggleFigures()
     {
         if (figures.activeSelf)
@@ -936,6 +945,7 @@ public class ComponentMaker : MonoBehaviour
 
     public void ResetModelState()
     {
+        VirtueCore.Models.Cutaway.Clear(activeModel != null ? activeModel.transform : null);
         // The parts are about to be destroyed; stop culling them.
         Culler.Clear();
 

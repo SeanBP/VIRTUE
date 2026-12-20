@@ -429,6 +429,13 @@ public class ComponentMaker : MonoBehaviour
 
 
 
+    // The model cut open, to see inside (VirtueCore.Models.Cutaway): each
+    // press the next cut (side, top, none).
+    public void ToggleCutaway()
+    {
+        VirtueCore.Models.Cutaway.Cycle(activeModel != null ? activeModel.transform : null, Camera.main);
+    }
+
     public void ToggleFigures()
     {
         figures.SetActive(!figures.activeSelf);
@@ -719,6 +726,7 @@ public class ComponentMaker : MonoBehaviour
 
     public void ResetModelState()
     {
+        VirtueCore.Models.Cutaway.Clear(activeModel != null ? activeModel.transform : null);
         activeModel = null;
         loadingModel = true;
         wireText.text = "Show Wireframe";
@@ -844,7 +852,8 @@ public class ComponentMaker : MonoBehaviour
                     if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(componentListWrapper.header.length_unit, out double metresPerUnit))
                         scale = (float)metresPerUnit;
 
-                    scale *= componentListWrapper.header.scale;
+                    scale *= componentListWrapper.header.scale;
+
                     // The grids and figures follow the model's unit and scale (or, if it
                     // gives neither, the event file's).
                     VirtueCore.Models.ModelScale.FromModel(scale, componentListWrapper.header.length_unit, componentListWrapper.header.units_given);

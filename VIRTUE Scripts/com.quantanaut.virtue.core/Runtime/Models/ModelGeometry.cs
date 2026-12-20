@@ -139,7 +139,7 @@ namespace VirtueCore.Models
                     lineRenderer.SetPosition(0, vertices[edges[i, 0]]);
                     lineRenderer.SetPosition(1, vertices[edges[i, 1]]);
 
-                    lineRenderer.sharedMaterial = SharedMaterials.Line(-1);
+                    lineRenderer.sharedMaterial = SharedMaterials.ModelLine(-1);
 
                     lines[i].transform.parent = prism.transform;
                     lines[i].transform.localPosition = Vector3.zero;
@@ -273,7 +273,7 @@ namespace VirtueCore.Models
                 lineRenderer.endWidth = lineThickness;
                 lineRenderer.SetPosition(0, vertices[edges[i, 0]]);
                 lineRenderer.SetPosition(1, vertices[edges[i, 1]]);
-                lineRenderer.sharedMaterial = SharedMaterials.Line(-1);
+                lineRenderer.sharedMaterial = SharedMaterials.ModelLine(-1);
 
                 line.transform.parent = hexahedron.transform;
                 line.transform.localPosition = Vector3.zero;
@@ -343,7 +343,7 @@ namespace VirtueCore.Models
             // (its own material: its queue is set per part, and tours fade
             // its alpha)
             Material material = new Material(glowing && VirtueCore.Shared.EventMaterials.GlowLineShader != null
-                ? VirtueCore.Shared.EventMaterials.GlowLineShader : Shader.Find("Sprites/Default")) { name = "Line" };
+                ? VirtueCore.Shared.EventMaterials.GlowLineShader : Cutaway.LineShader) { name = "Line" };
             material.color = new Color(1f, 1f, 1f, rgba[3]);
             material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
             lineRenderer.sharedMaterial = material;
@@ -393,12 +393,13 @@ namespace VirtueCore.Models
         // instead of a lit surface (see PartShader).
         [ThreadStatic] private static bool glowing;
 
-        // A part's shader: Transparent/Diffuse, or for a glowing one
+        // A part's shader: Hidden/VIRTUE/ModelDiffuse (Transparent/Diffuse,
+        // with the cutaway: Cutaway), or for a glowing one
         // Hidden/VIRTUE/GlowSolid (unshaded light added to what is behind).
         private static Shader PartShader()
         {
             Shader glow = glowing ? VirtueCore.Shared.EventMaterials.GlowSolidShader : null;
-            return glow != null ? glow : Shader.Find("Transparent/Diffuse");
+            return glow != null ? glow : Cutaway.PartShader;
         }
 
         // A glowing spheroid ("glow": true): soft light that always faces
@@ -600,7 +601,7 @@ namespace VirtueCore.Models
 
             lineRenderer.positionCount = segments + 1;
             lineRenderer.widthMultiplier = lineThickness;
-            lineRenderer.sharedMaterial = SharedMaterials.Line();
+            lineRenderer.sharedMaterial = SharedMaterials.ModelLine();
 
             for (int i = 0; i <= segments; i++)
             {
@@ -678,7 +679,7 @@ namespace VirtueCore.Models
                     lines[lineIndex].transform.position = start;
                     lines[lineIndex].AddComponent<LineRenderer>();
                     lr = lines[lineIndex].GetComponent<LineRenderer>();
-                    lr.sharedMaterial = SharedMaterials.Line(-1);
+                    lr.sharedMaterial = SharedMaterials.ModelLine(-1);
                     lr.SetWidth(lineThickness, lineThickness);
                     lr.SetPosition(0, start);
                     lr.SetPosition(1, end);
@@ -697,7 +698,7 @@ namespace VirtueCore.Models
                         lines[lineIndex].transform.position = start;
                         lines[lineIndex].AddComponent<LineRenderer>();
                         lr = lines[lineIndex].GetComponent<LineRenderer>();
-                        lr.sharedMaterial = SharedMaterials.Line(-1);
+                        lr.sharedMaterial = SharedMaterials.ModelLine(-1);
                         lr.SetWidth(lineThickness, lineThickness);
                         lr.SetPosition(0, start);
                         lr.SetPosition(1, end);
@@ -716,7 +717,7 @@ namespace VirtueCore.Models
                             lines[lineIndex].transform.position = start;
                             lines[lineIndex].AddComponent<LineRenderer>();
                             lr = lines[lineIndex].GetComponent<LineRenderer>();
-                            lr.sharedMaterial = SharedMaterials.Line(-1);
+                            lr.sharedMaterial = SharedMaterials.ModelLine(-1);
                             lr.SetWidth(lineThickness, lineThickness);
                             lr.SetPosition(0, start);
                             lr.SetPosition(1, end);
@@ -736,7 +737,7 @@ namespace VirtueCore.Models
                     lines[lineIndex].transform.position = start;
                     lines[lineIndex].AddComponent<LineRenderer>();
                     lr = lines[lineIndex].GetComponent<LineRenderer>();
-                    lr.sharedMaterial = SharedMaterials.Line(100);
+                    lr.sharedMaterial = SharedMaterials.ModelLine(100);
                     lr.SetWidth(lineThickness, lineThickness);
                     lr.SetPosition(0, start);
                     lr.SetPosition(1, end);
@@ -755,7 +756,7 @@ namespace VirtueCore.Models
                         lines[lineIndex].transform.position = start;
                         lines[lineIndex].AddComponent<LineRenderer>();
                         lr = lines[lineIndex].GetComponent<LineRenderer>();
-                        lr.sharedMaterial = SharedMaterials.Line(-1);
+                        lr.sharedMaterial = SharedMaterials.ModelLine(-1);
                         lr.SetWidth(lineThickness, lineThickness);
                         lr.SetPosition(0, start);
                         lr.SetPosition(1, end);
@@ -920,7 +921,7 @@ namespace VirtueCore.Models
             LineRenderer lineRenderer = lineObject.AddComponent<LineRenderer>();
 
             // Set line material and appearance
-            lineRenderer.sharedMaterial = SharedMaterials.Line();
+            lineRenderer.sharedMaterial = SharedMaterials.ModelLine();
             lineRenderer.startWidth = lineThickness;
             lineRenderer.endWidth = lineThickness;
             lineRenderer.positionCount = 2;

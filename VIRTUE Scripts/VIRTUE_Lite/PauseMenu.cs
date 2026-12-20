@@ -151,16 +151,18 @@ public class PauseMenu : MonoBehaviour
 
     // The name tags' switch is in the settings menu, so the model menu's own
     // button goes, and a Figures button (the scene has no button for them)
-    // is added, made like the Model one. Then, as in Desktop: the model list
-    // across the top, the Expand slider (its caption above it) across the
-    // row under it, then the grids down the left and Model, Figures and
-    // Wireframe down the right.
+    // is added, made like the Model one, and a Cutaway one. Then, as in
+    // Desktop: the model list across the top, the Expand slider (its caption
+    // above it) across the row under it, then the grids and Cutaway down the
+    // left and Model, Figures and Wireframe down the right.
     private void ArrangeModelMenu()
     {
         Transform menu = modelMenu.transform;
         Transform tags = menu.Find("Toggle Name Tags");
         if (tags != null) tags.gameObject.SetActive(false);
         AddFiguresButton(menu);
+        if (componentMaker != null)
+            VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), componentMaker.ToggleCutaway);
 
         PlaceModelMenuItem(menu, "Model Dropdown", -130f, 140f, 230f);
         VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(menu.Find("Explode")?.GetComponent<Slider>(), -130f, 95f, 220f, 30f);
@@ -170,6 +172,7 @@ public class PauseMenu : MonoBehaviour
         PlaceModelMenuItem(menu, "Toggle Model", -75f, 80f, 120f);
         PlaceModelMenuItem(menu, "Toggle Figures", -75f, 50f, 120f);
         PlaceModelMenuItem(menu, "Toggle Lines", -75f, 20f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Cutaway", -190f, 20f, 110f);
     }
 
     private void AddFiguresButton(Transform menu)

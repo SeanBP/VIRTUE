@@ -167,12 +167,15 @@ public class PauseMenu : MonoBehaviour
     // The name tags' switch is in the settings menu, so the model menu's own
     // button goes and the rest close up: the model list across the top, the
     // Expand slider (its caption above it) across the row under it, then the
-    // grids down the left and Model, Figures and Wireframe down the right.
+    // grids and Cutaway down the left and Model, Figures and Wireframe down
+    // the right.
     private void ArrangeModelMenu()
     {
         Transform menu = modelMenu.transform;
         Transform tags = menu.Find("Toggle Name Tags");
         if (tags != null) tags.gameObject.SetActive(false);
+        if (componentMaker != null)
+            VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), componentMaker.ToggleCutaway);
         PlaceModelMenuItem(menu, "Model Dropdown", -130f, 140f, 230f);
         VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(menu.Find("Explode")?.GetComponent<Slider>(), -130f, 95f, 220f, 30f);
         PlaceModelMenuItem(menu, "1m Grid", -190f, 80f, 110f);
@@ -181,6 +184,7 @@ public class PauseMenu : MonoBehaviour
         PlaceModelMenuItem(menu, "Toggle Model", -75f, 80f, 120f);
         PlaceModelMenuItem(menu, "Toggle Figures", -75f, 50f, 120f);
         PlaceModelMenuItem(menu, "Toggle Lines", -75f, 20f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Cutaway", -190f, 20f, 110f);
     }
 
     private static void PlaceModelMenuItem(Transform menu, string name, float x, float y, float width)

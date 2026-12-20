@@ -42,5 +42,24 @@ namespace VirtueCore.Shared
             }
             return material;
         }
+
+        // The same for a model's lines and outlines, with the model shader
+        // that the cutaway cuts (Hidden/VIRTUE/ModelLine; Models.Cutaway).
+        private static readonly Dictionary<int, Material> modelLineMaterials = new Dictionary<int, Material>();
+
+        public static Material ModelLine(int renderQueue = -1)
+        {
+            if (!modelLineMaterials.TryGetValue(renderQueue, out Material material) || material == null)
+            {
+                material = new Material(VirtueCore.Models.Cutaway.LineShader)
+                {
+                    name = "Shared Model Line Material (" + renderQueue + ")",
+                    renderQueue = renderQueue,
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+                modelLineMaterials[renderQueue] = material;
+            }
+            return material;
+        }
     }
 }

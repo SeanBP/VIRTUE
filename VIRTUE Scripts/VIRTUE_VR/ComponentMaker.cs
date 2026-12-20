@@ -327,6 +327,13 @@ public class ComponentMaker : MonoBehaviour
 
 
 
+    // The model cut open, to see inside (VirtueCore.Models.Cutaway): each
+    // press the next cut (side, top, none).
+    public void ToggleCutaway()
+    {
+        VirtueCore.Models.Cutaway.Cycle(activeModel != null ? activeModel.transform : null, Camera.main);
+    }
+
     public void ToggleFigures()
     {
         if (figures.activeSelf)
@@ -603,6 +610,7 @@ public class ComponentMaker : MonoBehaviour
 
     public void ResetModelState()
     {
+        VirtueCore.Models.Cutaway.Clear(activeModel != null ? activeModel.transform : null);
         activeModel = null;
         loadingModel = true;
         wireText.text = "Show Wireframe";
