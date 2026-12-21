@@ -6,8 +6,9 @@ using UnityEngine.UI;
 namespace VirtueCore.Shared
 {
     // The credits, as a scrollable panel over everything else: the logos
-    // along the top, then the full credits (acknowledgments, music and the
-    // data sources) from Resources/VirtueCredits/Credits.txt.
+    // along the top, then the full credits (acknowledgments, music and where
+    // to find the data sources: each edition's Sources.txt, next to its
+    // models and events) from Resources/VirtueCredits/Credits.txt.
     //
     // Built at runtime from the scene's "Credit Display" object, so the
     // scenes stay as they are: Attach moves that object onto its own overlay

@@ -1,0 +1,125 @@
+VIRTUE: sources of the models and events
+
+Where each model and event comes from: the data, software and publications behind it.
+OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/copyright), fetched through the Overpass API.
+
+== Software ==
+Pythia 8: C. Bierlich et al., SciPost Phys. Codebases 8 (2022), pythia.org
+Geant4: S. Agostinelli et al., NIM A 506 (2003) 250, geant4.web.cern.ch
+ROOT: root.cern
+
+== Brookhaven (BNL) ==
+Models
+  STAR: Run 22 geometry from star-sw (github.com/star-bnl/star-sw) via the BNL SDCC; K. H. Ackermann et al., NIM A 499 (2003) 624
+  sPHENIX: event-display GDML (sphenix.bnl.gov/edisplay/gdml) and simulation macros (github.com/sPHENIX-Collaboration/macros)
+  ePIC: DD4hep geometry, github.com/eic/epic (commit bf5f63d, epic_craterlake_18x275)
+  ePIC IP6 Menagerie (Desktop, Mobile and VR): engineering model from the EIC Project Menagerie, eic.jlab.org/Menagerie
+  Second EIC detector (IP8): placeholder; arXiv:2511.05638, arXiv:2208.14575
+Events
+  STAR: real p+p collisions at 510 GeV, Run 22, via the BNL SDCC
+  sPHENIX: real data and one HIJING event, github.com/sPHENIX-Collaboration/sPHENIXDisplayEventCache
+  ePIC: Pythia 8 NC DIS at 18×275 GeV, abconv, npsim (dd4hep.web.cern.ch), EICrecon (github.com/eic/EICrecon)
+  Au+Au collisions: AMPT v1.51/v2.51 (string melting), Z.-W. Lin, C. M. Ko, B.-A. Li, B. Zhang and S. Pal, Phys. Rev. C 72 (2005) 064901; code at myweb.ecu.edu/linz/ampt
+Layout
+  OSM; STAR Note 121; BNL-222485; BNL-228299-2025; arXiv:2509.18558; arXiv:2606.22265; PAC 2009 MO6RFP025
+  Beamline: RHIC Design Manual; LHC Design Report; V. Ptitsyn, Yu. Shatunov, NIM A 398 (1997) 126; A. Luccio, F. Pilat, PAC 1997; EPAC 1998 TUP05F
+
+== CERN ==
+Models
+  ATLAS: GeoModel, Run 3 layout, geomodel.web.cern.ch/atlas-geometry-data
+  CMS: iSpy-webgl (github.com/cms-outreach/ispy-webgl); root.cern.ch/files/cms.root
+  ALICE: root.cern.ch/files/alice2.root
+  LHCb: root.cern.ch/files/lhcbfull.root
+  FASER: JINST 19 (2024) P05066
+  SND@LHC: JINST 19 (2024) P05067
+  LHCf: JINST 3 (2008) S08006
+  TOTEM: JINST 3 (2008) S08007
+  MoEDAL-MAPP: J. Pinfold, Phil. Trans. R. Soc. A 377 (2019) 20190382; arXiv:2209.03988
+  ALEPH, DELPHI, L3, OPAL: simplified, from nominal dimensions
+Events
+  ATLAS: real 2012 collisions, CERN Open Data record 363
+  CMS: real 2011–12 collisions, CERN Open Data record 300
+  ALICE: real pp collisions, CERN Open Data record 1201
+  LHCb: real data, CERN Open Data record 400 and Phoenix (github.com/HSF/phoenix); simulated Run 3 collisions from Phoenix
+  ALEPH, DELPHI, L3, OPAL: Pythia 8 with an idealized detector response
+Layout
+  OSM; "LHC Machine", JINST 3 S08001 (2008); LHC Design Report, vol. 1; IPAC2014 MOPRI095; K. Huebner et al., EPAC 1990; R. Corsini et al., arXiv:physics/0008130; CERN-2013-005; CERN photo record 969806
+
+== DESY ==
+Models
+  H1, ZEUS, HERMES, HERA-B: simplified, from nominal dimensions
+Events
+  H1, ZEUS, HERMES, HERA-B: Pythia 8 with an idealized detector response
+Layout
+  DESY; OSM; J. Krueger, DESY F35-92-02 (1992)
+
+== Fermilab ==
+Models
+  CDF: root.cern.ch/files/cdf.root
+  D0: root.cern.ch/files/d0.root
+Events
+  CDF, D0: Pythia 8, proton-antiproton at 1.96 TeV
+Layout
+  OSM; Vivoli et al., IPAC2015 THPF119; NAPAC2016 THPOA29; Fermilab History and Archives; FermiNews (1978); Waymarking WM7FYA
+
+== Jefferson Lab ==
+Models
+  Hall A (SBS): g4sbs, GMn configuration (github.com/JeffersonLab/g4sbs); J. Alcorn et al., NIM A 522 (2004) 294
+  CLAS12: GEMC clas12Tags 6.1 (github.com/gemc/clas12Tags)
+  Hall C: SIMC (github.com/JeffersonLab/simc_gfortran); hallc_replay (github.com/JeffersonLab/hallc_replay); arXiv:2503.08706
+  GlueX: HDDS 4.18.2 (github.com/JeffersonLab/hdds)
+Events
+  Hall A (SBS): g4sbs elastic generator, GMn SBS-4 kinematics
+  CLAS12: dvcsgen and clasdis (github.com/JeffersonLab/clas12-mcgen), GEMC, coatjava (github.com/JeffersonLab/coatjava)
+  Hall C: SIMC
+  GlueX: genr8 and hdgeant4 (github.com/JeffersonLab/hdgeant4)
+Layout
+  OSM; JLab
+
+== SLAC ==
+Models
+  Mark I, SLD, BaBar: simplified, from nominal dimensions
+  SLAC-MIT (End Station A): F. F. Hall et al., The Stanford Two-Mile Accelerator (1968), ch. 27; K. L. Brown, SLAC-75 (1967); M. Riordan, SLAC-PUB-5724 (1992); G. Petratos et al., SLAC-PUB-5678 (1991)
+Events
+  Mark I, SLD, BaBar: Pythia 8 with an idealized detector response
+  SLAC-MIT (End Station A): Pythia 8 with an idealized spectrometer response
+Layout
+  OSM; T. Fieguth et al., SLAC-PUB-6812 (1995); A. P. Sabersky, SPEAR-NOTE-3 (1970)
+
+== Neutrino Detectors ==
+Models
+  Super-Kamiokande: WCSim (github.com/WCSim/WCSim); NIM A 501 (2003) 418
+  IceCube: IceCube open data (icecube.umd.edu/PublicData); arXiv:1612.05093
+  NOvA: arXiv:2109.12220; arXiv:2410.10222; NOvA public event display
+  OPERA: CERN Open Data event-display geometry; JINST 4 P04018 (2009)
+Events
+  Super-Kamiokande: WCSim simulation
+  IceCube: real data, IceCube open data, runs 121585 and 122252 (2013)
+  NOvA: real data digitized from NOvA's public event displays (nova-nusoft.fnal.gov/public, news.fnal.gov)
+  OPERA: real data, CERN Open Data, doi:10.7483/OPENDATA.OPERA.*
+
+== Particle Physics ==
+Events
+  Partons in a Polarized Proton: parton densities from CT18NNLO, T.-J. Hou et al., Phys. Rev. D 103 (2021) 014013; quark positions from M. Diehl and P. Kroll, Eur. Phys. J. C 73 (2013) 2397; gluon spread from H1, Eur. Phys. J. C 73 (2013) 2466; transverse momenta from A. Bacchetta et al. (MAPTMD24), JHEP 08 (2024) 232; Sivers shift from M. Anselmino et al., JHEP 04 (2017) 046
+
+== Astrophysics ==
+Models
+  Celestial Sphere: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991)
+  Local Universe, Local Universe Overview: real galaxies of the 2MASS Redshift Survey, J. P. Huchra et al., ApJS 199 (2012) 26, with galaxy groups from E. Tempel et al., A&A 618 (2018) A81; the gas between them is modeled from the galaxies' density
+Events
+  Cartwheel Galaxy: simplified simulation of the collision, after F. Renaud et al., MNRAS 473 (2018) 585; today's stars from the Webb picture of the Cartwheel (NASA, ESA, CSA, STScI, Webb ERO Production Team); G1 shown as the intruder, one of the proposed companions
+  Cosmic Web: simplified simulation (second-order Lagrangian perturbation theory); cosmology from the Planck Collaboration, A&A 641 (2020) A6; starting fluctuations from D. J. Eisenstein and W. Hu, ApJ 496 (1998) 605
+  Milky Way: simplified model; disk and bulge sizes and masses from J. Bland-Hawthorn and O. Gerhard, ARA&A 54 (2016) 529, M. Jurić et al., ApJ 673 (2008) 864, and M. Portail et al., MNRAS 465 (2017) 1621; bulge and bar shape from C. Wegg and O. Gerhard, MNRAS 435 (2013) 1874, and C. Wegg, O. Gerhard and M. Portail, MNRAS 450 (2015) 4050; rotation curve from A.-C. Eilers et al., ApJ 871 (2019) 120
+  Milky Way + Andromeda: simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9; rotation curves from A.-C. Eilers et al., ApJ 871 (2019) 120, and L. Chemin, C. Carignan and T. Foster, ApJ 705 (2009) 1395; Andromeda's stellar mass from A. Tamm et al., A&A 546 (2012) A4
+  Cygnus X-1, Cygnus X-1 System: simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
+  Gravitational Wave: simplified model of a black hole merger; masses, distance and peak strain of GW150914 from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 116 (2016) 061102; ring distortions amplified
+  Neutron Star Merger: simplified model of two neutron star mergers; GW170817's masses from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 119 (2017) 161101; its kilonova debris from V. A. Villar et al., ApJL 851 (2017) L21; black hole ringdown from E. Berti, V. Cardoso and C. M. Will, Phys. Rev. D 73 (2006) 064030; the collapse and jet shown early
+  RBH-1 Superkick: simplified model of a black hole merger and its recoil; superkick from J. A. González et al., Phys. Rev. Lett. 98 (2007) 231101, and M. Campanelli et al., Phys. Rev. Lett. 98 (2007) 231102; RBH-1's speed and mass from P. van Dokkum et al., arXiv:2512.04166; its progenitor's spin from T. Islam, T. Venumadhav and D. Wadekar, arXiv:2601.18986; ring distortions and their one-sidedness amplified
+  Rose Galaxy: simplified simulation of the encounter, starting from the model of C. A. M. Coelho, "Dinâmica de braços espirais na interação galáctica simulada de Arp 273", bachelor's thesis, Universidade de São Paulo (2025), and C. A. M. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991); the simulated stars hand over to the picture's in the last 160 million years
+  SN 2011fe: simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
+
+== Biochemistry ==
+Events
+  ATP Synthase: structure PDB 6OQR, M. Sobti et al., Nat. Commun. 11 (2020) 2615
+  DNA Transcription: structure PDB 6ALH, J. Y. Kang et al., eLife 6 (2017) e25478; DNA beyond it and the free RNA are modeled
+  Kinesin: structure PDB 3J8Y, Z. Shang et al., eLife 3 (2014) e04686; stalk and cargo are modeled
