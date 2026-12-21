@@ -14,7 +14,7 @@ namespace VirtueCore.Shared
     // a title whose parent isn't a panel at least as wide as the title.
     public static class MenuHeadings
     {
-        private static readonly Regex Title = new Regex(@"^\s*(Tour|Settings|Model|Event|Camera) Menu\s*$");
+        private static readonly Regex Title = new Regex(@"^\s*(File|Tour|Settings|Model|Event|Camera) Menu\s*$");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Init()

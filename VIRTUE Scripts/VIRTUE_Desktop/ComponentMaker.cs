@@ -100,11 +100,14 @@ public class ComponentMaker : MonoBehaviour
 
     // The model list opens in a file browser window (VirtueCore.Shared.FileBrowser)
     // with folders and search, built-in and user models together.
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource { get; private set; }
+
     private void AttachFileBrowser()
     {
         Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
         if (menu == null) return;
-        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        VirtueCore.Shared.FileBrowser.Attach(BrowserSource = new VirtueCore.Shared.FileBrowser.Source
         {
             dropdown = fileDropdown,
             title = "Model Files",

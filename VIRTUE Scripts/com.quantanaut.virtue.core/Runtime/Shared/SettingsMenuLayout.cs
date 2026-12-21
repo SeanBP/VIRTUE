@@ -12,12 +12,13 @@ namespace VirtueCore.Shared
     //     the sliders, sharing the grid's height between them, each with its
     //     caption under it;
     //   - the version, then the title across the top.
-    // Given the navigation menu beside it, the menu is made exactly as tall
-    // and moved level with it, so its edges and its rows of buttons line up
-    // with the navigation menu's (both use 30-unit rows).
+    // Given the navigation menu beside it, the menu is made as tall as it,
+    // less any whole rows it would leave empty, and moved level with its
+    // bottom, so its edges and its rows of buttons line up with the
+    // navigation menu's (both use 30-unit rows).
     public static class SettingsMenuLayout
     {
-        private const float Margin = 7.5f, VersionRow = 16f, TitleRow = 30f, TopMargin = 2f;
+        private const float Margin = 7.5f, VersionRow = 16f, TitleRow = 30f, TopMargin = 2f, NavRow = 30f;
 
         // Returns how far the menu was moved up (to save with its position).
         public static float Arrange(RectTransform menu, RectTransform matchTo = null)
@@ -58,7 +59,11 @@ namespace VirtueCore.Shared
                 matchTo.GetWorldCorners(corners);
                 matchBottom = parent.InverseTransformPoint(corners[0]).y;
                 float matchTop = parent.InverseTransformPoint(corners[1]).y;
-                menuHeight = (matchTop - matchBottom) / menu.localScale.y;
+                float matchHeight = (matchTop - matchBottom) / menu.localScale.y;
+                // No taller than it needs: whole rows it would leave empty are
+                // dropped, so its top stays on a row line of the navigation menu.
+                while (matchHeight - NavRow >= menuHeight) matchHeight -= NavRow;
+                menuHeight = matchHeight;
             }
             float above = menuHeight - top;
             float titleHeight = Mathf.Min(TitleRow, above * 0.65f);

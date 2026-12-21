@@ -260,6 +260,11 @@ namespace VirtueCore.Shared
                     var data = new Dictionary<string, object>();
                     if (evt.TryGetValue("info_text", out object info)) { data["info_text"] = info; evt.Remove("info_text"); }
                     if (evt.TryGetValue("energy_scale", out object es)) { data["energy_scale"] = es; evt.Remove("energy_scale"); }
+                    if (evt.TryGetValue("loop", out object lp))
+                    {
+                        if (!(lp is bool)) throw new FormatException(where + ": \"loop\" must be true or false");
+                        data["loop"] = lp; evt.Remove("loop");
+                    }
                     if (data.Count > 0) evt["event_data"] = data;
                     NormalizeObjectLists(evt, where, typeDefaults, rad, collections);
                 }

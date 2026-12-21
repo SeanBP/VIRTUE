@@ -223,8 +223,12 @@ namespace VirtueCore.Events
         }
 
         // One end of a moving line (key: "start_path" or "end_path", see
-        // FileFormat), over the line's time and with its params.
-        public static EventPath LineEnd(Dictionary<string, object> obj, string key, double c, string label)
+        // FileFormat), over the line's time and with its params. With a cache,
+        // it shares a compiled path with the particles and line ends that have
+        // the same formulas and constants (a ring's particle and the lines
+        // joining it, say).
+        public static EventPath LineEnd(Dictionary<string, object> obj, string key, double c, string label,
+            Cache cache = null)
         {
             if (!obj.TryGetValue(key, out object path)) return null;
             var end = new Dictionary<string, object>
@@ -233,7 +237,7 @@ namespace VirtueCore.Events
                 { "time", new List<object> { obj["time"], obj["time_end"] } }
             };
             if (obj.TryGetValue("params", out object p)) end["params"] = p;
-            return FromJson(end, c, label + (key == "start_path" ? ", start" : ", end"));
+            return FromJson(end, c, label + (key == "start_path" ? ", start" : ", end"), cache);
         }
 
         // A particle's colour channels that are formulas of t (FileFormat

@@ -14,7 +14,6 @@ using TriLibCore.General;
 using TriLibCore.Mappers;
 using TriLibCore.Utils;
 using UnityEngine.Networking;
-using NativeFilePickerNamespace;
 using UnityEngine.Android;
 using VirtueCore.Models;
 using VirtueCore.Tours;
@@ -95,6 +94,8 @@ public class ComponentMaker : MonoBehaviour
     // caption beside it, like the event menu's speed row.
     private VirtueCore.Shared.FileBrowser.Source browserSource;
     private readonly List<string> browserPaths = new List<string>();
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource => browserSource;
 
     private void AttachFileBrowser()
     {
@@ -122,93 +123,89 @@ public class ComponentMaker : MonoBehaviour
         if (menu == null) return;
         // Adding a model is in the file window, and the name tags' switch in
         // the settings menu, so those two buttons go and the rest close up in
-        // the menu's 40-unit rows: the model list across the top, the Expand
-        // slider (its caption above it) across the row under it, then the
-        // grids and Cutaway down the left and Model, Figures and Wireframe
-        // down the right.
+        // the menu's 40-unit rows, laid out like the event menu: the Expand
+        // row (caption left, slider right) across the top, then the grids
+        // and Cutaway down the left and Model, Figures and Wireframe down the
+        // right.
         foreach (string gone in new[] { "Upload Model", "Toggle Name Tags" })
         {
             Transform t = menu.Find(gone);
             if (t != null) t.gameObject.SetActive(false);
         }
-        // The dropdown's old caption would sit over the slider's row.
+        // The dropdown's old caption would sit over the row above it.
         Transform modelText = fileDropdown.transform.Find("Model Text");
         if (modelText != null) modelText.gameObject.SetActive(false);
 
-        const float Left = -245f, Right = -90f, Middle = MenuMiddle, Cell = 155f, Both = MenuBoth;
-        PlaceMenuItem(menu, "Model Dropdown", Middle, 185f, Both);
-        FitExpandSlider(Middle, Both);
-        PlaceMenuItem(menu, "1m Grid", Left, 105f, Cell);
-        PlaceMenuItem(menu, "5m Grid", Left, 65f, Cell);
-        PlaceMenuItem(menu, "GridRenderToggle", Left, 65f, Cell);
-        PlaceMenuItem(menu, "Toggle Model", Right, 105f, Cell);
-        PlaceMenuItem(menu, "Toggle Figures", Right, 65f, Cell);
-        PlaceMenuItem(menu, "Toggle Lines", Right, 25f, Cell);
+        // The model list is the File menu's (FileMenu): the dropdown stays,
+        // hidden, holding the list.
+        fileDropdown.gameObject.SetActive(false);
+        MenuGrid.Place(menu, "1m Grid", MenuGrid.Left, 2);
+        MenuGrid.Place(menu, "5m Grid", MenuGrid.Left, 1);
+        MenuGrid.Place(menu, "GridRenderToggle", MenuGrid.Left, 1);
+        MenuGrid.Place(menu, "Toggle Model", MenuGrid.Right, 2);
+        MenuGrid.Place(menu, "Toggle Figures", MenuGrid.Right, 1);
+        MenuGrid.Place(menu, "Toggle Lines", MenuGrid.Right, 0);
         VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), ToggleCutaway);
-        PlaceMenuItem(menu, "Toggle Cutaway", Left, 25f, Cell);
+        MenuGrid.Place(menu, "Toggle Cutaway", MenuGrid.Left, 0);
+        float top = MenuGrid.RowY(ModelRows - 1);
+        BuildExpandRow(menu.Find("1m Grid")?.GetComponent<Button>(), new Vector2(MenuGrid.Left, top), new Vector2(MenuGrid.Right, top));
     }
 
-    // The Expand slider in the gap between the model list (bottom at 165)
-    // and the top row of buttons (top at 125): its round handle, taller than
-    // the bar, is sized to sit clear of the buttons below, and the bar is
-    // shortened by a handle's width so the handle stays inside the menu at
-    // either end; the caption fills what's left above it.
-    private void FitExpandSlider(float x, float width)
+    // The Expand row, as the event menu's Speed row (VirtueCore.Shared.
+    // EventSpeedRow): the caption in one cell of the grid, and the slider,
+    // without its own caption, sized to the cell beside it.
+    private void BuildExpandRow(Button cellTemplate, Vector2 captionPos, Vector2 sliderPos)
     {
-        const float Bottom = 126f, Top = 165f, Handle = 24f;
-        if (explodeSlider == null) return;
-        VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(explodeSlider, x, Bottom, width - Handle, Top - Bottom);
-        var rt = (RectTransform)explodeSlider.transform;
-        // (the slider sets the handle's anchors to its own height, from 0 to
-        // 1, only once it updates: its height is the bar's plus sizeDelta.y,
-        // whatever its rect says now)
-        if (explodeSlider.handleRect is RectTransform handle)
-            handle.sizeDelta = new Vector2(Handle, Handle - rt.sizeDelta.y);
-        float centre = Bottom + Handle / 2f;
-        rt.anchoredPosition = new Vector2(x, centre);
-        if (rt.Find("Text") is RectTransform caption)
+        if (explodeSlider == null || cellTemplate == null) return;
+        Transform menu = cellTemplate.transform.parent;
+        if (menu.Find("Expand Caption") == null)
         {
-            float low = Bottom + Handle, height = Top - low;
-            caption.anchoredPosition = new Vector2(0f, low + height / 2f - centre);
-            caption.sizeDelta = new Vector2(width, height);
-            if (caption.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text)
-            {
-                text.fontSize = Mathf.RoundToInt(height * 0.85f);
-                text.verticalOverflow = VerticalWrapMode.Overflow;
-            }
+            UnityEngine.UI.Text caption = VirtueCore.Shared.EventSpeedRow.MakeCaption(cellTemplate, menu.Find("Menu Text")?.GetComponent<Graphic>(),
+                captionPos, "Expand Caption");
+            if (caption != null) caption.text = "Expand";
         }
+        var cell = (RectTransform)cellTemplate.transform;
+        var rt = (RectTransform)explodeSlider.transform;
+        if (rt.Find("Text") is Transform own) own.gameObject.SetActive(false);
+        rt.anchorMin = cell.anchorMin;
+        rt.anchorMax = cell.anchorMax;
+        rt.pivot = cell.pivot;
+        rt.sizeDelta = new Vector2(cell.sizeDelta.x * cell.localScale.x / Mathf.Max(1e-6f, rt.localScale.x), rt.sizeDelta.y);
+        rt.anchoredPosition = sliderPos;
+        VirtueCore.Shared.EventSpeedRow.FitHandle(explodeSlider);
     }
 
-    private static void PlaceMenuItem(Transform menu, string name, float x, float y, float width)
-    {
-        if (!(menu.Find(name) is RectTransform item)) return;
-        item.anchoredPosition = new Vector2(x, y);
-        item.sizeDelta = new Vector2(width, item.sizeDelta.y);
-    }
 
     private void AddModelFile()
     {
         errorText.text = "";
         NativeFilePicker.PickFile(path =>
         {
-            if (path == null) return;
-            string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension != ".json" && extension != ".fbx")
-            {
-                errorText.text = "Not a .json or .fbx file";
-                return;
-            }
-            AddedFiles.Add("Models", path, browserSource, added =>
-            {
-                RefreshFileList();
-                int index = fileNames.IndexOf(added);
-                if (index < 0) return;
-                // Selecting it loads it (the dropdown's onValueChanged); the
-                // file already selected (replaced) is loaded again.
-                if (fileDropdown.value == index) ReloadSelected(index);
-                else fileDropdown.value = index;
-            }, message => errorText.text = message);
+            if (path != null) AddPickedFile(path);
         });
+    }
+
+    // A picked model file kept (AddedFiles) and loaded; the File menu's Add
+    // File calls this for a file it found to be a model (FileKinds).
+    public void AddPickedFile(string path)
+    {
+        errorText.text = "";
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension != ".json" && extension != ".fbx")
+        {
+            errorText.text = "Not a .json or .fbx file";
+            return;
+        }
+        AddedFiles.Add("Models", path, browserSource, added =>
+        {
+            RefreshFileList();
+            int index = fileNames.IndexOf(added);
+            if (index < 0) return;
+            // Selecting it loads it (the dropdown's onValueChanged); the
+            // file already selected (replaced) is loaded again.
+            if (fileDropdown.value == index) ReloadSelected(index);
+            else fileDropdown.value = index;
+        }, message => errorText.text = message);
     }
 
     private void RemoveModelFile(int index)
@@ -233,26 +230,22 @@ public class ComponentMaker : MonoBehaviour
             FileSelection.ShowSelection(fileDropdown, -1);
     }
 
-    // The menu as tall as the navigation menu and level with it (same rows),
-    // its title centred across it. In Awake, before PauseMenu.Start records
-    // the menus' places; the slider itself is fitted in Start, after the
-    // event menu has copied it for its speed row.
+    // The menu on the grid it shares with the event menu (MenuGrid): as tall
+    // as the navigation menu, level with it and beside it, its title centred.
+    // In Awake, before PauseMenu.Start records the menus' places; the slider
+    // itself is placed in Start, after the event menu has copied it for its
+    // speed row.
     void Awake()
     {
         Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
         PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
         if (!(menu is RectTransform rt) || pause == null || pause.navigationMenu == null) return;
-        VirtueCore.Shared.SettingsMenuLayout.MatchHeight(rt, pause.navigationMenu.GetComponent<RectTransform>());
-        if (menu.Find("Menu Text") is RectTransform title)
-        {
-            title.anchoredPosition = new Vector2(MenuMiddle, title.anchoredPosition.y);
-            title.sizeDelta = new Vector2(MenuBoth, title.sizeDelta.y);
-            if (title.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text) text.alignment = TextAnchor.MiddleCenter;
-        }
+        MenuGrid.Fit(rt, pause.navigationMenu.GetComponent<RectTransform>(), ModelRows);
     }
 
-    private const float MenuMiddle = -167.5f, MenuBoth = 310f;
-
+    // The Expand row, then the grid, cutaway, model, figures and wireframe
+    // buttons in three rows (the model list is in the File menu).
+    private const int ModelRows = 4;
     // Start is called before the first frame update
     void Start()
     {

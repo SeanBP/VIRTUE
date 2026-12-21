@@ -61,6 +61,8 @@ public class GyroDpad
         rect.anchoredPosition = pos;
         Text t = b.GetComponentInChildren<Text>(true);
         if (t != null) t.text = label;
+        // a drawn arrow, the same size in every direction (font arrows aren't)
+        OverlayIcons.Apply(b, OverlayIcons.Arrow(name));
         var hold = b.gameObject.AddComponent<DpadHoldButton>();
         hold.Init(b);
         return hold;

@@ -157,7 +157,7 @@ namespace VirtueCore.Events
                     ReadPaths(headerTracks, wrapper.header.tracks, c, compiled, "header track",
                         (tr, path) => tr.path = path);
                 }
-                ReadLineEnds(rawHeader, wrapper.header?.lines, c, "header line");
+                ReadLineEnds(rawHeader, wrapper.header?.lines, c, "header line", compiled);
                 // (after the paths: a formula's value at the start needs its time)
                 if (hasFormulas && wrapper.header != null)
                 {
@@ -183,7 +183,7 @@ namespace VirtueCore.Events
                             ReadPaths(particles, wrapper.events[i].particles, c, compiled, "event " + i + ", particle",
                                 (p, path) => p.path = path);
                         }
-                        ReadLineEnds(evt, wrapper.events[i].lines, c, "event " + i + ", line");
+                        ReadLineEnds(evt, wrapper.events[i].lines, c, "event " + i + ", line", compiled);
                         if (hasColorLists)
                         {
                             ReadColorFormulas(evt, "particles", wrapper.events[i].particles, c, "event " + i + ", particle");
@@ -240,7 +240,8 @@ namespace VirtueCore.Events
         }
 
         // The moving lines' paths, from an event's (or the header's) raw object.
-        private static void ReadLineEnds(Dictionary<string, object> owner, List<Lines> parsed, double c, string label)
+        private static void ReadLineEnds(Dictionary<string, object> owner, List<Lines> parsed, double c, string label,
+            EventPath.Cache compiled)
         {
             if (parsed == null || owner == null || !owner.TryGetValue("lines", out object lv) || !(lv is List<object> raw))
                 return;
@@ -248,8 +249,8 @@ namespace VirtueCore.Events
             for (int j = 0; j < count; j++)
             {
                 if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj)) continue;
-                parsed[j].startPath = EventPath.LineEnd(obj, "start_path", c, label + " " + j);
-                parsed[j].endPath = EventPath.LineEnd(obj, "end_path", c, label + " " + j);
+                parsed[j].startPath = EventPath.LineEnd(obj, "start_path", c, label + " " + j, compiled);
+                parsed[j].endPath = EventPath.LineEnd(obj, "end_path", c, label + " " + j, compiled);
             }
         }
 

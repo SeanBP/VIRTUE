@@ -4,20 +4,23 @@ using UnityEngine;
 namespace VirtueCore.Models
 {
     // The model menu's Cutaway button: the loaded model cut open through its
-    // middle, to see inside. Each press goes on to the next:
-    //   Off  -> Side: a vertical cut, the half nearest the camera taken away
-    //           (the cut faces where the camera was when pressed, and stays
-    //           with the model as the camera moves round);
-    //   Side -> Top:  a level cut, the top half taken away;
-    //   Top  -> Off.
+    // origin, to see inside, along one of its own three planes. Each press
+    // goes on to the next:
+    //   Off   -> Side:  the plane across the model's x axis;
+    //   Side  -> Front: the plane across its z axis;
+    //   Front -> Top:   the plane across its y axis, the top half taken away;
+    //   Top   -> Off.
+    // For Front and Side the half on the camera's side (when pressed) goes;
+    // the cut stays with the model as the camera moves round.
     // Model parts and lines are drawn with Hidden/VIRTUE/ModelDiffuse and
     // ModelLine, which drop whatever is on the far side of the plane in the
     // globals set here; events, grids and glowing parts aren't cut. While
-    // cut, the parts' back faces are drawn too, so an opened part shows its
-    // inside. A model loaded anew starts whole (Clear).
+    // cut, the back faces of the parts the plane goes through are drawn too,
+    // so an opened part shows its inside (the rest look as when whole). A
+    // model loaded anew starts whole (Clear).
     public static class Cutaway
     {
-        public enum Mode { Off, Side, Top }
+        public enum Mode { Off, Front, Side, Top }
 
         public static Mode Current { get; private set; } = Mode.Off;
         public static event Action Changed;
@@ -44,7 +47,8 @@ namespace VirtueCore.Models
 
         // The button's caption: what the next press does.
         public static string Caption =>
-            Current == Mode.Off ? "Show Cutaway" : Current == Mode.Side ? "Cut From Top" : "Hide Cutaway";
+            Current == Mode.Off ? "Cut From Side" : Current == Mode.Side ? "Cut From Front"
+            : Current == Mode.Front ? "Cut From Top" : "Hide Cutaway";
 
         private static readonly int CutOn = Shader.PropertyToID("_VirtueCutOn");
         private static readonly int CutPlane = Shader.PropertyToID("_VirtueCutPlane");
@@ -64,6 +68,8 @@ namespace VirtueCore.Models
             model = null;
             updater = null;
             partShader = lineShader = null;
+            parts = null;
+            open = null;
             moved.Clear();
             Shader.SetGlobalFloat(CutOn, 0f);
         }
@@ -71,7 +77,8 @@ namespace VirtueCore.Models
         // On to the next cut, for the model under `root`, seen from `camera`.
         public static void Cycle(Transform root, Camera camera)
         {
-            Mode next = Current == Mode.Off ? Mode.Side : Current == Mode.Side ? Mode.Top : Mode.Off;
+            Mode next = Current == Mode.Off ? Mode.Side : Current == Mode.Side ? Mode.Front
+                : Current == Mode.Front ? Mode.Top : Mode.Off;
             Set(next, root, camera);
         }
 
@@ -81,19 +88,15 @@ namespace VirtueCore.Models
             if (mode != Mode.Off)
             {
                 if (model != root) model = root;
-                centre = model.InverseTransformPoint(Middle(root));
-                Vector3 up = Vector3.up;
-                if (mode == Mode.Side)
+                centre = Vector3.zero;
+                if (mode == Mode.Top) normal = Vector3.down;   // the top half goes
+                else
                 {
-                    // towards the camera, level: that half goes
-                    Vector3 toCamera = camera != null
-                        ? root.InverseTransformDirection(camera.transform.position - root.TransformPoint(centre))
-                        : Vector3.right;
-                    toCamera -= Vector3.Dot(toCamera, up) * up;
-                    if (toCamera.sqrMagnitude < 1e-12f) toCamera = Vector3.right;
-                    normal = -toCamera.normalized;
+                    // the half on the camera's side goes
+                    Vector3 axis = mode == Mode.Front ? Vector3.forward : Vector3.right;
+                    float side = camera != null ? Vector3.Dot(root.InverseTransformPoint(camera.transform.position), axis) : -1f;
+                    normal = side > 0f ? -axis : axis;
                 }
-                else normal = -up;   // the top half goes
                 if (updater == null)
                 {
                     var go = new GameObject("Model Cutaway") { hideFlags = HideFlags.HideInHierarchy };
@@ -145,24 +148,10 @@ namespace VirtueCore.Models
             return button;
         }
 
-        // The middle of the model's parts (their bounds), or its origin.
-        private static Vector3 Middle(Transform root)
-        {
-            Bounds b = default;
-            bool any = false;
-            foreach (MeshRenderer r in root.GetComponentsInChildren<MeshRenderer>())
-            {
-                Material m = r.sharedMaterial;
-                if (m == null || !m.HasProperty(Cull)) continue;
-                if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; }
-            }
-            return any ? b.center : root.position;
-        }
-
         // The model's name tags on the half kept: a tag whose text is in the
         // half taken away is mirrored through the cut, text and leader line,
         // onto the same place on the other side (most parts are alike either
-        // side of the model's middle, so its leader still meets its part).
+        // side of the model's origin, so its leader still meets its part).
         // Put back when the cut changes or closes. (Tags are children of their
         // parts: they move with Expand and the floating origin.)
         private struct Moved { public Transform pivot; public Vector3 local; public LineRenderer line; public Vector3[] points; }
@@ -206,14 +195,51 @@ namespace VirtueCore.Models
             }
         }
 
-        // Back faces too while cut, so an opened part shows its inside.
+        // Back faces too, but only on the parts the plane goes through (their
+        // bounds cross it), so an opened part shows its inside while every
+        // part left whole keeps its look (see-through parts drawn with their
+        // back faces look more solid). Which parts are open is checked again
+        // as the plane or the parts move (Apply).
+        private static Renderer[] parts;
+        private static bool[] open;
+
         private static void SetCulling(Transform root, bool cut)
         {
-            if (root == null) return;
-            float cull = cut ? (float)UnityEngine.Rendering.CullMode.Off : (float)UnityEngine.Rendering.CullMode.Back;
+            if (parts != null)
+                for (int i = 0; i < parts.Length; i++)
+                    if (open[i]) SetOpen(parts[i], false);
+            parts = null;
+            open = null;
+            if (!cut || root == null) return;
+            var list = new System.Collections.Generic.List<Renderer>();
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
                 foreach (Material m in r.sharedMaterials)
-                    if (m != null && m.HasProperty(Cull) && m.shader == partShader) m.SetFloat(Cull, cull);
+                    if (m != null && m.HasProperty(Cull) && m.shader == partShader) { list.Add(r); break; }
+            parts = list.ToArray();
+            open = new bool[parts.Length];
+        }
+
+        private static void SetOpen(Renderer r, bool on)
+        {
+            if (r == null) return;
+            float cull = on ? (float)UnityEngine.Rendering.CullMode.Off : (float)UnityEngine.Rendering.CullMode.Back;
+            foreach (Material m in r.sharedMaterials)
+                if (m != null && m.HasProperty(Cull) && m.shader == partShader) m.SetFloat(Cull, cull);
+        }
+
+        // world plane through c, normal n (unit)
+        private static void UpdateOpen(Vector3 c, Vector3 n)
+        {
+            if (parts == null) return;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Renderer r = parts[i];
+                if (r == null) continue;
+                Bounds b = r.bounds;
+                float reach = Mathf.Abs(n.x) * b.extents.x + Mathf.Abs(n.y) * b.extents.y + Mathf.Abs(n.z) * b.extents.z;
+                bool crossed = Mathf.Abs(Vector3.Dot(n, b.center - c)) < reach;
+                if (crossed != open[i]) { SetOpen(r, crossed); open[i] = crossed; }
+            }
         }
 
         // The plane in world space, as the model stands now (the floating
@@ -230,6 +256,7 @@ namespace VirtueCore.Models
             Vector3 n = model.TransformDirection(normal).normalized;
             Shader.SetGlobalVector(CutPlane, new Vector4(n.x, n.y, n.z, -Vector3.Dot(n, c)));
             Shader.SetGlobalFloat(CutOn, 1f);
+            UpdateOpen(c, n);
         }
 
         private class Updater : MonoBehaviour

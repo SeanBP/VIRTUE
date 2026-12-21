@@ -1,0 +1,262 @@
+using System.Collections;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using VirtueCore.Shared;
+
+// The File menu, in the Tour menu's place, on the menus' grid (MenuGrid):
+// the model, event and tour files in use, by name, then Select File and
+// Start Tour, as tall as the navigation menu.
+//
+//   File Menu
+//   Model  ePIC
+//   Event  ePIC Events
+//   Tour   EIC Tour (Detailed)
+//   [ Select File ]
+//   [ Start Tour  ]
+//
+// Select File is the only way in: one file browser (VirtueCore.Shared.
+// FileBrowser) over every model, event and tour, in the folders Models,
+// Events and Tours (so files of the same name don't meet), built-in and
+// added files together. A picked file is used as from its own list: a model
+// or event loads, a tour is only selected (Start Tour starts it). Add File
+// finds what kind of file was picked (FileKinds) and adds it to that list;
+// Remove takes an added file off its list.
+//
+// The three lists stay where they were -- the model and event menus' file
+// dropdowns (hidden by ComponentMaker and EventLoader, whose menus lose
+// their list rows) and the tour dropdown, hidden here -- so loading, saving
+// and listing work as before. Laid out after every Awake and before any
+// Start (PauseMenu.Start records where the menus are); joined to the lists
+// a frame later, once they're made. The scene isn't edited.
+public class FileMenu : MonoBehaviour
+{
+    private const int Rows = 5;   // Start Tour, Select File and three names: as tall as the navigation menu
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Install()
+    {
+        TourMaker tours = FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include);
+        if (tours == null || tours.tourDropdown == null) return;
+        var menu = new GameObject("FileMenu").AddComponent<FileMenu>();
+        menu.Layout(tours);
+    }
+
+    private sealed class FileList
+    {
+        public string folder;                 // "Models"
+        public string caption;                // "Model"
+        public System.Func<FileBrowser.Source> source;
+        public Text name;                     // its row's name
+    }
+
+    private readonly List<FileList> lists = new List<FileList>();
+    private readonly List<(FileList list, int index)> entries = new List<(FileList, int)>();
+    private FileBrowser.Source browser;
+    private RectTransform menu;
+    private Button start;
+    private Text titleText;
+    private string lastFolder;                // the folder of the file picked last
+    private ComponentMaker models;
+    private EventLoader events;
+    private TourMaker tours;
+
+    // ---- The menu, on the grid ----
+    // Bottom up: Start Tour, Select File, then the tour, event and model
+    // names, each across both columns; the title above them.
+    private void Layout(TourMaker tourMaker)
+    {
+        tours = tourMaker;
+        models = FindAnyObjectByType<ComponentMaker>(FindObjectsInactive.Include);
+        events = FindAnyObjectByType<EventLoader>(FindObjectsInactive.Include);
+        menu = tours.tourDropdown.transform.parent as RectTransform;
+        PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        start = menu != null ? menu.Find("Start Tour")?.GetComponent<Button>() : null;
+        titleText = menu != null ? menu.Find("Menu Text")?.GetComponent<Text>() : null;
+        if (menu == null || start == null || models == null || events == null || pause == null || pause.navigationMenu == null)
+            return;
+
+        lists.Add(new FileList { folder = "Models", caption = "Model", source = () => models.BrowserSource });
+        lists.Add(new FileList { folder = "Events", caption = "Event", source = () => events.BrowserSource });
+        lists.Add(new FileList { folder = "Tours", caption = "Tour", source = () => tours.BrowserSource });
+
+        tours.tourDropdown.gameObject.SetActive(false);
+        // the panel exactly fills the menu, as in the other menus (the
+        // scene's reaches 65 past its left edge)
+        if (menu.Find("Panel") is RectTransform panel)
+        {
+            panel.anchoredPosition = Vector2.zero;
+            panel.sizeDelta = Vector2.zero;
+        }
+        MenuGrid.Fit(menu, pause.navigationMenu.GetComponent<RectTransform>(), Rows);
+        MenuGrid.Place(menu, "Start Tour", MenuGrid.Middle, 0, MenuGrid.Both);
+
+        // Select File: a copy of Start Tour, without Start Tour's own calls.
+        var select = Instantiate(start.gameObject, menu, false).GetComponent<Button>();
+        select.name = "Select File";
+        for (int i = 0; i < select.onClick.GetPersistentEventCount(); i++)
+            select.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+        select.onClick.RemoveAllListeners();
+        select.onClick.AddListener(OpenBrowser);
+        Text selectText = select.GetComponentInChildren<Text>(true);
+        if (selectText != null) selectText.text = "Select File";
+        MenuGrid.Place(menu, "Select File", MenuGrid.Middle, 1, MenuGrid.Both);
+
+        for (int k = 0; k < lists.Count; k++)
+            lists[k].name = NameRow(lists[k].caption, Rows - 1 - k);
+
+        RenameMenu();
+    }
+
+    private Text NameRow(string caption, int row)
+    {
+        var go = new GameObject(caption + " File", typeof(RectTransform));
+        go.transform.SetParent(menu, false);
+        var rt = (RectTransform)go.transform;
+        var startRect = (RectTransform)start.transform;
+        rt.anchorMin = startRect.anchorMin;
+        rt.anchorMax = startRect.anchorMax;
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        float inset = MenuGrid.Margin * 2f;   // the text in from the panel's edges
+        rt.sizeDelta = new Vector2(MenuGrid.Both - 2f * inset, MenuGrid.Row);
+        rt.anchoredPosition = new Vector2(MenuGrid.Middle, MenuGrid.RowY(row));
+        var text = go.AddComponent<Text>();
+        Text buttonText = start.GetComponentInChildren<Text>(true);
+        text.font = titleText != null ? titleText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.color = titleText != null ? titleText.color : Color.white;
+        int size = buttonText != null ? buttonText.fontSize : 24;
+        text.fontSize = size;
+        text.alignment = TextAnchor.MiddleLeft;
+        text.supportRichText = true;
+        text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        text.verticalOverflow = VerticalWrapMode.Truncate;
+        text.resizeTextForBestFit = true;   // a long name shrinks, then takes two lines
+        text.resizeTextMaxSize = size;
+        text.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(size * 0.6f));
+        text.raycastTarget = false;
+        return text;
+    }
+
+    // "Model  ePIC": what the list's dropdown shows (also a file loaded
+    // without being listed, e.g. by a tour).
+    private void ShowNames()
+    {
+        foreach (FileList l in lists)
+        {
+            if (l.name == null) continue;
+            FileBrowser.Source s = l.source();
+            TMP_Dropdown d = s != null ? s.dropdown : null;
+            string shown = d != null && d.captionText != null ? d.captionText.text : "";
+            if (shown.EndsWith(" (user)")) shown = shown.Substring(0, shown.Length - 7);
+            shown = shown.Substring(shown.LastIndexOf('/') + 1);   // the file's own name, not its folders
+            if (string.IsNullOrWhiteSpace(shown)) shown = "None";
+            string text = "<b>" + l.caption + "</b>   " + shown;
+            if (l.name.text != text) l.name.text = text;
+        }
+    }
+
+    private void Update()
+    {
+        if (menu != null && menu.gameObject.activeInHierarchy) ShowNames();
+    }
+
+    // ---- The browser ----
+    private IEnumerator Start()
+    {
+        yield return null;   // after every Start: the lists and their browsers are made
+        if (lists.Count == 0) yield break;
+        foreach (FileList l in lists) if (l.source() == null) yield break;
+        browser = new FileBrowser.Source
+        {
+            title = "Files",
+            style = start,
+            panel = menu.Find("Panel")?.GetComponent<Graphic>(),
+            titleColour = titleText,
+            count = () => { ListEntries(); return entries.Count; },
+            path = Path,
+            isUser = i => From(i, (s, j) => s.isUser != null && s.isUser(j)),
+            isSelected = i => From(i, (s, j) => s.dropdown != null && s.dropdown.value == j),
+            pick = Pick,
+            addFile = AddFile,
+            removeUser = i => { if (i >= 0 && i < entries.Count) entries[i].list.source().removeUser?.Invoke(entries[i].index); },
+        };
+        ShowNames();
+    }
+
+    private void OpenBrowser()
+    {
+        if (browser != null) FileBrowser.Open(browser, lastFolder ?? "");
+    }
+
+    // Every list's entries, afresh (files are added and removed).
+    private void ListEntries()
+    {
+        entries.Clear();
+        foreach (FileList l in lists)
+        {
+            FileBrowser.Source s = l.source();
+            int n = s != null && s.dropdown != null ? s.dropdown.options.Count : 0;
+            for (int i = 0; i < n; i++) entries.Add((l, i));
+        }
+    }
+
+    private T From<T>(int i, System.Func<FileBrowser.Source, int, T> ask) =>
+        i >= 0 && i < entries.Count ? ask(entries[i].list.source(), entries[i].index) : default;
+
+    // "Events/Particle Physics/BNL/EIC/ePIC Events"
+    private string Path(int i)
+    {
+        if (i < 0 || i >= entries.Count) return "";
+        var (l, j) = entries[i];
+        FileBrowser.Source s = l.source();
+        string p = s.path != null ? s.path(j) : null;
+        if (string.IsNullOrEmpty(p)) p = s.dropdown.options[j].text ?? "";
+        return l.folder + "/" + p;
+    }
+
+    // As from the list's own browser: the selected file again reloads it
+    // (models and events); another is selected, and models and events load.
+    private void Pick(int i)
+    {
+        if (i < 0 || i >= entries.Count) return;
+        var (l, j) = entries[i];
+        string p = Path(i);
+        int slash = p.LastIndexOf('/');
+        lastFolder = slash > 0 ? p.Substring(0, slash) : "";
+        FileBrowser.Source s = l.source();
+        if (s.dropdown.value == j) s.reselected?.Invoke(j);
+        else s.dropdown.value = j;
+        ShowNames();
+    }
+
+    // Add File: the picked file goes to the list of its kind (FileKinds).
+    private void AddFile()
+    {
+        NativeFilePicker.PickFile(path =>
+        {
+            if (path == null) return;
+            switch (FileKinds.Folder(path))
+            {
+                case "Models": lastFolder = "Models"; models.AddPickedFile(path); break;
+                case "Events": lastFolder = "Events"; events.AddPickedFile(path); break;
+                case "Tours": lastFolder = "Tours"; tours.AddPickedFile(path); break;
+                default:
+                    if (models.errorText != null)
+                        models.errorText.text = "Not a VIRTUE model, event or tour file";
+                    break;
+            }
+        });
+    }
+
+    // "Tour Menu" -> "File Menu": the menu's title and its button.
+    private void RenameMenu()
+    {
+        foreach (Text t in FindObjectsByType<Text>(FindObjectsInactive.Include))
+        {
+            if (t.text == null || t.text.Trim() != "Tour Menu") continue;
+            bool button = t.GetComponentInParent<Button>(true) != null;
+            if (button || t.transform.IsChildOf(menu)) t.text = t.text.Replace("Tour Menu", "File Menu");
+        }
+    }
+}

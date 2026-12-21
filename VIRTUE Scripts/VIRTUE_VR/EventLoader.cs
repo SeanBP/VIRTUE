@@ -55,14 +55,16 @@ public class EventLoader : MonoBehaviour
     // While looping, an event's clock stops at its end (time after) and
     // holds there until the loop moves on (EventHeaderMath.MinLoopSeconds).
     private float LoopClock(float t) =>
-        looping || TourLooping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+        looping || EventRepeats ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
 
-    // A tour scene with "loop": true replays its event while it shows
-    // (AnimateEvent); its "time_after", if given, replaces the file's.
-    private bool tourLoop = false;
+    // An event with "loop": true (its event file) replays in place at its
+    // end while it plays on its own (Animate Event, or a tour scene); the
+    // event loop, going round the file's events, plays it once as any other.
+    // A tour scene's "time_after", if given, replaces the file's.
     private float tourAfter = float.NaN;
-    private bool TourLooping => tourLoop && inTour;
-
+    private bool EventRepeats => animating && !looping && eventDataWrapper != null && eventDataWrapper.events != null
+        && iEvt >= 0 && iEvt < eventDataWrapper.events.Count
+        && eventDataWrapper.events[iEvt].event_data != null && eventDataWrapper.events[iEvt].event_data.loop;
     // The energy scale labels, formatted once per event (Update reads them
     // every frame).
     private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
@@ -254,11 +256,14 @@ public class EventLoader : MonoBehaviour
 
     // Clicking the dropdown opens a file browser window
     // (VirtueCore.Shared.FileBrowser) instead of the dropdown's list.
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource { get; private set; }
+
     private void AttachFileBrowser()
     {
         Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
         if (menu == null) return;
-        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        VirtueCore.Shared.FileBrowser.Attach(BrowserSource = new VirtueCore.Shared.FileBrowser.Source
         {
             dropdown = fileDropdown,
             title = "Event Files",
@@ -389,7 +394,6 @@ public class EventLoader : MonoBehaviour
     private IEnumerator ClearTourEventCoroutine()
     {
         yield return new WaitUntil(() => activeCoroutines == 0);
-        tourLoop = false;
         tourAfter = float.NaN;
         StartClearHits();
         animateEventCoroutine = null;
@@ -406,7 +410,6 @@ public class EventLoader : MonoBehaviour
         // Apply per-scene event settings
         timeBeforeCollision = settings.time_before;
         speed = settings.speed;
-        tourLoop = settings.loop && settings.index != -1;
         tourAfter = settings.time_after;
 
         if (settings.index != -1)
@@ -1099,10 +1102,10 @@ public class EventLoader : MonoBehaviour
                             iEvt = nextEvt;
                         }
                     }
-                    else if (TourLooping && elapsedTime > timeBeforeCollision + timeAfterCollision &&
+                    else if (EventRepeats && elapsedTime > timeBeforeCollision + timeAfterCollision &&
                              VirtueCore.Events.EventClock.PlayTime - start_time >= EventHeaderMath.MinLoopSeconds)
                     {
-                        // A looping tour scene: the same event again, in place.
+                        // An event that loops (its file's "loop"): the same event again, in place.
                         RestartEventInPlace(iEvt);
                         RestartClock();
                         elapsedTime = EventClock();

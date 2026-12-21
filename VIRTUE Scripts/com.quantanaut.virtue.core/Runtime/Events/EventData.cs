@@ -135,6 +135,9 @@ namespace VirtueCore.Events
     {
         public string info_text = "";
         public float[] energy_scale = null;
+        // Optional: the event replays in place at its end while it plays on
+        // its own (Animate Event, a tour scene); the event loop plays it once.
+        public bool loop = false;
     }
 
     [System.Serializable]

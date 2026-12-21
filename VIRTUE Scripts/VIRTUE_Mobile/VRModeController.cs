@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 using VirtueCore.Shared;
@@ -131,12 +131,22 @@ public class VRModeController : MonoBehaviour
     private bool monoMode = false;
     private Quaternion monoLookRotation;
     private bool orthographicBeforeVR;
-    private Button calibrateButton;
+    private Button calibrateButton;              // eye distance
+    private Button lensButton;                   // lens warp (shown while the lens correction is on)
+    private Button resetViewButton;
+    private Button exitButton;
+    private Button backButton;                   // VR: back to explore (in X's place)
     private Text volumeHintText;
     private GyroDpad dpad;                       // gyro mode's on-screen d-pad (built in Start)
     private GyroDpad strafePad;                  // gyro mode's left d-pad: up/down/left/right moves
     private Button gyroToggleButton;             // G button (gyro and VR modes): phone motion on/off
-    private Vector2 resetButtonPosition;         // R's place; G is positioned from it
+    private Vector2 resetButtonPosition;         // R's place; the others are positioned from it
+    // Explore mode's switches (VR and arrows; G above): split-screen stereo,
+    // and the on-screen d-pads, each on or off while in the mode.
+    private Button stereoToggleButton;
+    private Button arrowsToggleButton;
+    private bool arrowsOn = false;
+    private float entryDistance;                 // the camera's distance at entry (stereo eye separation)
     private bool gyroFollow = true;
     private Quaternion frozenGyroRotation = Quaternion.identity;
     private Vector2 strafeVelocity = Vector2.zero;
@@ -207,6 +217,12 @@ public class VRModeController : MonoBehaviour
             Text label = calibrateButton.GetComponentInChildren<Text>(true);
             if (label != null) label.text = "C";
 
+            lensButton = Instantiate(resetButton, reset.parent);
+            lensButton.name = "VR Lens Button";
+            lensButton.onClick = new Button.ButtonClickedEvent();
+            lensButton.onClick.AddListener(ToggleLensCalibration);
+            lensButton.gameObject.SetActive(false);
+
             scanButton = BuildScanButton(resetButton, resetRect.anchoredPosition + new Vector2(0f, 90f));
         }
         else
@@ -231,9 +247,32 @@ public class VRModeController : MonoBehaviour
             gyroToggleButton.onClick = new Button.ButtonClickedEvent();
             gyroToggleButton.onClick.AddListener(ToggleGyroFollow);
             resetButtonPosition = ((RectTransform)reset).anchoredPosition;
+            resetViewButton = resetButton;
             Text g = gyroToggleButton.GetComponentInChildren<Text>(true);
             if (g != null) g.text = "G";
             gyroToggleButton.gameObject.SetActive(false);
+
+            stereoToggleButton = MakeOverlayToggle(resetButton, reset.parent, "VR Toggle Button", "VR", ToggleStereo);
+            arrowsToggleButton = MakeOverlayToggle(resetButton, reset.parent, "Arrows Toggle Button", "\u2194", ToggleArrows);
+            backButton = MakeOverlayToggle(resetButton, reset.parent, "VR Back Button", "", () => SetStereo(false));
+            backButton.gameObject.SetActive(false);
+
+            // Symbols for reset (a circular arrow), gyro (a toy gyroscope), the
+            // arrows switch (a d-pad), calibrate (two dots, an arrow between)
+            // and exit (an X), and an outline
+            // on every overlay button (d-pads' too), so they read as buttons
+            // against a black sky.
+            OverlayIcons.Apply(resetButton, OverlayIcons.Refresh);
+            OverlayIcons.Apply(gyroToggleButton, OverlayIcons.Gyro);
+            OverlayIcons.Apply(arrowsToggleButton, OverlayIcons.DPad);
+            OverlayIcons.Apply(calibrateButton, OverlayIcons.Calibrate);
+            OverlayIcons.Apply(lensButton, OverlayIcons.Lens);
+            OverlayIcons.Apply(backButton, OverlayIcons.Back);
+            Transform exit = reset.parent.Find("VR Exit Button");
+            exitButton = exit != null ? exit.GetComponent<Button>() : null;
+            OverlayIcons.Apply(exitButton, OverlayIcons.Close);
+            foreach (Button b in reset.parent.GetComponentsInChildren<Button>(true))
+                OverlayIcons.Outline(b);
         }
 
         Transform hint = vrOverlay.transform.Find("VR Volume Hint Text");
@@ -279,8 +318,8 @@ public class VRModeController : MonoBehaviour
             if (hintMessageTimer <= 0f) UpdateVolumeHint();
         }
 
-        // Gyro mode's d-pad: left/right turn the view about the vertical.
-        if (monoMode && dpad != null)
+        // The right d-pad's left/right turn the view about the vertical.
+        if (arrowsOn && dpad != null)
         {
             float turn = (dpad.right.held ? 1f : 0f) - (dpad.left.held ? 1f : 0f);
             dpadYaw += turn * dpadTurnDegreesPerSecond * Time.deltaTime;
@@ -406,29 +445,25 @@ public class VRModeController : MonoBehaviour
         SetAndroidVolumeInterception(false);
     }
 
-    // Switches the volume keys between movement and eye-separation
-    // calibration. Bind to a button on the VR overlay; also triggered by
-    // pressing both volume keys together. Calibration mode stays on until
-    // toggled off again (or VR mode is exited).
-    // C cycles: off -> eye distance -> lens warp (when the lens correction
-    // is on) -> off.
-    public void ToggleCalibrationMode()
+    // The eye distance button (two dots) and the lens warp button (a bulging
+    // grid; only while the lens correction is on) each switch the volume keys
+    // between moving and adjusting their setting. Tapping the other button
+    // switches straight to it; calibration stays on until its button is tapped
+    // again (or VR mode is left).
+    public void ToggleCalibrationMode() => ToggleCalibration(Calibration.EyeDistance);
+    public void ToggleLensCalibration() => ToggleCalibration(Calibration.Lens);
+
+    private void ToggleCalibration(Calibration target)
     {
         if (!vrModeActive || monoMode) return;
-        if (!calibrationModeActive)
-        {
-            calibrationTarget = Calibration.EyeDistance;
-            SetCalibrationMode(true);
-        }
-        else if (calibrationTarget == Calibration.EyeDistance && lensWarp != null && lensWarp.Active)
-        {
-            calibrationTarget = Calibration.Lens;
-            SetCalibrationMode(true);
-        }
-        else
+        if (target == Calibration.Lens && (lensWarp == null || !lensWarp.Active)) return;
+        if (calibrationModeActive && calibrationTarget == target)
         {
             SetCalibrationMode(false);
+            return;
         }
+        calibrationTarget = target;
+        SetCalibrationMode(true);
     }
 
     private void AdjustCalibration(int direction)
@@ -452,9 +487,9 @@ public class VRModeController : MonoBehaviour
         if (!calibrationModeActive)
             volumeHintText.text = "Volume: move";
         else if (calibrationTarget == Calibration.Lens)
-            volumeHintText.text = "Volume: lens warp " + lensStrength.ToString("0.0") + "  (C: done)";
+            volumeHintText.text = "Volume: lens warp " + lensStrength.ToString("0.0") + "  (tap again: done)";
         else
-            volumeHintText.text = "Volume: eye distance " + EyeDistanceLabel() + "  (C: " + (lensWarp != null && lensWarp.Active ? "lens warp" : "done") + ")";
+            volumeHintText.text = "Volume: eye distance " + EyeDistanceLabel() + "  (tap again: done)";
     }
 
     // The eye distance as the spacing between the two eye images' centres on
@@ -620,7 +655,12 @@ public class VRModeController : MonoBehaviour
         Debug.Log($"[VRMode] Viewer {viewer.Name}: lens {viewer.ScreenToLens:0.000} m, IPD {viewer.InterLens:0.000} m, " +
                   $"tray {viewer.TrayToLens:0.000} m ({viewer.VerticalAlignment}), k {string.Join(",", viewer.Distortion)}, " +
                   $"fov {string.Join(",", viewer.FieldOfView)}; eye separation {eyeSeparation:0.000}");
-        if (vrModeActive && !monoMode) UpdateStereoLayout();
+        if (vrModeActive && !monoMode)
+        {
+            UpdateStereoLayout();
+            if (lensButton != null) lensButton.gameObject.SetActive(lensWarp != null && lensWarp.Active);
+            LayoutOverlayButtons();
+        }
     }
 
     // The G button (gyro and VR modes): stop or resume following the phone's motion.
@@ -653,6 +693,7 @@ public class VRModeController : MonoBehaviour
         {
             Text g = gyroToggleButton.GetComponentInChildren<Text>(true);
             if (g != null) g.color = follow ? Color.white : new Color(1f, 1f, 1f, 0.35f);
+            OverlayIcons.SetDim(gyroToggleButton, follow);
         }
     }
 
@@ -662,6 +703,9 @@ public class VRModeController : MonoBehaviour
         calibrationDotsTimer = 0f;
         calibrationDotLeft.gameObject.SetActive(false);
         calibrationDotRight.gameObject.SetActive(false);
+        // while one setting is being adjusted, the other's button is dimmed
+        OverlayIcons.SetDim(calibrateButton, !(active && calibrationTarget == Calibration.Lens));
+        OverlayIcons.SetDim(lensButton, !(active && calibrationTarget == Calibration.EyeDistance));
         UpdateVolumeHint();
     }
 
@@ -678,15 +722,14 @@ public class VRModeController : MonoBehaviour
     // is held in movement mode, easing in and out over moveEaseSeconds.
     private void UpdateMovement()
     {
+        // Left d-pad up/down: forward/back (as the VR edition's left stick);
+        // in stereo the volume keys too (up forward, down back).
         float input = 0f;
-        if (monoMode)
-        {
-            // Left d-pad up/down: forward/back (as the VR edition's left stick).
-            if (strafePad != null)
-                input = (strafePad.up.held ? 1f : 0f) - (strafePad.down.held ? 1f : 0f);
-        }
-        else if (!calibrationModeActive && !volumeChordActive)
-            input = (volumeUpHeld ? 1f : 0f) - (volumeDownHeld ? 1f : 0f);
+        if (arrowsOn && strafePad != null)
+            input = (strafePad.up.held ? 1f : 0f) - (strafePad.down.held ? 1f : 0f);
+        if (!monoMode && !calibrationModeActive && !volumeChordActive)
+            input += (volumeUpHeld ? 1f : 0f) - (volumeDownHeld ? 1f : 0f);
+        input = Mathf.Clamp(input, -1f, 1f);
 
         float maxSpeed = moveSpeedRatio * viewDistanceAtEntry;
         float acceleration = moveEaseSeconds > 0f ? maxSpeed / moveEaseSeconds : float.PositiveInfinity;
@@ -695,7 +738,7 @@ public class VRModeController : MonoBehaviour
         // Gyro mode, as the VR edition's sticks: left d-pad left/right strafes along
         // the view's horizontal right; right d-pad up/down moves straight up/down.
         Vector2 strafeInput = Vector2.zero;
-        if (monoMode && strafePad != null && dpad != null)
+        if (arrowsOn && strafePad != null && dpad != null)
             strafeInput = new Vector2((strafePad.right.held ? 1f : 0f) - (strafePad.left.held ? 1f : 0f),
                                       (dpad.up.held ? 1f : 0f) - (dpad.down.held ? 1f : 0f));
         strafeVelocity = Vector2.MoveTowards(strafeVelocity, strafeInput * maxSpeed, acceleration * Time.deltaTime);
@@ -808,18 +851,21 @@ public class VRModeController : MonoBehaviour
         return (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) < 0.0001f;
     }
 
-    public void EnterVRMode() => EnterMode(false);
+    // Explore mode: the phone's motion turns the camera, from the default
+    // camera position, in one normal view; its overlay switches split-screen
+    // stereo for a headset (VR), following the phone's motion (G) and the
+    // on-screen d-pads (arrows) on and off, in any mix. It starts with G and
+    // the arrows on, stereo off.
+    public void EnterExploreMode() => EnterMode(true);
 
-    // Gyro mode: VR mode's phone-motion camera in a single normal view,
-    // starting from the default camera position like VR mode; an on-screen
-    // d-pad moves (up/down) and turns (left/right) instead of the volume keys.
+    public void EnterVRMode() => EnterMode(false);
     public void EnterGyroMode() => EnterMode(true);
 
     private void EnterMode(bool mono)
     {
         if (vrModeActive) return;
         vrModeActive = true;
-        monoMode = mono;
+        monoMode = true;   // stereo, if asked, is switched on at the end
 
         playerController.enabled = false;
         playerController.player.transform.position = playerController.DefaultPosition;
@@ -839,20 +885,18 @@ public class VRModeController : MonoBehaviour
         mainCamera.transform.rotation = lookRotation;
 
         mainCameraFovBeforeVR = mainCamera.fieldOfView;
-        if (!mono) mainCamera.fieldOfView = vrFieldOfView;
         vrHeadPosition = mainCamera.transform.position;
         entryHeadPosition = vrHeadPosition;
-        stereoEyeSeparation = mono ? 0f : stereoEyeSeparationRatio * playerController.player.transform.position.magnitude;
+        entryDistance = playerController.player.transform.position.magnitude;
+        stereoEyeSeparation = 0f;
 
         // Reference distance for movement speed/limits. Floored so a head
         // that somehow starts at the origin still gets usable movement.
-        viewDistanceAtEntry = Mathf.Max(playerController.player.transform.position.magnitude, vrHeadPosition.magnitude, 0.01f);
+        viewDistanceAtEntry = Mathf.Max(entryDistance, vrHeadPosition.magnitude, 0.01f);
         moveVelocity = 0f;
         ReleaseVolumeKeys();
         calibrationModeActive = false;
         dpadYaw = 0f;
-        // Gyro mode moves with the on-screen d-pad; the volume keys stay volume keys.
-        if (!mono) SetAndroidVolumeInterception(true);
 
         // Recenter the gyro so "forward" at the moment VR mode is entered
         // matches the app's default view direction, instead of whatever
@@ -867,41 +911,21 @@ public class VRModeController : MonoBehaviour
             Debug.LogWarning("[VRMode] SystemInfo.supportsGyroscope is false -- the camera will never respond to phone movement.");
         }
 
-        if (!mono)
-        {
-            vrCamera.CopyFrom(mainCamera);
-            vrCamera.gameObject.SetActive(true);
-            // The lens correction's own camera clears the screen; without it
-            // (no free layer), the plain side-by-side squares need the
-            // background camera.
-            if (lensWarp != null) lensWarp.Begin(mainCamera, vrCamera);
-            backgroundCamera.gameObject.SetActive(lensWarp == null || !lensWarp.Active);
-            UpdateStereoLayout();
-        }
-
         navigationContainer.SetActive(false);
         vrOverlay.SetActive(true);
-        if (calibrateButton != null) calibrateButton.gameObject.SetActive(!mono);
-        if (scanButton != null) scanButton.gameObject.SetActive(!mono);
-        if (volumeHintText != null)
-        {
-            UpdateVolumeHint();
-            volumeHintText.gameObject.SetActive(!mono);
-        }
-        foreach (GyroDpad pad in new[] { dpad, strafePad })
-        {
-            if (pad == null) continue;
-            pad.root.SetActive(mono);
-            pad.Release();
-        }
+        if (calibrateButton != null) calibrateButton.gameObject.SetActive(false);
+        if (lensButton != null) lensButton.gameObject.SetActive(false);
+        if (scanButton != null) scanButton.gameObject.SetActive(false);
+        if (volumeHintText != null) volumeHintText.gameObject.SetActive(false);
+        SetArrows(mono);
         strafeVelocity = Vector2.zero;
-        SetGyroFollowFlagOnly(true);
-        if (gyroToggleButton != null)
-        {
-            ((RectTransform)gyroToggleButton.transform).anchoredPosition =
-                resetButtonPosition + new Vector2(0f, mono ? 30f : 60f);
-            gyroToggleButton.gameObject.SetActive(true);
-        }
+        // Explore (mono) starts on the d-pads with the phone's motion off (G turns
+        // it on); VR follows the head from the start.
+        if (mono) frozenGyroRotation = lookRotation;
+        SetGyroFollowFlagOnly(!mono);
+        if (gyroToggleButton != null) gyroToggleButton.gameObject.SetActive(true);
+        if (stereoToggleButton != null) stereoToggleButton.gameObject.SetActive(true);
+        if (arrowsToggleButton != null) arrowsToggleButton.gameObject.SetActive(true);
 
         hudWasActiveBeforeVR = pauseMenu.HUDActive;
         pauseMenu.SetHUDActive(false);
@@ -912,8 +936,139 @@ public class VRModeController : MonoBehaviour
         calibrationDotLeft.gameObject.SetActive(false);
         calibrationDotRight.gameObject.SetActive(false);
         calibrationDotsTimer = 0f;
+
+        if (!mono) SetStereo(true);
+        LayoutOverlayButtons();
+        ShowToggleState(stereoToggleButton, !monoMode);
     }
 
+    // The VR switch: split-screen stereo (each eye its own camera, the lens
+    // correction, the volume keys moving and calibrating) on or off.
+    public void ToggleStereo()
+    {
+        if (!vrModeActive) return;
+        SetStereo(monoMode);
+    }
+
+    private void SetStereo(bool on)
+    {
+        if (!vrModeActive || on == !monoMode) return;
+        monoMode = !on;
+        if (on)
+        {
+            mainCamera.fieldOfView = vrFieldOfView;
+            stereoEyeSeparation = stereoEyeSeparationRatio * entryDistance;
+            vrCamera.CopyFrom(mainCamera);
+            vrCamera.gameObject.SetActive(true);
+            // The lens correction's own camera clears the screen; without it
+            // (no free layer), the plain side-by-side squares need the
+            // background camera.
+            if (lensWarp != null) lensWarp.Begin(mainCamera, vrCamera);
+            backgroundCamera.gameObject.SetActive(lensWarp == null || !lensWarp.Active);
+            UpdateStereoLayout();
+            SetAndroidVolumeInterception(true);
+            // a headset needs the view to follow the head, and the d-pads
+            // would sit in the eye images
+            SetGyroFollow(true);
+            SetArrows(false);
+        }
+        else
+        {
+            if (lensWarp != null) lensWarp.End();
+            vrCamera.gameObject.SetActive(false);
+            backgroundCamera.gameObject.SetActive(false);
+            mainCamera.rect = new Rect(0f, 0f, 1f, 1f);
+            mainCamera.fieldOfView = mainCameraFovBeforeVR;
+            stereoEyeSeparation = 0f;
+            SetAndroidVolumeInterception(false);
+            ReleaseVolumeKeys();
+            SetCalibrationMode(false);
+            SetArrows(true);                     // back to explore's d-pads
+        }
+        if (calibrateButton != null) calibrateButton.gameObject.SetActive(on);
+        if (lensButton != null) lensButton.gameObject.SetActive(on && lensWarp != null && lensWarp.Active);
+        if (scanButton != null) scanButton.gameObject.SetActive(on);
+        if (volumeHintText != null)
+        {
+            UpdateVolumeHint();
+            volumeHintText.gameObject.SetActive(on);
+        }
+        ShowToggleState(stereoToggleButton, on);
+        LayoutOverlayButtons();
+    }
+
+    // The arrows switch: the two on-screen d-pads (move, strafe, turn).
+    public void ToggleArrows()
+    {
+        if (!vrModeActive) return;
+        SetArrows(!arrowsOn);
+    }
+
+    private void SetArrows(bool on)
+    {
+        arrowsOn = on;
+        foreach (GyroDpad pad in new[] { dpad, strafePad })
+        {
+            if (pad == null) continue;
+            pad.Release();
+            pad.root.SetActive(on);
+        }
+        if (!on) strafeVelocity = Vector2.zero;
+        ShowToggleState(arrowsToggleButton, on);
+    }
+
+    // The overlay's buttons, one column up the right edge, 24 apart (20-unit
+    // buttons), from the scene's X place at the bottom. Explore (mono): X, R,
+    // G, arrows, VR. VR (stereo): back (to explore), R, G, eye distance, lens
+    // warp (while the lens correction is on) and viewer scan -- the arrows,
+    // X and VR hidden, so the column stays by the edge, out of the eye images.
+    private void LayoutOverlayButtons()
+    {
+        const float step = 24f;
+        bool stereo = vrModeActive && !monoMode;
+        Vector2 bottom = resetButtonPosition + new Vector2(0f, -30f);   // the scene's R sits 30 above X
+        void Show(Button b, bool on) { if (b != null) b.gameObject.SetActive(on); }
+        Show(exitButton, !stereo);
+        Show(arrowsToggleButton, !stereo);
+        Show(stereoToggleButton, !stereo);
+        Show(backButton, stereo);
+        Button[] column = stereo
+            ? new[] { backButton, resetViewButton, gyroToggleButton, calibrateButton, lensButton, scanButton }
+            : new[] { exitButton, resetViewButton, gyroToggleButton, arrowsToggleButton, stereoToggleButton };
+        float y = 0f;
+        foreach (Button b in column)
+        {
+            if (b == null || !b.gameObject.activeSelf) continue;
+            ((RectTransform)b.transform).anchoredPosition = bottom + new Vector2(0f, y);
+            y += step;
+        }
+    }
+
+    // A switch's letter bright when on, dimmed when off (as G).
+    private static void ShowToggleState(Button b, bool on)
+    {
+        Text t = b != null ? b.GetComponentInChildren<Text>(true) : null;
+        if (t != null) t.color = on ? Color.white : new Color(1f, 1f, 1f, 0.35f);
+        OverlayIcons.SetDim(b, on);
+    }
+
+    // A switch on the overlay: a copy of the R button with its own letter.
+    private static Button MakeOverlayToggle(Button template, Transform parent, string name, string letter,
+                                            UnityEngine.Events.UnityAction press)
+    {
+        Button b = Instantiate(template, parent);
+        b.name = name;
+        b.onClick = new Button.ButtonClickedEvent();
+        b.onClick.AddListener(press);
+        Text t = b.GetComponentInChildren<Text>(true);
+        if (t != null)
+        {
+            t.text = letter;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        }
+        b.gameObject.SetActive(false);
+        return b;
+    }
     // Re-centers the gyro so "forward" is wherever the phone is currently
     // pointing, the same recentering EnterVRMode does on entry. Bound to the
     // reset-view button shown in VR mode, for when drift or an awkward
@@ -967,13 +1122,9 @@ public class VRModeController : MonoBehaviour
 
         navigationContainer.SetActive(true);
         vrOverlay.SetActive(false);
-        foreach (GyroDpad pad in new[] { dpad, strafePad })
-        {
-            if (pad == null) continue;
-            pad.Release();
-            pad.root.SetActive(false);
-        }
-        if (gyroToggleButton != null) gyroToggleButton.gameObject.SetActive(false);
+        SetArrows(false);
+        foreach (Button b in new[] { gyroToggleButton, stereoToggleButton, arrowsToggleButton })
+            if (b != null) b.gameObject.SetActive(false);
         dpadYaw = 0f;
         strafeVelocity = Vector2.zero;
 

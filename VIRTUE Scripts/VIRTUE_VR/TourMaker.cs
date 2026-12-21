@@ -71,11 +71,14 @@ public class TourMaker : MonoBehaviour
 
     // Clicking the dropdown opens a file browser window
     // (VirtueCore.Shared.FileBrowser) instead of the dropdown's list.
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource { get; private set; }
+
     private void AttachFileBrowser()
     {
         Transform menu = tourDropdown != null ? tourDropdown.transform.parent : null;
         if (menu == null) return;
-        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        VirtueCore.Shared.FileBrowser.Attach(BrowserSource = new VirtueCore.Shared.FileBrowser.Source
         {
             dropdown = tourDropdown,
             title = "Tour Files",

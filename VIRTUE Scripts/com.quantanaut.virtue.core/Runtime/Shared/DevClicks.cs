@@ -10,11 +10,17 @@ namespace VirtueCore.Shared
     // pairs separated by ';', a button named by its GameObject, or by
     // "Parent/Button" when the name alone is ambiguous, e.g.
     //   3:Settings Menu;8:Event Dropdown/File Browser Opener
+    // "Script.Method()" calls a method taking nothing (see Press).
+    // "!name" saves a screenshot as name.png in the folder VIRTUE_DEV_SHOTS
+    // (else the app's data folder); "!quit" quits, after any screenshot of
+    // that frame is written. With these, a Windows build of an edition shows
+    // its screens without its device (e.g. Mobile without a phone).
     public sealed class DevClicks : MonoBehaviour
     {
         private struct Click { public float at; public string name; }
         private Click[] clicks;
         private int next;
+        private float quitAt = -1f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Start0()
@@ -38,8 +44,42 @@ namespace VirtueCore.Shared
         {
             while (clicks != null && next < clicks.Length && Time.realtimeSinceStartup >= clicks[next].at)
             {
-                Press(clicks[next].name);
+                string name = clicks[next].name;
+                if (name == "!quit") quitAt = Time.realtimeSinceStartup + 1f;
+                else if (name.StartsWith("!")) StartCoroutine(Shoot(name.Substring(1)));
+                else Press(name);
                 next++;
+            }
+            if (quitAt >= 0f && Time.realtimeSinceStartup >= quitAt)
+            {
+                Debug.Log("DevClicks: quit");
+                Application.Quit();
+                quitAt = -1f;
+            }
+        }
+
+        // The screen as shown, at the end of this frame.
+        private static System.Collections.IEnumerator Shoot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            string folder = System.Environment.GetEnvironmentVariable("VIRTUE_DEV_SHOTS");
+            if (string.IsNullOrEmpty(folder)) folder = Application.persistentDataPath;
+            string path = System.IO.Path.Combine(folder, name + ".png");
+            Texture2D tex = null;
+            try
+            {
+                System.IO.Directory.CreateDirectory(folder);
+                tex = ScreenCapture.CaptureScreenshotAsTexture();
+                System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
+                Debug.Log("DevClicks: shot " + path);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("DevClicks: shot " + name + " failed: " + e.Message);
+            }
+            finally
+            {
+                if (tex != null) Destroy(tex);
             }
         }
 
@@ -48,6 +88,27 @@ namespace VirtueCore.Shared
             // "Script.Method=argument": calls a public method taking one
             // string on the scene's script of that name, e.g.
             // ComponentMaker.LoadModelFile=ePIC.json.
+            // "Script.Method()": calls a method taking nothing, public or not,
+            // e.g. PauseMenu.Pause() (Mobile's menus open with a swipe).
+            if (name.EndsWith("()") && name.IndexOf('.') > 0 && name.IndexOf('/') < 0)
+            {
+                int d = name.IndexOf('.');
+                string type = name.Substring(0, d), call = name.Substring(d + 1, name.Length - d - 3);
+                const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (MonoBehaviour mb in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Exclude))
+                {
+                    if (mb.GetType().Name != type) continue;
+                    var m = mb.GetType().GetMethod(call, Any, null, System.Type.EmptyTypes, null);
+                    if (m == null) break;
+                    Debug.Log("DevClicks: " + name);
+                    m.Invoke(mb, null);
+                    return;
+                }
+                Debug.LogWarning("DevClicks: no " + name);
+                return;
+            }
+
             int dot = name.IndexOf('.'), eq = name.IndexOf('=');
             if (dot > 0 && eq > dot && name.IndexOf('/') < 0)
             {

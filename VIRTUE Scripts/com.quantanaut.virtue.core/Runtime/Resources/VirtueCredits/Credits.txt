@@ -96,6 +96,9 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>IceCube:</b> real data, IceCube open data, runs 121585 and 122252 (2013)
 > <b>NOvA:</b> real data digitised from NOvA's public event displays (nova-nusoft.fnal.gov/public, news.fnal.gov)
 > <b>OPERA:</b> real data, CERN Open Data, doi:10.7483/OPENDATA.OPERA.*
+# Particle Physics
+## Events
+> <b>Partons in a Polarized Proton:</b> parton densities from CT18NNLO, T.-J. Hou et al., Phys. Rev. D 103 (2021) 014013; quark positions from M. Diehl and P. Kroll, Eur. Phys. J. C 73 (2013) 2397; gluon spread from H1, Eur. Phys. J. C 73 (2013) 2466; transverse momenta from A. Bacchetta et al. (MAPTMD24), JHEP 08 (2024) 232; Sivers shift from M. Anselmino et al., JHEP 04 (2017) 046
 # Astrophysics
 ## Models
 > <b>Celestial Sphere:</b> stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991)
@@ -107,8 +110,9 @@ OSM = OpenStreetMap data © OpenStreetMap contributors, ODbL (openstreetmap.org/
 > <b>Milky Way + Andromeda:</b> simplified simulation; Andromeda's motion and the merger timeline from R. P. van der Marel et al., ApJ 753 (2012) 8 and 9; rotation curves from A.-C. Eilers et al., ApJ 871 (2019) 120, and L. Chemin, C. Carignan and T. Foster, ApJ 705 (2009) 1395; Andromeda's stellar mass from A. Tamm et al., A&A 546 (2012) A4
 > <b>Cygnus X-1, Cygnus X-1 System:</b> simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
 > <b>Gravitational Wave:</b> simplified model of a black hole merger; masses, distance and peak strain of GW150914 from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 116 (2016) 061102; ring distortions amplified
+> <b>Neutron Star Merger:</b> simplified model of two neutron star mergers; GW170817's masses from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 119 (2017) 161101; its kilonova debris from V. A. Villar et al., ApJL 851 (2017) L21; black hole ringdown from E. Berti, V. Cardoso and C. M. Will, Phys. Rev. D 73 (2006) 064030; the collapse and jet shown early
 > <b>RBH-1 Superkick:</b> simplified model of a black hole merger and its recoil; superkick from J. A. González et al., Phys. Rev. Lett. 98 (2007) 231101, and M. Campanelli et al., Phys. Rev. Lett. 98 (2007) 231102; RBH-1's speed and mass from P. van Dokkum et al., arXiv:2512.04166; its progenitor's spin from T. Islam, T. Venumadhav and D. Wadekar, arXiv:2601.18986; ring distortions and their one-sidedness amplified
-> <b>Rose Galaxy:</b> simplified simulation of the encounter, after P. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991)
+> <b>Rose Galaxy:</b> simplified simulation of the encounter, after C. A. M. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991)
 > <b>SN 2011fe:</b> simplified model; white dwarf origin from P. E. Nugent et al., Nature 480 (2011) 344; element layers from P. A. Mazzali et al., MNRAS 439 (2014) 1959 and 450 (2015) 2631; explosion sequence, one of several proposed, from V. Mehta et al., arXiv:2602.23414
 # Biochemistry
 ## Events

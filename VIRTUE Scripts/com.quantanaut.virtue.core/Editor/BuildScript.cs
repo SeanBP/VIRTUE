@@ -51,6 +51,12 @@ namespace VirtueCore.Editor
             // "VIRTUE DEV ..." folder so it can never be shipped or zipped as
             // a release. The executable keeps its usual name.
             bool dev = Environment.GetEnvironmentVariable("VIRTUE_DEV") == "1";
+            if (productName == "VIRTUE" && !dev)
+            {
+                Debug.LogError("A Windows build of VIRTUE Mobile is for development only: set VIRTUE_DEV=1.");
+                EditorApplication.Exit(1);
+                return;
+            }
             string exeName = ExecutableName(productName, folderName, target);
             if (dev) folderName = "VIRTUE DEV " + folderName.Substring("VIRTUE ".Length);
 
@@ -124,6 +130,11 @@ namespace VirtueCore.Editor
                     }
                 case "VIRTUE VR":
                     return target == BuildTarget.StandaloneWindows64 ? "VIRTUE VR" : null;
+                // Mobile ("VIRTUE"): a DEV Windows build only, for screenshots
+                // without a phone (Build refuses it otherwise); the phone
+                // builds come from MobileBuildScript.
+                case "VIRTUE":
+                    return target == BuildTarget.StandaloneWindows64 ? "VIRTUE Mobile Windows" : null;
                 default:
                     return null;
             }

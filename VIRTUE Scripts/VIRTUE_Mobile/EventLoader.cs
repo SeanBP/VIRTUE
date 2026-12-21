@@ -53,14 +53,16 @@ public class EventLoader : MonoBehaviour
     // While looping, an event's clock stops at its end (time after) and
     // holds there until the loop moves on (EventHeaderMath.MinLoopSeconds).
     private float LoopClock(float t) =>
-        looping || TourLooping ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+        looping || EventRepeats ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
 
-    // A tour scene with "loop": true replays its event while it shows
-    // (AnimateEvent); its "time_after", if given, replaces the file's.
-    private bool tourLoop = false;
+    // An event with "loop": true (its event file) replays in place at its
+    // end while it plays on its own (Animate Event, or a tour scene); the
+    // event loop, going round the file's events, plays it once as any other.
+    // A tour scene's "time_after", if given, replaces the file's.
     private float tourAfter = float.NaN;
-    private bool TourLooping => tourLoop && inTour;
-
+    private bool EventRepeats => animating && !looping && eventDataWrapper != null && eventDataWrapper.events != null
+        && iEvt >= 0 && iEvt < eventDataWrapper.events.Count
+        && eventDataWrapper.events[iEvt].event_data != null && eventDataWrapper.events[iEvt].event_data.loop;
     // The energy scale labels, formatted once per event (Update reads them
     // every frame).
     private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
@@ -190,9 +192,39 @@ public class EventLoader : MonoBehaviour
     void Awake()
     {
         LoadFilesIntoDropdown();
+        PlaceOnGrid();
         BuildSpeedRow();
         ArrowEventButtons();
         MoveAddButtonIntoBrowser();
+        FitMenu();
+    }
+
+    // The menu on the grid it shares with the model menu (MenuGrid): the
+    // speed row (added by BuildSpeedRow) at the top, then Load/Animate,
+    // Clear/Loop and Previous/Next. The event list is the File menu's
+    // (FileMenu): the dropdown stays, hidden, holding the list.
+    private const int EventRows = 4;
+
+    private void PlaceOnGrid()
+    {
+        Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+        if (menu == null) return;
+        fileDropdown.gameObject.SetActive(false);
+        menu.Find("Upload Event")?.gameObject.SetActive(false);
+        MenuGrid.Place(menu, "Load Hits", MenuGrid.Left, 2);
+        MenuGrid.Place(menu, "Animate Hits", MenuGrid.Right, 2);
+        MenuGrid.Place(menu, "Clear Hits", MenuGrid.Left, 1);
+        MenuGrid.Place(menu, "Loop Animation", MenuGrid.Right, 1);
+        MenuGrid.Place(menu, "Previous Event", MenuGrid.Left, 0);
+        MenuGrid.Place(menu, "Next Event", MenuGrid.Right, 0);
+    }
+
+    private void FitMenu()
+    {
+        var menu = fileDropdown != null ? fileDropdown.transform.parent as RectTransform : null;
+        PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        if (menu == null || pause == null || pause.navigationMenu == null) return;
+        MenuGrid.Fit(menu, pause.navigationMenu.GetComponent<RectTransform>(), EventRows);
     }
 
     // ---- Event information ----
@@ -233,6 +265,8 @@ public class EventLoader : MonoBehaviour
     // the built-in ones until removed.
     private VirtueCore.Shared.FileBrowser.Source browserSource;
     private readonly List<string> browserPaths = new List<string>();
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource => browserSource;
 
     private void MoveAddButtonIntoBrowser()
     {
@@ -272,23 +306,30 @@ public class EventLoader : MonoBehaviour
         errorText.text = "";
         NativeFilePicker.PickFile(path =>
         {
-            if (path == null) return;
-            if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
-            {
-                errorText.text = "Not a .json file";
-                return;
-            }
-            AddedFiles.Add("Events", path, browserSource, added =>
-            {
-                RefreshFileList();
-                int index = fileNames.IndexOf(added);
-                if (index < 0) return;
-                // Selecting it loads it (the dropdown's onValueChanged); the
-                // file already selected (replaced) is loaded again.
-                if (fileDropdown.value == index) ReloadSelected(index);
-                else fileDropdown.value = index;
-            }, message => errorText.text = message);
+            if (path != null) AddPickedFile(path);
         });
+    }
+
+    // A picked event file kept (AddedFiles) and loaded; the File menu's Add
+    // File calls this for a file it found to be an event file (FileKinds).
+    public void AddPickedFile(string path)
+    {
+        errorText.text = "";
+        if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            errorText.text = "Not a .json file";
+            return;
+        }
+        AddedFiles.Add("Events", path, browserSource, added =>
+        {
+            RefreshFileList();
+            int index = fileNames.IndexOf(added);
+            if (index < 0) return;
+            // Selecting it loads it (the dropdown's onValueChanged); the
+            // file already selected (replaced) is loaded again.
+            if (fileDropdown.value == index) ReloadSelected(index);
+            else fileDropdown.value = index;
+        }, message => errorText.text = message);
     }
 
     private void RemoveEventFile(int index)
@@ -331,10 +372,9 @@ public class EventLoader : MonoBehaviour
 
     // ---- Event speed ----
     // A speed row (caption and slider, see VirtueCore.Shared.EventSpeedRow)
-    // added to the event menu above the event file dropdown, as the model
-    // menu has its expand slider above its dropdown; the menu grows by a row
-    // (as tall as the model menu), its bottom edge staying where it is. Done
-    // in Awake, before PauseMenu.Start records the menus' places.
+    // on the event menu's top row, as the model menu has its expand slider on
+    // its top row. Done in Awake, before PauseMenu.Start records the menus'
+    // places (FitMenu then fits the menu to its rows).
     private void BuildSpeedRow()
     {
         var menu = fileDropdown != null ? fileDropdown.transform.parent as RectTransform : null;
@@ -349,7 +389,8 @@ public class EventLoader : MonoBehaviour
         var leftRect = (RectTransform)left.transform;
         var rightRect = (RectTransform)right.transform;
         float row = leftRect.sizeDelta.y;
-        float speedY = ((RectTransform)fileDropdown.transform).anchoredPosition.y + row;
+        // the top row: the event list is in the File menu (FileMenu)
+        float speedY = MenuGrid.RowY(EventRows - 1);
         speedSlider = VirtueCore.Shared.EventSpeedRow.Build(left, template, title != null ? title.GetComponent<Graphic>() : null,
             new Vector2(leftRect.anchoredPosition.x, speedY), new Vector2(rightRect.anchoredPosition.x, speedY), out speedCaption);
         if (speedSlider == null) return;
@@ -563,7 +604,6 @@ public class EventLoader : MonoBehaviour
     private IEnumerator ClearTourEventCoroutine()
     {
         yield return new WaitUntil(() => activeCoroutines == 0);
-        tourLoop = false;
         tourAfter = float.NaN;
         StartClearHits();
         animateEventCoroutine = null;
@@ -580,7 +620,6 @@ public class EventLoader : MonoBehaviour
         // Apply per-scene event settings
         timeBeforeCollision = settings.time_before;
         speed = settings.speed;
-        tourLoop = settings.loop && settings.index != -1;
         tourAfter = settings.time_after;
 
         if (settings.index != -1)
@@ -1494,10 +1533,10 @@ public class EventLoader : MonoBehaviour
                             iEvt = nextEvt;
                         }
                     }
-                    else if (TourLooping && elapsedTime > timeBeforeCollision + timeAfterCollision &&
+                    else if (EventRepeats && elapsedTime > timeBeforeCollision + timeAfterCollision &&
                              VirtueCore.Events.EventClock.PlayTime - start_time >= EventHeaderMath.MinLoopSeconds)
                     {
-                        // A looping tour scene: the same event again, in place.
+                        // An event that loops (its file's "loop"): the same event again, in place.
                         RestartEventInPlace(iEvt);
                         RestartClock();
                         elapsedTime = EventClock();

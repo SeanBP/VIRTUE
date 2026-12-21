@@ -101,12 +101,15 @@ public class TourMaker : MonoBehaviour
 
     // The tour list opens in a file browser window (VirtueCore.Shared.FileBrowser)
     // with folders and search, built-in and user tours together. Picking a
-    // tour only selects it; Start Tour starts it.
+    // tour only selects it; Start Tour starts it. The File menu (FileMenu)
+    // lists it with the models and events.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource { get; private set; }
+
     private void AttachFileBrowser()
     {
         Transform menu = tourDropdown != null ? tourDropdown.transform.parent : null;
         if (menu == null) return;
-        VirtueCore.Shared.FileBrowser.Attach(new VirtueCore.Shared.FileBrowser.Source
+        VirtueCore.Shared.FileBrowser.Attach(BrowserSource = new VirtueCore.Shared.FileBrowser.Source
         {
             dropdown = tourDropdown,
             title = "Tour Files",

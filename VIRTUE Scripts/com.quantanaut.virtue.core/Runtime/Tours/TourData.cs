@@ -95,10 +95,9 @@ namespace VirtueCore.Tours
         public float time_before = 10f;
         public float speed = 5f;
         // Optional: where the scene's event stops (default: the event file's
-        // time_after), and whether it replays from -time_before while the
-        // scene shows (default: plays once, the clock runs on).
+        // time_after). Whether it replays is the event's own "loop" (event
+        // file); a tour's old "loop" here is ignored.
         public float time_after = float.NaN;
-        public bool loop = false;
     }
 
     [System.Serializable]

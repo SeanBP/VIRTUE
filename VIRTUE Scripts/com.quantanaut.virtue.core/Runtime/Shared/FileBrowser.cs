@@ -68,6 +68,21 @@ namespace VirtueCore.Shared
             // Optional: a Remove button on the user's files, which asks first
             // and then calls this with the entry's index (Mobile).
             public Action<int> removeUser;
+
+            // ---- A list of its own (the File menu: models, events and tours
+            // together), in place of the dropdown's: then `dropdown` may be
+            // null (the window takes its canvas from `style`), and `path`
+            // gives every entry's place in the browser. ----
+            // The number of entries.
+            public Func<int> count;
+            // A picked entry, in place of setting the dropdown's value.
+            public Action<int> pick;
+            // The entries shown as selected (bold), in place of the dropdown's value.
+            public Func<int, bool> isSelected;
+
+            internal int Count => count != null ? count() : dropdown != null ? dropdown.options.Count : 0;
+            internal bool Selected(int i) => isSelected != null ? isSelected(i) : dropdown != null && dropdown.value == i;
+            internal Component Anchor => dropdown != null ? dropdown : (Component)style;
         }
 
         private const string UserSuffix = " (user)";
@@ -111,7 +126,7 @@ namespace VirtueCore.Shared
         public static void Open(Source source, string startFolder = null)
         {
             TryClose();
-            if (source.dropdown.IsExpanded) source.dropdown.Hide();
+            if (source.dropdown != null && source.dropdown.IsExpanded) source.dropdown.Hide();
             Canvas canvas = RootCanvas(source);
             if (canvas == null) return;
             bool world = canvas.renderMode == RenderMode.WorldSpace;
@@ -143,8 +158,8 @@ namespace VirtueCore.Shared
 
         private static Canvas RootCanvas(Source source)
         {
-            if (source == null || source.dropdown == null || source.style == null) return null;
-            Canvas parentCanvas = source.dropdown.GetComponentInParent<Canvas>();
+            if (source == null || source.style == null) return null;
+            Canvas parentCanvas = source.Anchor.GetComponentInParent<Canvas>();
             return parentCanvas != null ? parentCanvas.rootCanvas : null;
         }
 
@@ -325,10 +340,11 @@ namespace VirtueCore.Shared
                 EventSystem.current.pixelDragThreshold = Mathf.Max(savedDragThreshold, Mathf.RoundToInt(Screen.dpi * 0.1f));
             }
 
-            for (int i = 0; i < src.dropdown.options.Count; i++)
+            int count = src.Count;
+            for (int i = 0; i < count; i++)
             {
                 string label = src.path != null ? src.path(i) : null;
-                if (string.IsNullOrEmpty(label)) label = src.dropdown.options[i].text ?? "";
+                if (string.IsNullOrEmpty(label)) label = src.dropdown != null ? src.dropdown.options[i].text ?? "" : "";
                 bool user = src.isUser != null && src.isUser(i);
                 if (user && label.EndsWith(UserSuffix)) label = label.Substring(0, label.Length - UserSuffix.Length);
                 items.Add(new Item { index = i, label = label, user = user });
@@ -386,8 +402,7 @@ namespace VirtueCore.Shared
             if (bar) BuildFolderBar(window, m, -(height - m - row), width - 2f * m);
 
             // Starts in the folder of the selected file.
-            int selected = src.dropdown.value;
-            Item? sel = FindItem(selected);
+            Item? sel = src.dropdown != null ? FindItem(src.dropdown.value) : null;
             folder = startFolder ?? (sel.HasValue ? FolderOf(sel.Value.label) : "");
             Refresh();
         }
@@ -527,8 +542,10 @@ namespace VirtueCore.Shared
         {
             TMP_Dropdown dropdown = source.dropdown;
             Action<int> reselected = source.reselected;
+            Action<int> pick = source.pick;
             Close();
-            if (dropdown.value == index) reselected?.Invoke(index);
+            if (pick != null) pick(index);
+            else if (dropdown.value == index) reselected?.Invoke(index);
             else dropdown.value = index;
         }
 
@@ -546,14 +563,13 @@ namespace VirtueCore.Shared
                 : InWorld ? folder.Substring(folder.LastIndexOf('/') + 1)   // (no room for the path)
                 : folder.Replace("/", "  /  ");
 
-            int selected = source.dropdown.value;
             if (searching)
             {
                 var found = new List<Item>();
                 foreach (Item it in items)
                     if (it.label.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(it);
                 found.Sort(CompareItems);
-                foreach (Item it in found) AddFileRow(it, it.label, it.index == selected);
+                foreach (Item it in found) AddFileRow(it, it.label, source.Selected(it.index));
                 if (found.Count == 0) AddNote("No files match \"" + query + "\"");
             }
             else
@@ -572,7 +588,7 @@ namespace VirtueCore.Shared
                 files.Sort(CompareItems);
                 foreach (string f in folders) AddFolderRow(f);
                 foreach (Item it in files)
-                    AddFileRow(it, it.label.Substring(prefix.Length), it.index == selected);
+                    AddFileRow(it, it.label.Substring(prefix.Length), source.Selected(it.index));
                 if (folders.Count == 0 && files.Count == 0) AddNote("This folder is empty");
             }
 

@@ -132,6 +132,8 @@ public class TourMaker : MonoBehaviour
     private readonly List<string> tourPaths = new List<string>();     // added tours' files (null: built in)
     private readonly List<string> browserPaths = new List<string>();  // "LHC/ATLAS Tour"
     private VirtueCore.Shared.FileBrowser.Source browserSource;
+    // Also listed by the File menu (FileMenu), with the other files.
+    public VirtueCore.Shared.FileBrowser.Source BrowserSource => browserSource;
 
     private void AttachFileBrowser()
     {
@@ -157,20 +159,27 @@ public class TourMaker : MonoBehaviour
         if (errorText != null) errorText.text = "";
         NativeFilePicker.PickFile(path =>
         {
-            if (path == null) return;
-            if (!string.Equals(Path.GetExtension(path), ".json", System.StringComparison.OrdinalIgnoreCase))
-            {
-                if (errorText != null) errorText.text = "Not a .json file";
-                return;
-            }
-            AddedFiles.Add("Tours", path, browserSource, added =>
-            {
-                LoadTourFilesIntoDropdown();
-                int index = tourPaths.FindIndex(p => p != null && string.Equals(p, added, System.StringComparison.OrdinalIgnoreCase));
-                if (index >= 0) tourDropdown.value = index;
-                tourDropdown.RefreshShownValue();
-            }, message => { if (errorText != null) errorText.text = message; });
+            if (path != null) AddPickedFile(path);
         });
+    }
+
+    // A picked tour file kept (AddedFiles) and selected; the File menu's Add
+    // File calls this for a file it found to be a tour (FileKinds).
+    public void AddPickedFile(string path)
+    {
+        if (errorText != null) errorText.text = "";
+        if (!string.Equals(Path.GetExtension(path), ".json", System.StringComparison.OrdinalIgnoreCase))
+        {
+            if (errorText != null) errorText.text = "Not a .json file";
+            return;
+        }
+        AddedFiles.Add("Tours", path, browserSource, added =>
+        {
+            LoadTourFilesIntoDropdown();
+            int index = tourPaths.FindIndex(p => p != null && string.Equals(p, added, System.StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) tourDropdown.value = index;
+            tourDropdown.RefreshShownValue();
+        }, message => { if (errorText != null) errorText.text = message; });
     }
 
     private void RemoveTourFile(int index)

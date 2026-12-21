@@ -13,9 +13,11 @@ using VirtueCore.Models;
 // the large grid's five times that: a full-size model in metres gets the 1 m
 // and 5 m grids, a galaxy at 10 cm per kpc a 10 kpc and a 50 kpc grid, so the
 // grids fill about the same room whatever the unit. The lines are kept in
-// grid units and placed (and sized) again whenever the model's scale changes.
-// One button steps through them: small grid, large grid, none. (The scene's
-// second grid button is hidden.)
+// grid units and placed (and sized) again whenever the model's scale changes;
+// all are one width. One button steps through them: small grid, large grid,
+// none. (The scene's second grid button is hidden.) The local grid is the one
+// cell of the shown grid in front of the viewer, a cube that moves cell to
+// cell as they turn and move; the full grid draws every line.
 public class GridMaker : MonoBehaviour
 {
     public Transform lookAhead;
@@ -33,11 +35,16 @@ public class GridMaker : MonoBehaviour
     private List<GridLine> oneMeterGrid;
     private List<GridLine> fiveMeterGrid;
 
+    private const float LineWidth = 0.02f;   // grid units, every line
+
+    // The local grid's cube: its 12 edges, as a unit cube's (0 to 1 on each
+    // axis), placed at the cell around the viewer.
+    private readonly List<GridLine> cube = new List<GridLine>();
+
     private bool isOneMeterGridActive = false;
     private bool isFiveMeterGridActive = false;
     private bool toggleGrid = true;
 
-    private float renderDistance = 0f;   // grid units
     private double cell = 1.0;            // file units per grid unit
 
     // Parent of the grid lines, at the data-space origin: it follows the
@@ -50,6 +57,7 @@ public class GridMaker : MonoBehaviour
         // Create both grids and set initial states
         oneMeterGrid = CreateGrid(1f, 5);
         fiveMeterGrid = CreateGrid(5f, 15);
+        CreateCube();
         foreach (UnityEngine.UI.Text caption in new[] { OmText, lineRenderText })
             if (caption != null) fullSize[caption] = caption.fontSize;
         MergeButtons();
@@ -120,12 +128,9 @@ public class GridMaker : MonoBehaviour
 
     void Update()
     {
-        if (toggleGrid)
-        {
-            // Render the grid lines based on render distance
-            if (isOneMeterGridActive) UpdateGridVisibility(oneMeterGrid);
-            if (isFiveMeterGridActive) UpdateGridVisibility(fiveMeterGrid);
-        }
+        bool local = toggleGrid && (isOneMeterGridActive || isFiveMeterGridActive);
+        SetGridVisibility(cube, local);
+        if (local) PlaceCube();
     }
 
     public void RenderAll()
@@ -134,10 +139,9 @@ public class GridMaker : MonoBehaviour
         lineRenderText.text = toggleGrid ? "Show Full Grid" : "Show Local Grid";
         FitCaptions();
 
-        if (!toggleGrid & isOneMeterGridActive)
-            SetGridVisibility(oneMeterGrid, true);
-        if (!toggleGrid & isFiveMeterGridActive)
-            SetGridVisibility(fiveMeterGrid, true);
+        // full: the shown grid's every line; local: only the cube (Update)
+        SetGridVisibility(oneMeterGrid, !toggleGrid && isOneMeterGridActive);
+        SetGridVisibility(fiveMeterGrid, !toggleGrid && isFiveMeterGridActive);
     }
 
     public void OneMGrid()
@@ -150,7 +154,6 @@ public class GridMaker : MonoBehaviour
         {
             SetGridActive(fiveMeterGrid, false);
             SetGridActive(oneMeterGrid, true);
-            renderDistance = 1f;
         }
         UpdateCaptions();
     }
@@ -165,7 +168,6 @@ public class GridMaker : MonoBehaviour
         {
             SetGridActive(oneMeterGrid, false);
             SetGridActive(fiveMeterGrid, true);
-            renderDistance = 5f;
         }
         UpdateCaptions();
     }
@@ -226,40 +228,72 @@ public class GridMaker : MonoBehaviour
     {
         List<GridLine> grid = new List<GridLine>();
 
-        float thinLine = 0.01f;
-        float thickLine = 0.04f;
-
-        Material whiteDiffuseMat = new Material(Shader.Find("Sprites/Default"));
-
         for (float i = -length; i <= length; i += spacing)
         {
             for (float j = -length; j <= length; j += spacing)
             {
-                grid.Add(CreateLine(new Vector3(j, -length, i), new Vector3(j, length, i), thinLine, thickLine, whiteDiffuseMat));
-                grid.Add(CreateLine(new Vector3(-length, j, i), new Vector3(length, j, i), thinLine, thickLine, whiteDiffuseMat));
-                grid.Add(CreateLine(new Vector3(j, i, -length), new Vector3(j, i, length), thinLine, thickLine, whiteDiffuseMat));
+                grid.Add(CreateLine(new Vector3(j, -length, i), new Vector3(j, length, i)));
+                grid.Add(CreateLine(new Vector3(-length, j, i), new Vector3(length, j, i)));
+                grid.Add(CreateLine(new Vector3(j, i, -length), new Vector3(j, i, length)));
             }
         }
 
         return grid;
     }
 
-    private GridLine CreateLine(Vector3 start, Vector3 end, float thinLine, float thickLine, Material material)
+    private void CreateCube()
+    {
+        // along x, y and z: the four edges at the other two axes' 0 and 1
+        for (int axis = 0; axis < 3; axis++)
+            for (int a = 0; a <= 1; a++)
+                for (int b = 0; b <= 1; b++)
+                {
+                    Vector3 start = Vector3.zero;
+                    start[(axis + 1) % 3] = a;
+                    start[(axis + 2) % 3] = b;
+                    Vector3 end = start;
+                    end[axis] = 1f;
+                    GridLine edge = CreateLine(start, end);
+                    edge.renderer.enabled = false;
+                    cube.Add(edge);
+                }
+    }
+
+    // The cube at the shown grid's cell in front of the viewer: the one holding
+    // the point two cells straight ahead, so it never holds the viewer (no
+    // point of a cell is more than sqrt(3) cells from another).
+    private void PlaceCube()
+    {
+        float s = isFiveMeterGridActive ? 5f : 1f;   // the cell, grid units
+        float k = (float)(ModelScale.PerUnit * cell);
+        Transform viewer = lookAhead.parent != null ? lookAhead.parent : lookAhead;
+        Vector3 ahead = viewer.position + viewer.forward * (2f * s * k);
+        Vector3 eye = WorldOrigin.ToWorld(ahead) / k;
+        Vector3 corner = new Vector3(Mathf.Floor(eye.x / s), Mathf.Floor(eye.y / s), Mathf.Floor(eye.z / s)) * s;
+        foreach (GridLine edge in cube)
+        {
+            edge.renderer.SetPosition(0, (corner + edge.start * s) * k);
+            edge.renderer.SetPosition(1, (corner + edge.end * s) * k);
+            edge.renderer.startWidth = edge.renderer.endWidth = edge.width * k;
+        }
+    }
+
+    private Material lineMaterial;
+
+    private GridLine CreateLine(Vector3 start, Vector3 end)
     {
         GameObject line = new GameObject("GridLine");
 
         LineRenderer lr = line.AddComponent<LineRenderer>();
-        lr.material = material;
+        lr.material = lineMaterial ??= new Material(Shader.Find("Sprites/Default"));
         lr.positionCount = 2;
-
-        float thickness = (Mathf.Abs(start.x) % 5 == 0 && Mathf.Abs(start.z) % 5 == 0) ? thickLine : thinLine;
 
         lr.startColor = Color.white;
         lr.endColor = Color.white;
         lr.useWorldSpace = false;
         line.transform.SetParent(gridRoot, false);
 
-        return new GridLine { renderer = lr, start = start, end = end, width = thickness };
+        return new GridLine { renderer = lr, start = start, end = end, width = LineWidth };
     }
 
     private void SetGridActive(List<GridLine> grid, bool isActive)
@@ -276,37 +310,6 @@ public class GridMaker : MonoBehaviour
     private void SetGridVisibility(List<GridLine> grid, bool isVisible)
     {
         foreach (GridLine line in grid)
-            line.renderer.enabled = isVisible;
-    }
-
-    private void UpdateGridVisibility(List<GridLine> grid)
-    {
-        // The viewer's place in grid units (data space over the scale).
-        Vector3 eye = WorldOrigin.ToWorld(lookAhead.position) / (float)(ModelScale.PerUnit * cell);
-        foreach (GridLine line in grid)
-        {
-            Vector3 startPoint = line.start;
-            Vector3 endPoint = line.end;
-
-            bool withinDistance = false;
-
-            if (startPoint.x == -endPoint.x && endPoint.x != 0)
-            {
-                withinDistance = Math.Abs(eye.y - startPoint.y) <= renderDistance &&
-                                 Math.Abs(eye.z - startPoint.z) <= renderDistance;
-            }
-            else if (startPoint.y == -endPoint.y && endPoint.y != 0)
-            {
-                withinDistance = Math.Abs(eye.x - startPoint.x) <= renderDistance &&
-                                 Math.Abs(eye.z - startPoint.z) <= renderDistance;
-            }
-            else if (startPoint.z == -endPoint.z && endPoint.z != 0)
-            {
-                withinDistance = Math.Abs(eye.y - startPoint.y) <= renderDistance &&
-                                 Math.Abs(eye.x - startPoint.x) <= renderDistance;
-            }
-
-            line.renderer.enabled = withinDistance;
-        }
+            if (line.renderer.enabled != isVisible) line.renderer.enabled = isVisible;
     }
 }

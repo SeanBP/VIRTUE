@@ -26,6 +26,8 @@ public class TourCameraDev : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
     {
+        // not in screenshots taken without a phone (DevClicks, VIRTUE_DEV_SHOTS)
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VIRTUE_DEV_SHOTS"))) return;
         var go = new GameObject("TourCameraDev");
         DontDestroyOnLoad(go);
         go.AddComponent<TourCameraDev>();
