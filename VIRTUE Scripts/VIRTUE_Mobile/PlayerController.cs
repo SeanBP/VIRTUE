@@ -600,6 +600,13 @@ public class PlayerController : MonoBehaviour
     // next. Its caption names what the next press gives.
     public void CycleView()
     {
+        if (viewNum == 0)
+        {
+            hasPerspectivePose = true;
+            perspectiveTheta = theta;
+            perspectiveAngle = currentAngle;
+            perspectiveDistance = distance;
+        }
         if (viewNum >= 1 && viewNum <= 3 && !viewFlipped) viewFlipped = true;
         else if (viewNum == 1) SideView();
         else if (viewNum == 2) TopView();
@@ -612,15 +619,30 @@ public class PlayerController : MonoBehaviour
         viewNum == 2 ? (viewFlipped ? "Top View" : "Other Side") :
         viewNum == 3 ? (viewFlipped ? "Perspective" : "Bottom View") : "Front View";
 
-    // Perspective again, orbiting from where the view left the camera (the
-    // top view eased just off the pole, where orbiting has no direction).
+    // Where the orbit was in perspective when the view button last took it
+    // out of perspective, to go back to at the end of the cycle.
+    private bool hasPerspectivePose;
+    private float perspectiveTheta, perspectiveAngle, perspectiveDistance;
+
+    // Perspective again: back to the orbit it last had in perspective (see
+    // CycleView). Without one, orbiting from where the view left the camera
+    // (the top view eased just off the pole, where orbiting has no direction).
     public void PerspectiveView()
     {
-        Vector3 p = player.transform.position;
-        float d = Mathf.Max(p.magnitude, 1e-4f);
-        theta = Mathf.Clamp(Mathf.Acos(Mathf.Clamp(p.y / d, -1f, 1f)), 0.05f, Mathf.PI - 0.05f);
-        currentAngle = Mathf.Atan2(p.z, p.x);
-        if (currentAngle < 0f) currentAngle += 2f * Mathf.PI;
+        if (hasPerspectivePose)
+        {
+            theta = perspectiveTheta;
+            currentAngle = perspectiveAngle;
+            distance = perspectiveDistance;
+        }
+        else
+        {
+            Vector3 p = player.transform.position;
+            float d = Mathf.Max(p.magnitude, 1e-4f);
+            theta = Mathf.Clamp(Mathf.Acos(Mathf.Clamp(p.y / d, -1f, 1f)), 0.05f, Mathf.PI - 0.05f);
+            currentAngle = Mathf.Atan2(p.z, p.x);
+            if (currentAngle < 0f) currentAngle += 2f * Mathf.PI;
+        }
         mainCamera.orthographic = false;
         orthoView = false;
         viewNum = 0;

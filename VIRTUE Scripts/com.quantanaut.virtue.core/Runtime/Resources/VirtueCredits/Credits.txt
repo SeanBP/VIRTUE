@@ -8,5 +8,3 @@ This work was supported by the University of California, Office of the President
 Tracks by Kevin MacLeod (incompetech.com), licensed under CC BY 4.0 (creativecommons.org/licenses/by/4.0): “Arcadia”, “Beauty Flow”, “Brittle Rille”, “Clean Soul”, “Deliberate Thought”, “Dreams Become Real”, “Eternal Hope”, “Floating Cities”, “Frost Waltz”, “Lightless Dawn”.
 # Data Sources
 The sources of every model and event (the data, software and publications behind each) are listed in Sources.txt, which comes with them in the StreamingAssets folder and is also at github.com/SeanBP/VIRTUE.
-?platformer ## Other
-?platformer > <b>Konami code:</b> K. Hashimoto, Gradius (NES), Konami (1986)

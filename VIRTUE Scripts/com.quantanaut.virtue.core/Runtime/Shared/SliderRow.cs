@@ -39,12 +39,21 @@ namespace VirtueCore.Shared
                 handle.sizeDelta = new Vector2(Handle, Handle - areaHeight);
                 handle.anchoredPosition = new Vector2(handle.anchoredPosition.x, 0f);
             }
-            // The fill reaches 5 past its anchor (Unity's default fill), so
-            // its area starts 5 short of the handle's first place.
+            // The track from end to end of the slider.
+            if (rt.Find("Background") is RectTransform track && track.anchorMin.x == 0f && track.anchorMax.x == 1f)
+            {
+                track.offsetMin = new Vector2(0f, track.offsetMin.y);
+                track.offsetMax = new Vector2(0f, track.offsetMax.y);
+            }
+            // The fill reaches 5 past its anchors either side (Unity's default
+            // fill), so its area starts 5 in: the fill's rounded end then lies
+            // exactly on the track's (no second rim showing beside it). The
+            // area is as long as the handle's travel, so the fill's other end
+            // stays under the handle (within 2 of its centre) at every value.
             if (slider.fillRect != null && slider.fillRect.parent is RectTransform fill && fill != rt)
             {
-                fill.anchoredPosition = new Vector2(-5f, fill.anchoredPosition.y);
-                fill.sizeDelta = new Vector2(-Handle, fill.sizeDelta.y);
+                fill.offsetMin = new Vector2(5f, fill.offsetMin.y);
+                fill.offsetMax = new Vector2(-(Handle - 5f), fill.offsetMax.y);
             }
         }
 

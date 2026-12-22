@@ -591,6 +591,7 @@ public class PlayerController : MonoBehaviour
     // Its caption names what the next press gives.
     public void CycleView()
     {
+        if (viewNum == 0) SavePerspectivePose();
         if (viewNum >= 1 && viewNum <= 3 && !viewFlipped)
         {
             FlipView();
@@ -612,12 +613,29 @@ public class PlayerController : MonoBehaviour
         viewNum == 2 ? (viewFlipped ? "Top View" : "Other Side") :
         viewNum == 3 ? (viewFlipped ? "Perspective" : "Bottom View") : "Front View";
 
-    // Perspective again, free to move from where the view left the camera,
-    // facing the centre (from the top or bottom, looking as far down or up
-    // as the camera can, along the top view's screen-up).
+    // Where the camera was in perspective when the view button last took it
+    // out of perspective (position in world terms, so a recentred origin
+    // doesn't move it), to go back to at the end of the cycle.
+    private bool hasPerspectivePose;
+    private Vector3 perspectiveWorldPosition;
+    private Quaternion perspectiveRotation, perspectivePitch;
+
+    private void SavePerspectivePose()
+    {
+        hasPerspectivePose = true;
+        perspectiveWorldPosition = WorldOrigin.ToWorld(player.transform.position);
+        perspectiveRotation = player.transform.rotation;
+        perspectivePitch = cameraController != null && cameraController.pivot != null
+            ? cameraController.pivot.localRotation : Quaternion.identity;
+    }
+
+    // Perspective again: back where the camera last was in perspective (see
+    // SavePerspectivePose). Without one, free to move from where the view
+    // left the camera, facing the centre (from the top or bottom, looking as
+    // far down or up as the camera can, along the top view's screen-up).
     public void PerspectiveView()
     {
-        Vector3 position = player.transform.position;
+        Vector3 position = hasPerspectivePose ? WorldOrigin.ToRender(perspectiveWorldPosition) : player.transform.position;
         cameraController?.StopLooping();
         cameraController?.ClearAxisLock();
         viewNum = 0;
@@ -627,15 +645,24 @@ public class PlayerController : MonoBehaviour
 
         controller.enabled = false;
         player.transform.position = position;
-        Vector3 look = WorldOrigin.ToRender(Vector3.zero) - position;
-        Vector3 flat = new Vector3(look.x, 0f, look.z);
-        if (flat.sqrMagnitude < 1e-6f * look.sqrMagnitude) flat = Vector3.forward;
-        player.transform.rotation = Quaternion.LookRotation(flat);
-        if (cameraController != null && cameraController.pivot != null)
+        if (hasPerspectivePose)
         {
-            float pitch = Mathf.Atan2(-look.y, flat.magnitude) * Mathf.Rad2Deg;
-            pitch = Mathf.Clamp(pitch, cameraController.minViewAngle, cameraController.maxViewAngle);
-            cameraController.pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+            player.transform.rotation = perspectiveRotation;
+            if (cameraController != null && cameraController.pivot != null)
+                cameraController.pivot.localRotation = perspectivePitch;
+        }
+        else
+        {
+            Vector3 look = WorldOrigin.ToRender(Vector3.zero) - position;
+            Vector3 flat = new Vector3(look.x, 0f, look.z);
+            if (flat.sqrMagnitude < 1e-6f * look.sqrMagnitude) flat = Vector3.forward;
+            player.transform.rotation = Quaternion.LookRotation(flat);
+            if (cameraController != null && cameraController.pivot != null)
+            {
+                float pitch = Mathf.Atan2(-look.y, flat.magnitude) * Mathf.Rad2Deg;
+                pitch = Mathf.Clamp(pitch, cameraController.minViewAngle, cameraController.maxViewAngle);
+                cameraController.pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+            }
         }
         verticalVelocity = Vector3.zero;
         controller.enabled = true;
