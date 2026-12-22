@@ -72,7 +72,7 @@ public class PauseMenu : MonoBehaviour
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
         currentActiveMenu = null;
-        fsText.text = Screen.fullScreen ? "Exit Fullscreen" : "Enter Fullscreen";
+        fsText.text = FullscreenCaption;
         Pause();
 
         // Found after the initial Pause() above on purpose: that first
@@ -423,7 +423,7 @@ public class PauseMenu : MonoBehaviour
 
         if (!inTour)
         {
-            fsText.text = Screen.fullScreen ? "Exit Fullscreen" : "Enter Fullscreen";
+            fsText.text = FullscreenCaption;
 
             if (isTransitioning) return;
 
@@ -573,7 +573,32 @@ public class PauseMenu : MonoBehaviour
     public void ToggleFullscreen()
     {
         Screen.fullScreen = !Screen.fullScreen;
-        fsText.text = Screen.fullScreen ? "Exit Fullscreen" : "Enter Fullscreen";
+        fsText.text = FullscreenCaption;
+    }
+
+    // What the button's next press gives (half a row wide, beside Orbit Mouse).
+    private static string FullscreenCaption => Screen.fullScreen ? "Windowed" : "Fullscreen";
+
+    // ---- The settings menu with the file controls (FileMenu) ----
+    // The navigation menu's button for a menu that's no longer used, gone,
+    // and its row closed up.
+    public void RemoveNavButton(GameObject button)
+    {
+        if (button == null) return;
+        Vector2 move = VirtueCore.Shared.SettingsMenuLayout.RemoveRow(button.GetComponent<RectTransform>());
+        initialMenuPositions[navigationMenu] += (Vector3)move;
+    }
+
+    // The settings menu laid out again (FileMenu has added to its grid), and
+    // the event menu made as tall as the navigation menu again.
+    public void RearrangeSettings(RectTransform topLeft)
+    {
+        float shift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>(), topLeft);
+        initialMenuPositions[mainMenu] += new Vector3(0f, shift, 0f);
+        float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>());
+        initialMenuPositions[eventMenu] += new Vector3(0f, eventShift, 0f);
     }
 
     void Resume()
@@ -601,7 +626,8 @@ public class PauseMenu : MonoBehaviour
         GameIsPaused = false;
         if (!inTour)
         {
-            Cursor.lockState = CursorLockMode.Locked;
+            // Orbit Mouse works the camera with the cursor (OrbitMouse).
+            Cursor.lockState = OrbitMouse.KeepsCursorFree ? CursorLockMode.None : CursorLockMode.Locked;
         }
     }
 

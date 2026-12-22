@@ -61,6 +61,23 @@ namespace VirtueCore.Shared
             Attach(credits, "Credits", Resource, false, tags);
         }
 
+        // A line such as "VIRTUE Desktop v4.0.0" in the panel's top bar, to
+        // the right of its title (Desktop's settings menu has no room for it).
+        public static void AddVersion(GameObject credits, string version)
+        {
+            CreditsView view = credits != null ? credits.GetComponent<CreditsView>() : null;
+            if (view == null || view.panel == null || string.IsNullOrEmpty(version)) return;
+            if (!(view.panel.Find("Top") is RectTransform top) || top.Find("Version") != null) return;
+            Text title = top.GetComponentInChildren<Text>(true);
+            Font font = title != null ? title.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            int size = Application.isMobilePlatform ? 22 : 16;
+            Text t = Label(top, font, version, size, FontStyle.Normal, Body);
+            t.name = "Version";
+            t.alignment = TextAnchor.MiddleRight;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            Fill((RectTransform)t.transform, 200f, size * 5.2f + 14f + 24f, 0f, 0f);
+        }
+
         // The controls object, the same way; `edition` is the Controls.txt tag.
         public static void AttachControls(GameObject controls, string edition)
         {

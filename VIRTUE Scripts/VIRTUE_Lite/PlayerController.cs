@@ -784,6 +784,10 @@ public class PlayerController : MonoBehaviour
     // Walking with gravity: not flying, not in a fixed view, circling or a
     // tour's camera move.
     public bool GravityWalking => applyGravity && viewNum == 0 && controller != null && controller.enabled;
+
+    // Free to move (perspective, not circling, in a fixed view or a tour's
+    // camera move): when Orbit Mouse can take the camera.
+    public bool FreeView => viewNum == 0 && !isMoving && controller != null && controller.enabled;
     public bool GravityOn => applyGravity;
 
     // After the player is put back at the start (ResetPosition), including

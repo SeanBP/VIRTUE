@@ -394,6 +394,14 @@ public class CameraController : MonoBehaviour
     public void Sensitivity(float newValue)
     {
         sensitivity = newValue;
+        sliderSensitivity = newValue;
     }
+
+    // As the slider set it (a gamepad lowers `sensitivity` for its sticks).
+    private float sliderSensitivity = 1f;
+
+    // The Sensitivity slider's value (Orbit Mouse turns by it too).
+    public float LookSensitivity => sliderSensitivity;
+    public bool InTour => inTour;
 
 }

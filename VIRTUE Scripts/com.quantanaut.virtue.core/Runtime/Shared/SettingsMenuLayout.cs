@@ -22,7 +22,10 @@ namespace VirtueCore.Shared
         private const float SliderWidth = 100f, MinCaptionWidth = 60f;
 
         // Returns how far the menu was moved up (to save with its position).
-        public static float Arrange(RectTransform menu, RectTransform matchTo = null)
+        // `topLeft`, if given (Desktop's tour name), takes the left of the
+        // grid's top row, and the sliders start a row lower. An inactive
+        // "Version" takes no row.
+        public static float Arrange(RectTransform menu, RectTransform matchTo = null, RectTransform topLeft = null)
         {
             if (menu == null) return 0f;
 
@@ -46,10 +49,11 @@ namespace VirtueCore.Shared
             // leftwards to fit them; the grid grows down if they need more rows.
             sliders.Sort((a, b) => ((RectTransform)b.transform).anchoredPosition.y
                                    .CompareTo(((RectTransform)a.transform).anchoredPosition.y));
+            int skip = topLeft != null ? 1 : 0;
             if (sliders.Count > 0)
             {
                 float rows = Mathf.Round((top - bottom) / NavRow);
-                if (sliders.Count > rows) top = bottom + sliders.Count * NavRow;
+                if (sliders.Count + skip > rows) top = bottom + (sliders.Count + skip) * NavRow;
                 float sliderRight = gridLeft - 2f * SliderRow.Gap;
                 float sliderLeft = sliderRight - SliderWidth;
                 // The caption column as wide as its longest caption.
@@ -69,12 +73,21 @@ namespace VirtueCore.Shared
                 for (int i = 0; i < sliders.Count; i++)
                 {
                     Text caption = SliderRow.CaptionOf(sliders[i]);
-                    SliderRow.Place(sliders[i], sliderLeft, sliderRight, top - NavRow / 2f - i * NavRow, caption, captionLeft);
+                    SliderRow.Place(sliders[i], sliderLeft, sliderRight, top - NavRow / 2f - (i + skip) * NavRow, caption, captionLeft);
+                }
+                if (topLeft != null)
+                {
+                    topLeft.anchorMin = topLeft.anchorMax = new Vector2(1f, 0f);
+                    topLeft.pivot = new Vector2(0f, 0.5f);
+                    topLeft.sizeDelta = new Vector2(sliderRight - captionLeft, NavRow);
+                    topLeft.anchoredPosition = new Vector2(captionLeft, top - NavRow / 2f);
                 }
             }
 
             // Above the grid: the title across the top, the version under it.
-            float menuHeight = top + VersionRow + TitleRow + TopMargin;
+            Transform version = menu.Find("Version");
+            bool hasVersion = version != null && version.gameObject.activeSelf;
+            float menuHeight = top + (hasVersion ? VersionRow : 0f) + TitleRow + TopMargin;
             Transform parent = menu.parent;
             float matchBottom = 0f;
             if (matchTo != null && parent != null)
@@ -94,7 +107,7 @@ namespace VirtueCore.Shared
             float titleY = menuHeight - TopMargin - titleHeight / 2f;
             Stretch(menu.Find("Menu Text"), titleY, titleHeight);
             float versionTop = titleY - titleHeight / 2f;
-            Stretch(menu.Find("Version"), (versionTop + top) / 2f, Mathf.Min(VersionRow, versionTop - top));
+            if (hasVersion) Stretch(version, (versionTop + top) / 2f, Mathf.Min(VersionRow, versionTop - top));
             menu.sizeDelta = new Vector2(menu.sizeDelta.x, menuHeight);
 
             // Level with the navigation menu: move the menu so its bottom
@@ -222,6 +235,34 @@ namespace VirtueCore.Shared
                 text.verticalOverflow = VerticalWrapMode.Overflow;
             }
             return text;
+        }
+
+        // Hides a menu item and closes up its row: what was above it comes
+        // down a row and the menu is a row shorter, its bottom edge where it
+        // was (whatever the menu's pivot and its items' anchors). Returns how
+        // far the menu itself moved (to add to its saved position).
+        public static Vector2 RemoveRow(RectTransform item)
+        {
+            if (item == null || !(item.parent is RectTransform menu)) return Vector2.zero;
+            float row = item.rect.height, y = item.localPosition.y;
+            item.gameObject.SetActive(false);
+
+            var places = new List<(RectTransform rt, Vector3 local)>();
+            foreach (RectTransform child in menu)
+                if (child != item && child.anchorMin.y == child.anchorMax.y)   // (not the stretched panel)
+                    places.Add((child, child.localPosition));
+
+            Vector2 move = new Vector2(0f, -menu.pivot.y * row);
+            menu.sizeDelta -= new Vector2(0f, row);
+            menu.anchoredPosition += move;
+            // The menu's pivot (the children's origin) came down by `move`.
+            foreach (var (rt, local) in places)
+            {
+                Vector3 p = local - (Vector3)move;
+                if (local.y > y + 1f) p.y -= row;
+                rt.localPosition = p;
+            }
+            return move;
         }
     }
 }

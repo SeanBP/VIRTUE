@@ -18,6 +18,12 @@
 ?desktop,lite H :: Show or hide the HUD
 ?desktop,lite F :: Enter or exit fullscreen
 ?desktop V :: Mute or unmute the music
+?desktop,lite # Orbit Mouse (Settings Menu)
+?desktop,lite Left or middle drag :: Circle around the pivot
+?desktop,lite Right drag :: Pan (or Shift + drag)
+?desktop,lite Scroll wheel :: Zoom toward the pointer
+?desktop,lite Double-click :: Circle around what was clicked
+?desktop,lite Middle double-click :: Back to the starting view
 ?desktop,lite # Tours
 ?desktop,lite Right arrow :: Next scene
 ?desktop,lite Left arrow :: Previous scene

@@ -114,6 +114,10 @@ public class CameraController : MonoBehaviour
 
     public Vector3 FocusPosition => focusPosition;
 
+    // The Sensitivity slider's value (Orbit Mouse turns by it too).
+    public float LookSensitivity => sliderSensitivity;
+    public bool InTour => inTour;
+
     // During a tour the camera's rotation is driven from here rather than by
     // re-aiming at the focus every frame: it turns smoothly from where it
     // was looking to where it will look from the end position. Re-aiming
@@ -371,6 +375,10 @@ public class CameraController : MonoBehaviour
     public void Sensitivity(float newValue)
     {
         sensitivity = newValue;
+        sliderSensitivity = newValue;
     }
+
+    // As the slider set it (a gamepad lowers `sensitivity` for its sticks).
+    private float sliderSensitivity = 1f;
 
 }
