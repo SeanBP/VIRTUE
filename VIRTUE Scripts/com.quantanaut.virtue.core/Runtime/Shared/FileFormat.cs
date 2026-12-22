@@ -882,7 +882,7 @@ namespace VirtueCore.Shared
                         throw new FormatException("header: a tour's \"units\" only has \"length\"");
                     if (!(kv.Value is string s))
                         throw new FormatException("header: units.length must be a name, e.g. \"m\"");
-                    metresPerUnit = VirtueCore.Events.EventHeaderMath.LengthUnitToScale(s.ToLowerInvariant());
+                    metresPerUnit = VirtueCore.Events.EventHeaderMath.LengthUnitToScale(s);
                 }
                 header.Remove("units");
             }

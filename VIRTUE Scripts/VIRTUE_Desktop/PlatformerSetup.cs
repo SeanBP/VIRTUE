@@ -68,7 +68,7 @@ public static class PlatformerSetup
                 if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 // Gravity goes on (below), so the platforms are solid, as
-                // the Enable Gravity button would make them.
+                // they are whenever a level is loaded.
                 componentMaker.SetColliders(true);
                 if (componentMaker.Tokens.Count > 0 && !componentMaker.LinesOn) componentMaker.ToggleLines();
                 // Out of the menu, to play.
@@ -83,14 +83,16 @@ public static class PlatformerSetup
         PlatformerGame game = gameObject.AddComponent<PlatformerGame>();
         game.Configure(config);
 
+        // There's no gravity button: a level (a model with tokens) turns it
+        // on, with its platforms solid, and any other model off.
+        player.GravityWanted = () => componentMaker.Tokens.Count > 0;
         componentMaker.ModelChanged += () =>
         {
             game.ModelChanged();
+            player.MatchGravityToModel();
             if (componentMaker.Tokens.Count > 0)
             {
-                // Shown outlined; solid while walking with gravity (the
-                // Enable Gravity button makes them solid otherwise -- that's
-                // how any level file is played).
+                // Shown outlined; solid while walking with gravity.
                 if (player.GravityOn) componentMaker.SetColliders(true);
                 if (!componentMaker.LinesOn) componentMaker.ToggleLines();
             }
@@ -104,8 +106,7 @@ public static class PlatformerSetup
     // While a level is played (a token model, gravity on), the settings
     // that would make it easier are held at their defaults and greyed out:
     // walk speed (it sets how far a jump carries), explode (it moves the
-    // platforms but not the tokens), colliders (forced on; the gravity button
-    // is their only toggle, so it isn't locked) and the figures, if they're solid (extra steps). Returns true
+    // platforms but not the tokens), colliders (forced on) and the figures, if they're solid (extra steps). Returns true
     // when one had to be put back, which sends the player to the start.
     private static System.Func<bool, bool> FairPlay(PlayerController player, ComponentMaker componentMaker, EventLoader eventLoader)
     {

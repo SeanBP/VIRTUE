@@ -12,16 +12,26 @@ namespace VirtueCore.Events
     // a tree of nested function calls. The arithmetic is the same, in the
     // same order, so the results are identical to evaluating the tree.
     //
+    // The language is JavaScript's arithmetic and Math functions, so users
+    // can be pointed at its documentation rather than a list of VIRTUE's:
     //   numbers      1, 0.5, 2.5e-3
-    //   operators    + - * / ^ (power, right-associative; -2^2 is -(2^2)), ( )
-    //   names        t (the time, ns), pi, e, c (the speed of light in the
-    //                file's length unit per ns), and the object's own
-    //                "params"
-    //   functions    sin cos tan asin acos atan sinh cosh tanh exp log (or ln,
-    //                natural) log10 sqrt abs sign floor ceil, atan2(y, x),
-    //                pow(a, b), min(a, b, ...), max(a, b, ...),
-    //                smoothstep(a, b, x) (0 up to a, 1 from b, easing in
-    //                and out between; a < b)
+    //   operators    + - * / ** (power, right-associative; -2**2 is -(2**2)), ( )
+    //   functions    every function of JavaScript's Math, without "Math.",
+    //                but random (a path must come out the same each time)
+    //                and the integer ones (clz32, imul): abs acos acosh asin
+    //                asinh atan atan2 atanh cbrt ceil cos cosh exp expm1
+    //                floor fround hypot log (natural) log10 log1p log2 max
+    //                min pow round sign sin sinh sqrt tan tanh trunc, with
+    //                JavaScript's meanings (round: halves up; sign: 0 and
+    //                NaN as given)
+    //   constants    Math's: E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2
+    // VIRTUE's own additions:
+    //   names        t (the time), C (the speed of light in the file's units),
+    //                and the object's own "params"
+    //   smoothstep(a, b, x): 0 up to a, 1 from b, easing in and out between
+    // Also read, for files written before this or by habit from Python or
+    // other languages: ^ (power), pi, e, c, ln, and NumPy's arcsin arccos arctan
+    // arctan2 arcsinh arccosh arctanh power absolute.
     //
     // Compile throws FormatException naming the problem and where it is.
     public static class PathExpression
@@ -84,14 +94,68 @@ namespace VirtueCore.Events
         private sealed class Fn2 : Node { public bool Atan2; public Node A, B; }    // atan2, pow
         private sealed class MinMax : Node { public bool Min; public Node[] Args; }
 
+        // The one-argument functions, by number (Apply), and the other
+        // spellings read for some of them.
         private static readonly string[] Unary =
             { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
-              "exp", "log", "ln", "log10", "sqrt", "abs", "sign", "floor", "ceil" };
+              "exp", "log", "ln", "log10", "sqrt", "abs", "sign", "floor", "ceil",
+              "acosh", "asinh", "atanh", "cbrt", "expm1", "log1p", "log2", "round", "trunc", "fround" };
+
+        private static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>
+        {
+            { "arcsin", "asin" }, { "arccos", "acos" }, { "arctan", "atan" }, { "arctan2", "atan2" },
+            { "arcsinh", "asinh" }, { "arccosh", "acosh" }, { "arctanh", "atanh" },
+            { "power", "pow" }, { "absolute", "abs" },
+        };
+
+        // Math's constants (and the older pi and e).
+        private static readonly Dictionary<string, double> MathConstants = new Dictionary<string, double>
+        {
+            { "E", Math.E }, { "LN10", Math.Log(10) }, { "LN2", Math.Log(2) },
+            { "LOG10E", 1 / Math.Log(10) }, { "LOG2E", 1 / Math.Log(2) }, { "PI", Math.PI },
+            { "SQRT1_2", Math.Sqrt(0.5) }, { "SQRT2", Math.Sqrt(2) },
+            { "pi", Math.PI }, { "e", Math.E },
+        };
+
+        private const string Language = " (formulas can use JavaScript's Math functions and constants)";
+
+        private static readonly double Ln2 = Math.Log(2);
 
         private static double Apply(int fn, double x)
         {
             switch (fn)
             {
+                case 15: return x > 0 ? 1 : x < 0 ? -1 : x;   // (0, -0 and NaN as given)
+                case 18: return Math.Acosh(x);
+                case 19: return Math.Asinh(x);
+                case 20: return Math.Atanh(x);
+                case 21: return Math.Cbrt(x);
+                case 22:   // exp(x) - 1, exactly for small x
+                {
+                    double u = Math.Exp(x);
+                    if (u == 1.0) return x;
+                    double um1 = u - 1.0;
+                    if (um1 == -1.0) return -1.0;
+                    return um1 * x / Math.Log(u);
+                }
+                case 23:   // log(1 + x), exactly for small x
+                {
+                    double u = 1.0 + x;
+                    if (u == 1.0) return x;
+                    return Math.Log(u) * x / (u - 1.0);
+                }
+                case 24:   // (powers of 2 exactly)
+                {
+                    double r = Math.Log(x) / Ln2, n = Math.Round(r);
+                    return Math.Abs(r - n) < 1e-9 && Math.Pow(2, n) == x ? n : r;
+                }
+                case 25:   // halves up, as JavaScript's
+                {
+                    double f = Math.Floor(x);
+                    return x - f >= 0.5 ? f + 1 : f;
+                }
+                case 26: return Math.Truncate(x);
+                case 27: return (float)x;
                 case 0: return Math.Sin(x);
                 case 1: return Math.Cos(x);
                 case 2: return Math.Tan(x);
@@ -107,7 +171,6 @@ namespace VirtueCore.Events
                 case 12: return Math.Log10(x);
                 case 13: return Math.Sqrt(x);
                 case 14: return Math.Abs(x);
-                case 15: return Math.Sign(x);
                 case 16: return Math.Floor(x);
                 default: return Math.Ceiling(x);
             }
@@ -140,9 +203,7 @@ namespace VirtueCore.Events
                     return b.A is Const x && b.B is Const y ? new Const { Value = ApplyBin(b.Op, x.Value, y.Value) } : (Node)b;
                 case Fn1 f:
                     f.A = Fold(f.A);
-                    // (sign of NaN throws: left for evaluation, as before)
-                    return f.A is Const v && !(f.Fn == 15 && double.IsNaN(v.Value))
-                        ? new Const { Value = Apply(f.Fn, v.Value) } : (Node)f;
+                    return f.A is Const v ? new Const { Value = Apply(f.Fn, v.Value) } : (Node)f;
                 case Fn2 f2:
                     f2.A = Fold(f2.A);
                     f2.B = Fold(f2.B);
@@ -652,13 +713,21 @@ namespace VirtueCore.Events
                 return ParsePower();
             }
 
-            // power := primary ('^' unary)?
+            // power := primary (('**' | '^') unary)?
             private Node ParsePower()
             {
                 Node b = ParsePrimary();
-                if (Accept('^'))
+                if (AcceptPower())
                     return new Bin { Op = '^', A = b, B = ParseUnary() };
                 return b;
+            }
+
+            private bool AcceptPower()
+            {
+                SkipSpace();
+                if (pos < text.Length && text[pos] == '^') { pos++; return true; }
+                if (pos + 1 < text.Length && text[pos] == '*' && text[pos + 1] == '*') { pos += 2; return true; }
+                return false;
             }
 
             private Node ParsePrimary()
@@ -681,16 +750,22 @@ namespace VirtueCore.Events
                     int start = pos;
                     while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_')) pos++;
                     string name = text.Substring(start, pos - start);
+                    // "Math.sin", "Math.PI", as written in JavaScript: the same.
+                    if (name == "Math" && pos + 1 < text.Length && text[pos] == '.' && (char.IsLetter(text[pos + 1]) || text[pos + 1] == '_'))
+                    {
+                        int after = ++pos;
+                        while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_')) pos++;
+                        name = text.Substring(after, pos - after);
+                    }
 
                     if (Accept('('))
                         return ParseCall(name, start);
 
                     if (name == "t") return new TimeNode();
                     if (constants != null && constants.TryGetValue(name, out double k)) return new Const { Value = k };
-                    if (name == "pi") return new Const { Value = Math.PI };
-                    if (name == "e") return new Const { Value = Math.E };
+                    if (MathConstants.TryGetValue(name, out double m)) return new Const { Value = m };
                     pos = start;
-                    throw Error("unknown name '" + name + "'");
+                    throw Error("unknown name '" + name + "'" + Language);
                 }
                 throw Error("unexpected '" + c + "'");
             }
@@ -704,22 +779,38 @@ namespace VirtueCore.Events
                     if (!Accept(')')) throw Error("missing ')' after the arguments of " + name);
                 }
 
+                string written = name;
+                if (Aliases.TryGetValue(name, out string same)) name = same;
                 int fn = Array.IndexOf(Unary, name);
                 if (fn >= 0)
                 {
-                    if (args.Count != 1) { pos = nameStart; throw Error(name + " takes 1 argument"); }
+                    if (args.Count != 1) { pos = nameStart; throw Error(written + " takes 1 argument"); }
                     return new Fn1 { Fn = fn, A = args[0] };
                 }
                 switch (name)
                 {
                     case "atan2":
                     case "pow":
-                        if (args.Count != 2) { pos = nameStart; throw Error(name + " takes 2 arguments"); }
+                        if (args.Count != 2) { pos = nameStart; throw Error(written + " takes 2 arguments"); }
                         return new Fn2 { Atan2 = name == "atan2", A = args[0], B = args[1] };
                     case "min":
                     case "max":
-                        if (args.Count < 2) { pos = nameStart; throw Error(name + " takes 2 or more arguments"); }
+                        if (args.Count < 1) { pos = nameStart; throw Error(written + " takes 1 or more arguments"); }
+                        if (args.Count == 1) return args[0];
                         return new MinMax { Min = name == "min", Args = args.ToArray() };
+                    case "hypot":
+                    {
+                        // sqrt(a*a + b*b + ...); hypot() is 0, hypot(a) is abs(a)
+                        if (args.Count == 0) return new Const { Value = 0 };
+                        if (args.Count == 1) return new Fn1 { Fn = Array.IndexOf(Unary, "abs"), A = args[0] };
+                        Node sum = null;
+                        foreach (Node a in args)
+                        {
+                            Node square = new Bin { Op = '*', A = a, B = a };
+                            sum = sum == null ? square : new Bin { Op = '+', A = sum, B = square };
+                        }
+                        return new Fn1 { Fn = Array.IndexOf(Unary, "sqrt"), A = sum };
+                    }
                     case "smoothstep":
                     {
                         if (args.Count != 3) { pos = nameStart; throw Error(name + " takes 3 arguments (a, b, x)"); }
@@ -734,7 +825,7 @@ namespace VirtueCore.Events
                     }
                 }
                 pos = nameStart;
-                throw Error("unknown function '" + name + "'");
+                throw Error("unknown function '" + written + "'" + Language);
             }
 
             private double ReadNumber()

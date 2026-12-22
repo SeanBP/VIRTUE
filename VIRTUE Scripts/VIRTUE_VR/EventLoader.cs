@@ -889,7 +889,7 @@ public class EventLoader : MonoBehaviour
         nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
         scale = eventDataWrapper.header.scale;
-        string unit = eventDataWrapper.header.length_unit.ToLowerInvariant();
+        string unit = eventDataWrapper.header.length_unit;
         units = EventHeaderMath.LengthUnitToScale(unit);
         // A model file that gives no unit or scale takes this file's (ModelScale).
         VirtueCore.Models.ModelScale.FromEvents(scale * units, eventDataWrapper.header.length_unit, eventDataWrapper.header.units_given);

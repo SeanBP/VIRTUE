@@ -212,7 +212,8 @@ public class PlayerController : MonoBehaviour
                 break;
 
             default:
-                if (SavedSettings.GetBool(GravityKey, false) && !applyGravity)
+                // (Gravity is the platformer levels' only: see MatchGravityToModel.)
+                if (SavedSettings.GetBool(GravityKey, false) && !applyGravity && GravityWanted != null && GravityWanted())
                 {
                     applyGravity = true;
                     platform.SetActive(true);
@@ -578,6 +579,86 @@ public class PlayerController : MonoBehaviour
         }
         viewFlipped = !viewFlipped;
         ApplyAxisLockForCurrentView();
+    }
+
+    // The camera menu's one view button (as Mobile's): Front, Back, Side,
+    // Other Side, Top, Bottom, then back to perspective, each press the next.
+    // Its caption names what the next press gives.
+    public void CycleView()
+    {
+        if (viewNum >= 1 && viewNum <= 3 && !viewFlipped)
+        {
+            FlipView();
+            return;
+        }
+        if (viewNum == 3)
+        {
+            PerspectiveView();
+            return;
+        }
+        if (viewNum == 1) SideView();
+        else if (viewNum == 2) TopView();
+        else FrontView();
+        cameraController?.SwitchToOrthographic();
+    }
+
+    public string ViewCaption =>
+        viewNum == 1 ? (viewFlipped ? "Side View" : "Back View") :
+        viewNum == 2 ? (viewFlipped ? "Top View" : "Other Side") :
+        viewNum == 3 ? (viewFlipped ? "Perspective" : "Bottom View") : "Front View";
+
+    // Perspective again, free to move from where the view left the camera,
+    // facing the centre (from the top or bottom, looking as far down or up
+    // as the camera can, along the top view's screen-up).
+    public void PerspectiveView()
+    {
+        Vector3 position = player.transform.position;
+        cameraController?.StopLooping();
+        cameraController?.ClearAxisLock();
+        viewNum = 0;
+        viewFlipped = false;
+        panHorizontal = 0f;
+        panVertical = 0f;
+
+        controller.enabled = false;
+        player.transform.position = position;
+        Vector3 look = -position;
+        Vector3 flat = new Vector3(look.x, 0f, look.z);
+        if (flat.sqrMagnitude < 1e-6f * look.sqrMagnitude) flat = Vector3.forward;
+        player.transform.rotation = Quaternion.LookRotation(flat);
+        if (cameraController != null && cameraController.pivot != null)
+        {
+            float pitch = Mathf.Atan2(-look.y, flat.magnitude) * Mathf.Rad2Deg;
+            pitch = Mathf.Clamp(pitch, cameraController.minViewAngle, cameraController.maxViewAngle);
+            cameraController.pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+        }
+        verticalVelocity = Vector3.zero;
+        controller.enabled = true;
+        MatchGravityToModel();
+    }
+
+    // ---- Gravity ----
+    // There's no gravity button: gravity is for the platformer's levels (a
+    // model with tokens; PlatformerSetup sets GravityWanted), on when one is
+    // loaded and off otherwise. A fixed view or circling turns it off; Reset
+    // Camera or the view button's return to perspective turns it back on.
+    public System.Func<bool> GravityWanted;
+
+    public void MatchGravityToModel()
+    {
+        bool want = GravityWanted != null && GravityWanted();
+        if (want == applyGravity) return;
+        ComponentMaker maker = FindAnyObjectByType<ComponentMaker>();
+        if (want)
+        {
+            StartWithGravity();
+            maker?.SetColliders(true);
+        }
+        else
+        {
+            OffGravity();
+            maker?.SetColliders(false);
+        }
     }
 
     public void ChangeDist(string newValue)

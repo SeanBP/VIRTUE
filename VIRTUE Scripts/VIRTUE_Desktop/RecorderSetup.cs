@@ -91,7 +91,7 @@ public static class RecorderSetup
         RecorderController recorder = recorderObject.AddComponent<RecorderController>();
         recorder.Configure(config);
 
-        // The Camera menu's button, in the free slot under Toggle Gravity.
+        // The Camera menu's button (PauseMenu.ArrangeCameraMenu places it).
         GameObject menuButton = Object.Instantiate(template.gameObject, template.transform.parent, false);
         menuButton.name = "Recorder";
         menuButton.GetComponent<RectTransform>().anchoredPosition = new Vector2(-68f, 20f);

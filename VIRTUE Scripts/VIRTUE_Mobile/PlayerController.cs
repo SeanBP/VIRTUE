@@ -23,6 +23,9 @@ public class PlayerController : MonoBehaviour
     private float distance = 14f;
 
     private int viewNum = 0;
+    // A Front/Side/Top view seen from the other side (Back, Other Side,
+    // Bottom), as Desktop's.
+    private bool viewFlipped = false;
 
     // Touch input
     private Vector2 initialTouchPos1;
@@ -58,6 +61,7 @@ public class PlayerController : MonoBehaviour
     private const string ThetaKey = "camera.theta";
     private const string AngleKey = "camera.angle";
     private const string PanKey = "camera.pan";
+    private const string FlippedKey = "camera.viewFlipped";
 
     // Until the saved camera is back, so the default isn't recorded over it.
     private bool restoringSettings = true;
@@ -72,6 +76,7 @@ public class PlayerController : MonoBehaviour
         SavedSettings.SetFloat(ThetaKey, theta);
         SavedSettings.SetFloat(AngleKey, currentAngle);
         SavedSettings.SetVector3(PanKey, mainCamera.transform.localPosition);
+        SavedSettings.SetBool(FlippedKey, viewFlipped);
     }
 
     private IEnumerator RestoreSettings()
@@ -94,6 +99,7 @@ public class PlayerController : MonoBehaviour
         else if (view == 1) FrontView();
         else if (view == 2) SideView();
         else if (view == 3) TopView();
+        if (view >= 1 && view <= 3) viewFlipped = SavedSettings.GetBool(FlippedKey, false);
 
         distance = Mathf.Max(SavedSettings.GetFloat(DistanceKey, distance), 0.2f);
         theta = Mathf.Clamp(SavedSettings.GetFloat(ThetaKey, theta), 0.001f, Mathf.PI - 0.001f);
@@ -124,6 +130,7 @@ public class PlayerController : MonoBehaviour
         public Quaternion rotation;
         public Vector3 cameraPosition;
         public int viewNum;
+        public bool viewFlipped;
         public bool orthoView;
         public bool orthographic;
         public bool controllerEnabled;
@@ -143,6 +150,7 @@ public class PlayerController : MonoBehaviour
             rotation = player.transform.rotation,
             cameraPosition = mainCamera.transform.position,
             viewNum = viewNum,
+            viewFlipped = viewFlipped,
             orthoView = orthoView,
             orthographic = mainCamera.orthographic,
             controllerEnabled = controller != null && controller.enabled,
@@ -174,6 +182,7 @@ public class PlayerController : MonoBehaviour
         player.transform.rotation = state.rotation;
         mainCamera.transform.position = state.cameraPosition;
         viewNum = state.viewNum;
+        viewFlipped = state.viewFlipped;
         orthoView = state.orthoView;
         mainCamera.orthographic = state.orthographic;
         distance = state.distance;
@@ -339,17 +348,19 @@ public class PlayerController : MonoBehaviour
             if (!VirtueCore.Shared.FileBrowser.IsOpen)
                 HandleTouchInput();
 
+            // Flipped: from the other side (Back, Other Side, Bottom).
+            float side = viewFlipped ? -1f : 1f;
             if (viewNum == 1)  // Front view
             {
-                player.transform.position = new Vector3(distance, 0f, 0f);
+                player.transform.position = new Vector3(side * distance, 0f, 0f);
             }
-            else if (viewNum == 2)  // Side view
+            else if (viewNum == 2)  // Side view (from +Z, as Desktop's)
             {
-                player.transform.position = new Vector3(0f, 0f, -distance);
+                player.transform.position = new Vector3(0f, 0f, side * distance);
             }
             else if (viewNum == 3)  // Top view
             {
-                player.transform.position = new Vector3(0f, distance, 0f);
+                player.transform.position = new Vector3(0f, side * distance, 0f);
             }
             else
             {
@@ -366,7 +377,9 @@ public class PlayerController : MonoBehaviour
             }
 
 
-            player.transform.LookAt(new Vector3(0f, 0f, 0f));
+            // Looking straight down or up, screen-up is +Z (as Desktop's top
+            // view); the world's up would leave the turn undefined.
+            player.transform.LookAt(Vector3.zero, viewNum == 3 ? Vector3.forward : Vector3.up);
         }
     }
 
@@ -558,6 +571,7 @@ public class PlayerController : MonoBehaviour
   
         mainCamera.orthographic = true;
         viewNum = 1;
+        viewFlipped = false;
         orthoView = true;
     }
 
@@ -567,6 +581,7 @@ public class PlayerController : MonoBehaviour
 
         mainCamera.orthographic = true;
         viewNum = 2;
+        viewFlipped = false;
         orthoView = true;
     }
 
@@ -576,7 +591,40 @@ public class PlayerController : MonoBehaviour
 
         mainCamera.orthographic = true;
         viewNum = 3;
+        viewFlipped = false;
         orthoView = true;
+    }
+
+    // The camera menu's one view button (as Desktop's): Front, Back, Side,
+    // Other Side, Top, Bottom, then back to perspective, each press the
+    // next. Its caption names what the next press gives.
+    public void CycleView()
+    {
+        if (viewNum >= 1 && viewNum <= 3 && !viewFlipped) viewFlipped = true;
+        else if (viewNum == 1) SideView();
+        else if (viewNum == 2) TopView();
+        else if (viewNum == 3) PerspectiveView();
+        else FrontView();
+    }
+
+    public string ViewCaption =>
+        viewNum == 1 ? (viewFlipped ? "Side View" : "Back View") :
+        viewNum == 2 ? (viewFlipped ? "Top View" : "Other Side") :
+        viewNum == 3 ? (viewFlipped ? "Perspective" : "Bottom View") : "Front View";
+
+    // Perspective again, orbiting from where the view left the camera (the
+    // top view eased just off the pole, where orbiting has no direction).
+    public void PerspectiveView()
+    {
+        Vector3 p = player.transform.position;
+        float d = Mathf.Max(p.magnitude, 1e-4f);
+        theta = Mathf.Clamp(Mathf.Acos(Mathf.Clamp(p.y / d, -1f, 1f)), 0.05f, Mathf.PI - 0.05f);
+        currentAngle = Mathf.Atan2(p.z, p.x);
+        if (currentAngle < 0f) currentAngle += 2f * Mathf.PI;
+        mainCamera.orthographic = false;
+        orthoView = false;
+        viewNum = 0;
+        viewFlipped = false;
     }
 
 }

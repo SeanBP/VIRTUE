@@ -9,8 +9,8 @@ namespace VirtueCore.Shared
     // so are its controls. From the bottom up:
     //   - the grid of buttons on the right (Manual/Reset, Controls/Credits,
     //     fullscreen, and any added by SettingsMenuButton), and on the left
-    //     the sliders, sharing the grid's height between them, each with its
-    //     caption under it;
+    //     the sliders, one to a row of the grid from the top, each with its
+    //     caption to its left (SliderRow);
     //   - the version, then the title across the top.
     // Given the navigation menu beside it, the menu is made as tall as it,
     // less any whole rows it would leave empty, and moved level with its
@@ -19,6 +19,7 @@ namespace VirtueCore.Shared
     public static class SettingsMenuLayout
     {
         private const float Margin = 7.5f, VersionRow = 16f, TitleRow = 30f, TopMargin = 2f, NavRow = 30f;
+        private const float SliderWidth = 100f, MinCaptionWidth = 60f;
 
         // Returns how far the menu was moved up (to save with its position).
         public static float Arrange(RectTransform menu, RectTransform matchTo = null)
@@ -39,15 +40,38 @@ namespace VirtueCore.Shared
             }
             if (bottom > top) return 0f;   // no grid of buttons: not the menu this expects
 
-            // The sliders, top to bottom as in the scene, in the column left
-            // of the grid.
+            // The sliders, top to bottom as in the scene, left of the grid, one
+            // to a row of it from the top row down (as the camera menu's),
+            // each with its caption to its left (SliderRow). The menu widens
+            // leftwards to fit them; the grid grows down if they need more rows.
             sliders.Sort((a, b) => ((RectTransform)b.transform).anchoredPosition.y
                                    .CompareTo(((RectTransform)a.transform).anchoredPosition.y));
-            float width = menu.rect.width;
-            float columnX = (-width + Margin + gridLeft) / 2f;
-            float block = sliders.Count > 0 ? (top - bottom) / sliders.Count : 0f;
-            for (int i = 0; i < sliders.Count; i++)
-                PlaceSlider(sliders[i], columnX, top - i * block, block);
+            if (sliders.Count > 0)
+            {
+                float rows = Mathf.Round((top - bottom) / NavRow);
+                if (sliders.Count > rows) top = bottom + sliders.Count * NavRow;
+                float sliderRight = gridLeft - 2f * SliderRow.Gap;
+                float sliderLeft = sliderRight - SliderWidth;
+                // The caption column as wide as its longest caption.
+                float captionWidth = MinCaptionWidth;
+                foreach (Slider s in sliders)
+                    if (SliderRow.CaptionOf(s) is Text t)
+                        captionWidth = Mathf.Max(captionWidth, t.preferredWidth * t.transform.localScale.x + 4f);
+                float captionLeft = sliderLeft - SliderRow.Gap - captionWidth;
+                float newWidth = Margin - captionLeft;
+                if (newWidth > menu.sizeDelta.x)
+                {
+                    // Keep the right edge (the controls are anchored to it).
+                    float grow = newWidth - menu.sizeDelta.x;
+                    menu.sizeDelta = new Vector2(newWidth, menu.sizeDelta.y);
+                    menu.anchoredPosition -= new Vector2(grow * (1f - menu.pivot.x), 0f);
+                }
+                for (int i = 0; i < sliders.Count; i++)
+                {
+                    Text caption = SliderRow.CaptionOf(sliders[i]);
+                    SliderRow.Place(sliders[i], sliderLeft, sliderRight, top - NavRow / 2f - i * NavRow, caption, captionLeft);
+                }
+            }
 
             // Above the grid: the title across the top, the version under it.
             float menuHeight = top + VersionRow + TitleRow + TopMargin;

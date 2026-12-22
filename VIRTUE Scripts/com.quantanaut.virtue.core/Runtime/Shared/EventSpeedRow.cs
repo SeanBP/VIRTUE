@@ -52,6 +52,7 @@ namespace VirtueCore.Shared
             float width = cell.sizeDelta.x * cell.localScale.x / Mathf.Max(1e-6f, rt.localScale.x);
             rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
             rt.anchoredPosition = sliderPos;
+            FitHandle(slider);
 
             slider.onValueChanged = new Slider.SliderEvent();
             slider.direction = Slider.Direction.LeftToRight;
@@ -62,6 +63,18 @@ namespace VirtueCore.Shared
             slider.interactable = true;
             if (caption != null) caption.text = Caption(1f);
             return slider;
+        }
+
+        // A round handle as tall as the slider, at its own scale (Mobile's
+        // scene has the handle scaled 2x, which made it twice that).
+        public static void FitHandle(Slider slider)
+        {
+            if (slider == null || !(slider.handleRect is RectTransform handle)) return;
+            var rt = (RectTransform)slider.transform;
+            float area = handle.parent is RectTransform a && a.anchorMin.y == 0f && a.anchorMax.y == 1f ? a.sizeDelta.y : 0f;
+            float height = rt.sizeDelta.y + area;
+            handle.localScale = Vector3.one;
+            handle.sizeDelta = new Vector2(height, 0f);
         }
 
         // A caption in a cell of the menu's grid: a copy of cellTemplate with

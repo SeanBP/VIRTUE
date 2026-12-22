@@ -284,10 +284,12 @@ namespace VirtueCore.Events
 
         private static readonly string[] Axes = { "x", "y", "z" };
 
-        // The names a formula can use besides t: c and the object's params.
+        // The names a formula can use besides t and Math's: C (the speed of
+        // light, capitals as Math's constants; c too, as files had it) and the
+        // object's params.
         private static Dictionary<string, double> Constants(Dictionary<string, object> obj, double c, string label)
         {
-            var constants = new Dictionary<string, double> { { "c", c } };
+            var constants = new Dictionary<string, double> { { "C", c }, { "c", c } };
             if (obj.TryGetValue("params", out object paramsValue) && paramsValue != null)
             {
                 if (!(paramsValue is Dictionary<string, object> parameters))

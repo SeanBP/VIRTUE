@@ -66,7 +66,7 @@ namespace VirtueCore.Models
         {
             string name = string.IsNullOrWhiteSpace(unit) ? "m" : unit.Trim();
             float perMetre = perUnit;
-            if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(name.ToLowerInvariant(), out double metres) && metres > 0)
+            if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(name, out double metres) && metres > 0)
                 perMetre = (float)(perUnit / metres);
             if (!(perUnit > 0f) || float.IsInfinity(perUnit)) return;
             if (perUnit == PerUnit && perMetre == PerMetre && name == Unit) return;

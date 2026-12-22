@@ -139,7 +139,7 @@ namespace VirtueCore.Events
             if (hasPaths || hasColorLists || hasLines)
             {
                 // Path formulas' c: the file's length unit per its time unit.
-                string unit = (wrapper.header?.length_unit ?? "mm").ToLowerInvariant();
+                string unit = (wrapper.header?.length_unit ?? "mm");
                 double c = EventHeaderMath.SpeedOfLightMPerUnit(EventHeaderMath.NsPerTimeUnit(wrapper.header))
                            / EventHeaderMath.LengthUnitToScale(unit);
                 // (objects with the same path formulas share one compiled path)

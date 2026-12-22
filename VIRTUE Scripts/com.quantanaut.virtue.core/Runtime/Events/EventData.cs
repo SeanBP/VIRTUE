@@ -47,8 +47,8 @@ namespace VirtueCore.Events
         // Optional: the unit of every time in this file -- every "time"
         // (or its older names time_ns and duration_ns), path "from" times
         // and formula t, segment_time / segment_ns, time_before and
-        // time_after -- and of the HUD clock: fs, ps, ns (default),
-        // us/µs, ms, s, min, h, day or yr.
+        // time_after -- and of the HUD clock: ys, zs, as, fs, ps, ns (default),
+        // us/µs, ms, s, min, h, day, yr, kyr, Myr, Gyr or fm/c.
         public string time_unit = "ns";
         // Optional: false hides the HUD clock for this file altogether.
         public bool show_time = true;

@@ -40,7 +40,9 @@ public class PauseMenu : MonoBehaviour
     private Dictionary<GameObject, Vector3> initialMenuPositions = new Dictionary<GameObject, Vector3>();
     private float slideSpeed = 10f;
     private bool isTransitioning = false;
-    private float offset = 2000f;
+    // How far right a closed submenu waits: past the screen's edge even for
+    // the widest (the camera menu's three columns).
+    private float offset = 4000f;
     private bool inTour = false;
     public GameObject tourNavigationMenu;
     private float navigationMenuHideOffset = -920f;
@@ -90,16 +92,18 @@ public class PauseMenu : MonoBehaviour
             changed = RefreshFileLists,
             showError = message => { if (errorText != null) errorText.text = message; }
         };
-        // The switch for all name tags (the model's and the events'), made
-        // like the fullscreen button and in the row under it; then the menu
+        // The switch for all name tags (the model's and the events'), in the
+        // camera menu (a copy of the gravity button, which goes: see
+        // ArrangeCameraMenu), as in Lite and Mobile; then the settings menu
         // laid out around its grid (SettingsMenuLayout).
-        Transform fullscreenButton = mainMenu.transform.Find("Toggle Fullscreen");
-        Button tagsButton = VirtueCore.Shared.SettingsMenuButton.Add(mainMenu.GetComponent<RectTransform>(),
-            fullscreenButton != null ? fullscreenButton.GetComponent<Button>() : null,
-            "Name Tags", NameTagsCaption());
-        if (tagsButton != null)
+        Transform gravityButton = cameraMenu.transform.Find("Toggle Gravity");
+        if (gravityButton != null && cameraMenu.transform.Find("Toggle Name Tags") == null)
         {
+            Button tagsButton = Instantiate(gravityButton.GetComponent<Button>(), cameraMenu.transform);
+            tagsButton.name = "Toggle Name Tags";
+            tagsButton.onClick = new Button.ButtonClickedEvent();
             tagsText = tagsButton.GetComponentInChildren<Text>(true);
+            if (tagsText != null) tagsText.text = NameTagsCaption();
             tagsButton.onClick.AddListener(() =>
             {
                 VirtueCore.Events.NameTagLabel.Shown = !VirtueCore.Events.NameTagLabel.Shown;
@@ -107,7 +111,13 @@ public class PauseMenu : MonoBehaviour
             });
         }
         ArrangeModelMenu();
+        ArrangeCameraMenu();
+        ArrangeEventMenu();
         MakeLogosToggleMenu();
+        // Short captions for the walking and turning sliders (the scene's
+        // "Movement Speed" and "Mouse Sensitivity"), beside Volume.
+        SetSliderCaption(mainMenu.transform.Find("Speed"), "Move Speed");
+        SetSliderCaption(mainMenu.transform.Find("Sensitivity"), "Sensitivity");
         // Level with the navigation menu; the slide-in position moves with it.
         float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
@@ -116,6 +126,7 @@ public class PauseMenu : MonoBehaviour
         float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
         initialMenuPositions[eventMenu] += new Vector3(0f, eventShift, 0f);
+        FitMenuSliders();
 
         // The models are scaled-down complexes, not full-size sites, so the
         // movement speed tops out lower than the scene's 100. Before the
@@ -177,7 +188,12 @@ public class PauseMenu : MonoBehaviour
         if (componentMaker != null)
             VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), componentMaker.ToggleCutaway);
         PlaceModelMenuItem(menu, "Model Dropdown", -130f, 140f, 230f);
-        VirtueCore.Shared.SettingsMenuLayout.PlaceSliderInCell(menu.Find("Explode")?.GetComponent<Slider>(), -130f, 95f, 220f, 30f);
+        // The Expand slider on the row above the buttons, its caption to its left.
+        Slider explode = menu.Find("Explode")?.GetComponent<Slider>();
+        Text expandCaption = VirtueCore.Shared.SliderRow.CaptionOf(explode);
+        Text cameraCaption = VirtueCore.Shared.SliderRow.CaptionOf(cameraMenu.transform.Find("Camera Radius")?.GetComponent<Slider>());
+        if (expandCaption != null && cameraCaption != null) expandCaption.fontSize = cameraCaption.fontSize;
+        VirtueCore.Shared.SliderRow.Place(explode, -170f, -20f, 110f, expandCaption, -245f);
         PlaceModelMenuItem(menu, "1m Grid", -190f, 80f, 110f);
         PlaceModelMenuItem(menu, "5m Grid", -190f, 50f, 110f);
         PlaceModelMenuItem(menu, "GridRenderToggle", -190f, 50f, 110f);
@@ -187,11 +203,129 @@ public class PauseMenu : MonoBehaviour
         PlaceModelMenuItem(menu, "Toggle Cutaway", -190f, 20f, 110f);
     }
 
+    private static void SetSliderCaption(Transform slider, string text)
+    {
+        Text caption = slider != null ? VirtueCore.Shared.SliderRow.CaptionOf(slider.GetComponent<Slider>()) : null;
+        if (caption != null) caption.text = text;
+    }
+
     private static void PlaceModelMenuItem(Transform menu, string name, float x, float y, float width)
     {
         if (!(menu.Find(name) is RectTransform item)) return;
         item.anchoredPosition = new Vector2(x, y);
         item.sizeDelta = new Vector2(width, item.sizeDelta.y);
+    }
+
+    // The camera menu: one view button for the Front, Side and Top views and
+    // their flips, then perspective (PlayerController.CycleView, as Mobile's),
+    // and no gravity button (gravity comes with a platformer level:
+    // PlayerController.MatchGravityToModel). On the menus' 30-unit rows:
+    //   Radius  ------ | View          | Reset Camera
+    //   Height  ------ | Circle Camera | Disable HUD
+    //   Speed   ------ | Recorder      | Show Name Tags
+    private void ArrangeCameraMenu()
+    {
+        Transform menu = cameraMenu.transform;
+        PlayerController player = FindAnyObjectByType<PlayerController>(FindObjectsInactive.Include);
+        Transform front = menu.Find("Front View");
+        Button view = front != null ? front.GetComponent<Button>() : null;
+        if (player != null && view != null)
+        {
+            view.name = "Camera View";
+            view.onClick = new Button.ButtonClickedEvent();
+            view.onClick.AddListener(player.CycleView);
+            var caption = view.gameObject.AddComponent<ViewCaption>();
+            caption.player = player;
+            caption.label = view.GetComponentInChildren<Text>(true);
+            foreach (string gone in new[] { "Side View", "Top View", "Flip View", "Toggle Gravity" })
+            {
+                Transform t = menu.Find(gone);
+                if (t != null) t.gameObject.SetActive(false);
+            }
+            // Back on a level's ground with gravity, as at its start.
+            Transform reset = menu.Find("Reset Position");
+            Button resetButton = reset != null ? reset.GetComponent<Button>() : null;
+            if (resetButton != null) resetButton.onClick.AddListener(player.MatchGravityToModel);
+        }
+
+        // Three rows of three: the sliders (their captions to their left),
+        // then two 120-wide button columns. The menu widens to fit, one row
+        // shorter, its title above the rows.
+        PlaceModelMenuItem(menu, "Camera View", -188f, 80f, 120f);
+        PlaceModelMenuItem(menu, "Circle Camera", -188f, 50f, 120f);
+        PlaceModelMenuItem(menu, "Recorder", -188f, 20f, 120f);
+        PlaceModelMenuItem(menu, "Reset Position", -68f, 80f, 120f);
+        PlaceModelMenuItem(menu, "Toggle HUD", -68f, 50f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Name Tags", -68f, 20f, 120f);
+        string[] sliders = { "Camera Radius", "Camera Height", "Camera Speed" };
+        for (int i = 0; i < sliders.Length; i++)
+        {
+            Slider s = menu.Find(sliders[i])?.GetComponent<Slider>();
+            VirtueCore.Shared.SliderRow.Place(s, -354f, -254f, 80f - 30f * i, VirtueCore.Shared.SliderRow.CaptionOf(s), -427.5f);
+        }
+        const float width = 435f, height = 125f;
+        if (menu is RectTransform rt)
+        {
+            rt.anchoredPosition -= new Vector2((width - rt.sizeDelta.x) * (1f - rt.pivot.x), 0f);
+            rt.sizeDelta = new Vector2(width, height);
+        }
+        if (menu.Find("Menu Text") is RectTransform title)
+        {
+            // Across the menu, centred.
+            title.anchorMin = new Vector2(0f, 0f);
+            title.anchorMax = new Vector2(1f, 0f);
+            title.pivot = new Vector2(0.5f, 0.5f);
+            title.sizeDelta = new Vector2(-15f, 30f);
+            title.anchoredPosition = new Vector2(0f, 110f);
+            if (title.GetComponent<Text>() is Text titleText) titleText.alignment = TextAnchor.MiddleCenter;
+        }
+    }
+
+    // Keeps the view button's caption to what its next press gives (the
+    // view also changes from Reset Camera, Circle Camera and tours).
+    private class ViewCaption : MonoBehaviour
+    {
+        public PlayerController player;
+        public Text label;
+
+        void LateUpdate()
+        {
+            if (player == null || label == null) return;
+            string text = player.ViewCaption;
+            if (label.text != text) label.text = text;
+        }
+    }
+
+    // The event menu's rows, from the top under the speed row: Previous and
+    // Next, Load and Animate, then Clear and the loop.
+    private void ArrangeEventMenu()
+    {
+        Transform menu = eventMenu.transform;
+        if (!(menu.Find("Load Hits") is RectTransform load) || !(menu.Find("Clear Hits") is RectTransform clear)
+            || !(menu.Find("Previous Event") is RectTransform previous)) return;
+        float top = load.anchoredPosition.y, middle = clear.anchoredPosition.y, bottom = previous.anchoredPosition.y;
+        SetRow(menu, top, "Previous Event", "Next Event");
+        SetRow(menu, middle, "Load Hits", "Animate Hits");
+        SetRow(menu, bottom, "Clear Hits", "Loop Animation");
+    }
+
+    private static void SetRow(Transform menu, float y, params string[] names)
+    {
+        foreach (string name in names)
+            if (menu.Find(name) is RectTransform item)
+                item.anchoredPosition = new Vector2(item.anchoredPosition.x, y);
+    }
+
+    // Every menu slider alike (VirtueCore.Shared.SliderRow): the camera
+    // menu's round handle, kept inside the slider at either end.
+    private void FitMenuSliders()
+    {
+        foreach (GameObject menu in new[] { mainMenu, modelMenu, eventMenu, cameraMenu, tourMenu })
+        {
+            if (menu == null) continue;
+            foreach (Slider s in menu.GetComponentsInChildren<Slider>(true))
+                VirtueCore.Shared.SliderRow.Fit(s);
+        }
     }
 
     private void InitializeMenuPositions()

@@ -9,9 +9,10 @@ namespace VirtueCore.Editor
 ========================
 
 Any VIRTUE model file with ""token"" entries is a level: load it from the
-model list, press Enable Gravity, and collect every token without landing
-on the ground. Landing, turning gravity off or going back to the start
-puts every token back.
+model list (gravity comes on by itself) and collect every token without
+landing on the ground. Landing, leaving gravity (a fixed view or circling
+the camera) or going back to the start puts every token back; Reset
+Camera brings gravity back.
 
 The level that came with VIRTUE
 -------------------------------

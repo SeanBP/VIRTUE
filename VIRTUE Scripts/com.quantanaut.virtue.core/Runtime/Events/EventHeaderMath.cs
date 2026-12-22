@@ -5,16 +5,47 @@ namespace VirtueCore.Events
 {
     public static class EventHeaderMath
     {
-        // Metres per length unit, for events, models and tours. Case doesn't
-        // matter ("Mpc" or "mpc"). Large units are for scenes far bigger than
-        // a detector (a solar system in au, say); give the file a small
-        // header scale too, so it's shown at a size that can be explored.
-        // Returns false (and 1) for an unknown unit.
+        // SI prefixes (BIPM SI Brochure), quecto to quetta; u stands in for µ.
+        // (Powers of ten.)
+        private static readonly System.Collections.Generic.Dictionary<string, int> SiPrefixes =
+            new System.Collections.Generic.Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                { "q", -30 }, { "r", -27 }, { "y", -24 }, { "z", -21 }, { "a", -18 },
+                { "f", -15 }, { "p", -12 }, { "n", -9 }, { "u", -6 }, { "µ", -6 },
+                { "μ", -6 }, { "m", -3 }, { "c", -2 }, { "d", -1 }, { "", 0 },
+                { "da", 1 }, { "h", 2 }, { "k", 3 }, { "M", 6 }, { "G", 9 },
+                { "T", 12 }, { "P", 15 }, { "E", 18 }, { "Z", 21 }, { "Y", 24 },
+                { "R", 27 }, { "Q", 30 },
+            };
+
+        // An SI-prefixed symbol ("km", "ys", "Mm"; case matters), as
+        // 10^shift times a multiple of the plain symbol (shift 9 gives a
+        // second in ns), computed so whole powers like 1 or 1e-9 are exact.
+        private static bool TrySiPrefixed(string unit, string symbol, int shift, out double value)
+        {
+            value = 1.0;
+            if (!unit.EndsWith(symbol, StringComparison.Ordinal)
+                || !SiPrefixes.TryGetValue(unit.Substring(0, unit.Length - symbol.Length), out int power))
+                return false;
+            int p = power + shift;
+            value = p >= 0 ? Math.Pow(10, p) : 1.0 / Math.Pow(10, -p);
+            return true;
+        }
+
+        // Metres per length unit, for events, models and tours: the metre
+        // with any SI prefix ("nm", "Mm"; case matters there), or a named
+        // unit below, whose case doesn't ("Mpc" or "mpc"). Large units are
+        // for scenes far bigger than a detector (a solar system in au, say);
+        // give the file a small header scale too, so it's shown at a size
+        // that can be explored. Returns false (and 1) for an unknown unit.
         public static bool TryLengthUnitToMetres(string unit, out double metres)
         {
-            switch ((unit ?? "").Trim().ToLowerInvariant())
+            string u = (unit ?? "").Trim();
+            if (TrySiPrefixed(u, "m", 0, out metres)) return true;
+            switch (u.ToLowerInvariant())
             {
-                // Nuclei and their collisions.
+                // The common metric ones again, so older files' spellings in
+                // any case ("MM", "Km") still load. Nuclei and their collisions:
                 case "fm":
                 case "fermi": metres = 1e-15; return true;
                 case "um":
@@ -97,22 +128,18 @@ namespace VirtueCore.Events
         // time_unit (ns by default). VIRTUE works in that unit throughout;
         // only the speed of light needs converting (see SpeedOfLightMPerUnit).
 
-        // Nanoseconds per time unit. Returns false (and 1) for an unknown unit.
+        // Nanoseconds per time unit: the second with any SI prefix ("ys",
+        // "ms", "ks"; case matters) or a named unit below. Returns false (and
+        // 1) for an unknown unit.
         public static bool TryTimeUnitToNs(string unit, out double nsPerUnit)
         {
-            switch ((unit ?? "").Trim())
+            string u = (unit ?? "").Trim();
+            if (TrySiPrefixed(u, "s", 9, out nsPerUnit)) return true;
+            switch (u)
             {
-                // The time light takes to cross a femtometre (nuclear collisions).
+                // The time light takes to cross a femtometer (nuclear collisions).
                 case "fm/c": nsPerUnit = 1e-15 / 299792458.0 * 1e9; return true;
-                case "fs": nsPerUnit = 1e-6; return true;
-                case "ps": nsPerUnit = 1e-3; return true;
-                case "":
-                case "ns": nsPerUnit = 1.0; return true;
-                case "us":
-                case "µs":
-                case "μs": nsPerUnit = 1e3; return true;
-                case "ms": nsPerUnit = 1e6; return true;
-                case "s": nsPerUnit = 1e9; return true;
+                case "": nsPerUnit = 1.0; return true;
                 case "min": nsPerUnit = 60e9; return true;
                 case "h": nsPerUnit = 3600e9; return true;
                 case "d":
