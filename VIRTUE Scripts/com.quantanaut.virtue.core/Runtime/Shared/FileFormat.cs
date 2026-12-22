@@ -265,6 +265,31 @@ namespace VirtueCore.Shared
                         if (!(lp is bool)) throw new FormatException(where + ": \"loop\" must be true or false");
                         data["loop"] = lp; evt.Remove("loop");
                     }
+                    // The event's own playback: any of the header's settings,
+                    // for this event only (what it leaves out, the header's).
+                    Dictionary<string, object> own = Section(evt, "playback", where);
+                    if (own != null)
+                    {
+                        foreach (var kv in own)
+                        {
+                            switch (kv.Key)
+                            {
+                                case "time_before": case "time_after": case "speed":
+                                    if (!(kv.Value is double v) || v < 0)
+                                        throw new FormatException(where + ": playback." + kv.Key + " must be a number, 0 or more");
+                                    data[kv.Key] = v;
+                                    break;
+                                case "show_time":
+                                    if (!(kv.Value is bool b))
+                                        throw new FormatException(where + ": playback.show_time must be true or false");
+                                    data["show_time"] = b ? 1.0 : 0.0;
+                                    break;
+                                default:
+                                    throw new FormatException(where + ": unknown playback setting \"" + kv.Key + "\"");
+                            }
+                        }
+                        evt.Remove("playback");
+                    }
                     if (data.Count > 0) evt["event_data"] = data;
                     NormalizeObjectLists(evt, where, typeDefaults, rad, collections);
                 }

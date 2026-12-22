@@ -138,6 +138,15 @@ namespace VirtueCore.Events
         // Optional: the event replays in place at its end while it plays on
         // its own (Animate Event, a tour scene); the event loop plays it once.
         public bool loop = false;
+        // Optional: the event's own "playback" (time_before, time_after,
+        // speed, show_time), each over the header's playback for this event
+        // only. Negative = not set (the header's value); show_time:
+        // -1 not set, 0 hidden, 1 shown. A tour scene's own values win over
+        // both (scene > event > header).
+        public float time_before = -1f;
+        public float time_after = -1f;
+        public float speed = -1f;
+        public int show_time = -1;
     }
 
     [System.Serializable]

@@ -66,6 +66,23 @@ namespace VirtueCore.Events
         public const float MaxTime = 1e20f;
         public const float MaxSpeed = 1e20f;
 
+        // An event's own playback value (time_before, time_after or speed:
+        // its "playback" in the file) if it sets one in range, else the
+        // file's (header) value.
+        public static float Own(float own, float file, float max) => own >= 0f && own <= max ? own : file;
+
+        // The longest time before or after in a file, the header's or any
+        // event's own: what the HUD clock is sized for (ClockFit).
+        public static float LongestTime(EventDataWrapper w)
+        {
+            float longest = Math.Max(w.header.time_before, w.header.time_after);
+            if (w.events != null)
+                foreach (EventData e in w.events)
+                    if (e?.event_data != null)
+                        longest = Math.Max(longest, Math.Max(Own(e.event_data.time_before, 0f, MaxTime), Own(e.event_data.time_after, 0f, MaxTime)));
+            return longest;
+        }
+
         // While the event loop runs, each event stays on screen at least
         // this long (real seconds): it plays at its own speed and, if that
         // was quicker, is held complete for the rest. So a file whose times

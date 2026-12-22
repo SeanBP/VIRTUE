@@ -62,9 +62,7 @@ public class EventLoader : MonoBehaviour
     // event loop, going round the file's events, plays it once as any other.
     // A tour scene's "time_after", if given, replaces the file's.
     private float tourAfter = float.NaN;
-    private bool EventRepeats => animating && !looping && eventDataWrapper != null && eventDataWrapper.events != null
-        && iEvt >= 0 && iEvt < eventDataWrapper.events.Count
-        && eventDataWrapper.events[iEvt].event_data != null && eventDataWrapper.events[iEvt].event_data.loop;
+    private bool EventRepeats => animating && !looping && eventLoops != null && iEvt >= 0 && iEvt < eventLoops.Length && eventLoops[iEvt];
     // The energy scale labels, formatted once per event (Update reads them
     // every frame).
     private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
@@ -76,6 +74,12 @@ public class EventLoader : MonoBehaviour
     private float[][] jetTime;
     private float[][] blockTime;
     private string[] infoTexts;
+    private bool[] eventLoops;   // each event's own "loop" (EventRepeats)
+    // Each event's own "playback" (time_before, time_after, speed,
+    // show_time): over the header's for that event; a tour scene's over both.
+    private Event_Data[] eventPlayback;
+    private Event_Data OwnPlayback => eventPlayback != null && iEvt >= 0 && iEvt < eventPlayback.Length ? eventPlayback[iEvt] : null;
+    private bool ShowsTime => OwnPlayback is Event_Data own && own.show_time >= 0 ? own.show_time == 1 : showTime;
     private float?[] maxTexts;
     private float?[] minTexts;
     private double eScale = 1;
@@ -975,7 +979,7 @@ public class EventLoader : MonoBehaviour
         energy_unit = eventDataWrapper.header.energy_unit;
         timeUnit = eventDataWrapper.header.time_unit;
         // The clock stays on one line, however long its unit's readings.
-        VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, Mathf.Max(eventDataWrapper.header.time_before, eventDataWrapper.header.time_after)));
+        VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, EventHeaderMath.LongestTime(eventDataWrapper)));
         showTime = eventDataWrapper.header.show_time;
         nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
         color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
@@ -1057,6 +1061,8 @@ public class EventLoader : MonoBehaviour
         minTexts = new float?[numEvents];
         maxTexts = new float?[numEvents];
         infoTexts = new string[numEvents];
+        eventLoops = new bool[numEvents];
+        eventPlayback = new Event_Data[numEvents];
         hitObjects = new GameObject[numEvents][];
         blockObjects = new GameObject[numEvents][];
         clusterObjects = new GameObject[numEvents][];
@@ -1115,6 +1121,8 @@ public class EventLoader : MonoBehaviour
         }
 
         infoTexts[index] = eventData.info_text;
+        eventLoops[index] = eventData.loop;
+        eventPlayback[index] = eventData;
     }
 
     // Update is called once per frame
@@ -1148,13 +1156,18 @@ public class EventLoader : MonoBehaviour
                 MinText.text = "";
             }
 
-            // A tour scene sets its own speed and time before (AnimateEvent).
+            // A tour scene sets its own speed and time before (AnimateEvent);
+            // otherwise the event's own playback, else the file's.
+            Event_Data own = OwnPlayback;
             if (!inTour)
             {
-                speed = videoSpeed >= 0f ? videoSpeed : Mathf.Min(fileSpeed * speedScale, EventHeaderMath.MaxSpeed);
-                timeBeforeCollision = videoBefore >= 0f ? videoBefore : fileBefore;
+                float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, fileSpeed, EventHeaderMath.MaxSpeed) : fileSpeed;
+                float evtBefore = own != null ? EventHeaderMath.Own(own.time_before, fileBefore, EventHeaderMath.MaxTime) : fileBefore;
+                speed = videoSpeed >= 0f ? videoSpeed : Mathf.Min(evtSpeed * speedScale, EventHeaderMath.MaxSpeed);
+                timeBeforeCollision = videoBefore >= 0f ? videoBefore : evtBefore;
             }
-            timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : fileAfter;
+            float evtAfter = own != null ? EventHeaderMath.Own(own.time_after, fileAfter, EventHeaderMath.MaxTime) : fileAfter;
+            timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : evtAfter;
 
             // The speed changed (the slider moved): the clock carries on
             // from where it is at the new speed.
@@ -1180,7 +1193,7 @@ public class EventLoader : MonoBehaviour
                 {
                     float elapsedTime = EventClock();
 
-                    timeText.text = hasEventContent && showTime && !Quiet
+                    timeText.text = hasEventContent && ShowsTime && !Quiet
                         ? EventHeaderMath.FormatTime(LoopClock(elapsedTime) - timeBeforeCollision, timeUnit)
                         : "";
 
