@@ -78,7 +78,13 @@ TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
 TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
 FORMAT = "4.0.0"                   # the only file format VIRTUE (and this preview) reads
-LENGTH_M = {"nm": 1e-9, "um": 1e-6, "µm": 1e-6, "μm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
+# SI prefixes as powers of ten (EventHeaderMath.SiPrefixes): any of them on m or s, case-sensitive
+SI_PREFIX = {"q": -30, "r": -27, "y": -24, "z": -21, "a": -18, "f": -15, "p": -12, "n": -9, "u": -6, "µ": -6,
+             "μ": -6, "m": -3, "c": -2, "d": -1, "": 0, "da": 1, "h": 2, "k": 3, "M": 6, "G": 9, "T": 12,
+             "P": 15, "E": 18, "Z": 21, "Y": 24, "R": 27, "Q": 30}
+# named length units, any case (with the common metric ones again for older files' spellings)
+LENGTH_M = {"fm": 1e-15, "fermi": 1e-15, "a": 1e-10, "angstrom": 1e-10, "å": 1e-10,
+            "nm": 1e-9, "um": 1e-6, "µm": 1e-6, "μm": 1e-6, "mm": 1e-3, "cm": 1e-2, "m": 1.0, "km": 1e3,
             # large systems (a solar system in au, ...); with a small header scale
             "au": 1.495978707e11, "ly": 9.4607304725808e15, "pc": 3.0856775814913673e16,
             "kpc": 3.0856775814913673e19, "mpc": 3.0856775814913673e22}
@@ -137,11 +143,22 @@ def parse_color(c, default):
     return list(c)
 
 
+def si_prefixed(unit, symbol, shift=0):
+    """an SI-prefixed symbol ("km", "ys") as 10**shift times a multiple of the symbol, else None"""
+    if not unit.endswith(symbol) or unit[:len(unit) - len(symbol)] not in SI_PREFIX:
+        return None
+    p = SI_PREFIX[unit[:len(unit) - len(symbol)]] + shift
+    return 10.0 ** p if p >= 0 else 1.0 / 10.0 ** -p
+
+
 def length_m(unit, default):
-    u = str(unit if unit is not None else default).strip().lower()
-    if u not in LENGTH_M:
+    u = str(unit if unit is not None else default).strip()
+    m = si_prefixed(u, "m")
+    if m is not None:
+        return m
+    if u.lower() not in LENGTH_M:
         raise ValueError(f"unknown length unit {unit!r}")
-    return LENGTH_M[u]
+    return LENGTH_M[u.lower()]
 
 
 def to_deg(v, unit):
@@ -631,14 +648,17 @@ class EventScene:
 
 
 MAX_TRACK_SEGMENTS = 20000      # EventGeometry.MaxTrackSegments
-TIME_UNIT_NS = {"fs": 1e-6, "ps": 1e-3, "": 1.0, "ns": 1.0, "us": 1e3, "µs": 1e3, "μs": 1e3, "ms": 1e6, "s": 1e9,
-                "min": 60e9, "h": 3600e9, "d": 86400e9, "day": 86400e9, "y": 365.25 * 86400e9,
-                "yr": 365.25 * 86400e9}
+# named time units; the second with any SI prefix (si_prefixed) besides
+TIME_UNIT_NS = {"fm/c": 1e-15 / 299792458.0 * 1e9, "": 1.0, "min": 60e9, "h": 3600e9, "d": 86400e9, "day": 86400e9, "y": 365.25 * 86400e9,
+                "yr": 365.25 * 86400e9, "kyr": 365.25 * 86400e12, "Myr": 365.25 * 86400e15,
+                "Gyr": 365.25 * 86400e18}
 
 
 def ns_per_time_unit(header):
     """the header's units.time in ns: every time in an event file (and --time) is in that unit."""
-    return TIME_UNIT_NS.get(str((header.get("units") or {}).get("time", "ns")).strip(), 1.0)
+    u = str((header.get("units") or {}).get("time", "ns")).strip()
+    ns = si_prefixed(u, "s", 9)
+    return ns if ns is not None else TIME_UNIT_NS.get(u, 1.0)
 
 
 def segment_time(obj, c_len):
@@ -665,39 +685,65 @@ def track_steps(end, seg):
 # ----------------------------------------------------------------------------------------------------------
 import ast  # noqa: E402
 
+import struct  # noqa: E402
+
+
+def _js_round(x):
+    f = math.floor(x)
+    return f + 1 if x - f >= 0.5 else f
+
+
+# As PathExpression: JavaScript's Math functions (but random and the integer
+# ones), with JavaScript's meanings, plus smoothstep; and the older or other
+# languages' spellings it also reads.
 _PATH_FUNCS = {
     "sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
-    "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh, "exp": math.exp, "log": math.log, "ln": math.log,
-    "log10": math.log10, "sqrt": math.sqrt, "abs": abs, "floor": math.floor, "ceil": math.ceil,
-    "sign": lambda x: (x > 0) - (x < 0), "atan2": math.atan2, "pow": math.pow, "min": min, "max": max,
+    "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh, "asinh": math.asinh, "acosh": math.acosh,
+    "atanh": math.atanh, "exp": math.exp, "expm1": math.expm1, "log": math.log, "ln": math.log,
+    "log10": math.log10, "log2": math.log2, "log1p": math.log1p, "sqrt": math.sqrt,
+    "cbrt": lambda x: math.copysign(abs(x) ** (1.0 / 3.0), x) if x == x and abs(x) != math.inf else x,
+    "abs": abs, "absolute": abs, "floor": math.floor, "ceil": math.ceil, "round": _js_round, "trunc": math.trunc,
+    "fround": lambda x: struct.unpack("f", struct.pack("f", x))[0],
+    "sign": lambda x: 1.0 if x > 0 else -1.0 if x < 0 else x,
+    "atan2": math.atan2, "pow": math.pow, "power": math.pow,
+    "min": lambda *a: a[0] if len(a) == 1 else min(a), "max": lambda *a: a[0] if len(a) == 1 else max(a),
+    "hypot": lambda *a: math.sqrt(sum(v * v for v in a)),
+    "arcsin": math.asin, "arccos": math.acos, "arctan": math.atan, "arctan2": math.atan2,
+    "arcsinh": math.asinh, "arccosh": math.acosh, "arctanh": math.atanh,
     "smoothstep": lambda a, b, x: (lambda s: s * s * (3 - 2 * s))(min(1.0, max(0.0, (x - a) / (b - a)))),
+}
+_PATH_CONSTS = {
+    "E": math.e, "LN10": math.log(10), "LN2": math.log(2), "LOG10E": 1 / math.log(10), "LOG2E": 1 / math.log(2),
+    "PI": math.pi, "SQRT1_2": math.sqrt(0.5), "SQRT2": math.sqrt(2), "pi": math.pi, "e": math.e,
 }
 _PATH_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Call, ast.Name, ast.Constant, ast.Load,
                ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.USub, ast.UAdd)
+_PATH_LANGUAGE = " (formulas can use JavaScript's Math functions and constants)"
 
 
 def compile_formula(text, names, label):
-    """a path formula (x, y or z) -> f(t). ^ is power; names: params plus c, pi, e."""
+    """a path formula (x, y or z) -> f(t). ** (or ^) is power; names: params plus C (or c); Math. is optional."""
     if isinstance(text, (int, float)):
         value = float(text)
         return lambda t: value
     if not isinstance(text, str) or not text.strip():
         raise ValueError(f"{label}: needs a formula")
     try:
-        tree = ast.parse(text.replace("^", "**"), mode="eval")
+        tree = ast.parse(re.sub(r"\bMath\.(?=[A-Za-z_])", "", text).replace("^", "**"), mode="eval")
     except SyntaxError as e:
         raise ValueError(f"{label}: can't read formula {text!r} ({e.msg})")
     for node in ast.walk(tree):
         if not isinstance(node, _PATH_NODES):
             raise ValueError(f"{label}: {type(node).__name__} isn't allowed in {text!r}")
         if isinstance(node, ast.Call) and not (isinstance(node.func, ast.Name) and node.func.id in _PATH_FUNCS):
-            raise ValueError(f"{label}: unknown function in {text!r}")
-        if isinstance(node, ast.Name) and node.id not in _PATH_FUNCS and node.id != "t" and node.id not in names:
-            raise ValueError(f"{label}: unknown name {node.id!r} in {text!r}")
+            raise ValueError(f"{label}: unknown function in {text!r}{_PATH_LANGUAGE}")
+        if isinstance(node, ast.Name) and node.id not in _PATH_FUNCS and node.id != "t" and node.id not in names \
+                and node.id not in _PATH_CONSTS:
+            raise ValueError(f"{label}: unknown name {node.id!r} in {text!r}{_PATH_LANGUAGE}")
         if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
             raise ValueError(f"{label}: only numbers are allowed in {text!r}")
     code = compile(tree, "<path>", "eval")
-    scope = dict(_PATH_FUNCS, **names)
+    scope = {**_PATH_FUNCS, **_PATH_CONSTS, **names}
 
     def f(t):
         try:
@@ -718,7 +764,7 @@ class EventPath:
             self.start, self.end = float(tr), math.inf          # one time: appears then and stays
         else:
             raise ValueError(f"{label}: needs \"time\": a number or [start, end]")
-        names = {"pi": math.pi, "e": math.e, "c": c}
+        names = {"pi": math.pi, "e": math.e, "c": c, "C": c}
         names.update({k: float(v) for k, v in (obj.get("params") or {}).items()})
         p = obj["path"]
         if not isinstance(p, dict):
@@ -948,7 +994,7 @@ def build_event(header, ev, time=None):
             size = b.get("size", 100.0) * tot
             col = b.get("color")
             if isinstance(col, list) and any(isinstance(v, str) for v in col):   # channels that are formulas of t
-                names = {"pi": math.pi, "e": math.e, "c": c_unit, **(b.get("params") or {})}
+                names = {"pi": math.pi, "e": math.e, "c": c_unit, "C": c_unit, **(b.get("params") or {})}
                 tt = min(max(time, start), end)
                 col = [min(1.0, max(0.0, compile_formula(v, names, f"particle {k}, color")(tt))) if isinstance(v, str)
                        else v for v in col]
