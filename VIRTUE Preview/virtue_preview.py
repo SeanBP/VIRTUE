@@ -860,49 +860,76 @@ def build_event(header, ev, time=None):
             return time is not None and t[0] <= time <= t[1]
         return time is None or t <= time                         # a number: appears then and stays
     out = EventScene()
+    tu = ns_per_time_unit(header)
+    c_light = C_LIGHT * tu                                        # m per time unit
+    c_unit = 0.299792458 * tu / units                             # path formulas' c: length unit per time unit
 
-    for h in objs("hits"):
+    def t_now(o):
+        """the time an object's formulas are taken at: the scene time, kept within the object's own time
+        (fully played: its end, or the time it appears)"""
+        t = o.get("time", 0.0)
+        if isinstance(t, list):
+            lo, hi = float(t[0]), float(t[1])
+            return hi if time is None else min(max(time, lo), hi)
+        return float(t) if time is None else max(time, float(t))
+
+    def num(o, v, label):
+        """a field's value, any formula strings in it (or in its lists) taken at t_now"""
+        if isinstance(v, str):
+            names = {"pi": math.pi, "e": math.e, "c": c_unit, "C": c_unit, **(o.get("params") or {})}
+            return compile_formula(v, names, label)(t_now(o))
+        if isinstance(v, list):
+            return [num(o, x, label) for x in v]
+        return v
+
+    def colour(o, default, label):
+        col = o.get("color")
+        if isinstance(col, list) and any(isinstance(v, str) for v in col):   # channels that are formulas of t
+            col = [min(1.0, max(0.0, num(o, v, label))) if isinstance(v, str) else v for v in col]
+        return parse_color(col, default)
+
+    for k, h in enumerate(objs("hits")):
         if shown(h):
-            out.hits.append((to_unity(h["position"], tot), h.get("size", 0.0) * tot / 2,
-                             parse_color(h.get("color"), [1, 1, 1, 1])))
-    for b in objs("blocks"):
+            out.hits.append((to_unity(num(h, h["position"], f"hit {k}, position"), tot),
+                             num(h, h.get("size", 0.0), f"hit {k}, size") * tot / 2,
+                             colour(h, [1, 1, 1, 1], f"hit {k}, color")))
+    for k, b in enumerate(objs("blocks")):
         if shown(b):
-            R = file_rotation(to_deg(b.get("rotation", [0, 0, 0]), ang))
-            size = np.array(b.get("size", [1, 1, 1]), float) * tot
-            V = (R @ (CUBE_V * size).T).T + to_unity(b.get("position", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, CUBE_T, parse_color(b.get("color"), [0.5, 0.5, 0.5, 0.5]), True, EVENT_QUEUE))
-    for x in objs("hexahedrons"):
+            R = file_rotation(to_deg(num(b, b.get("rotation", [0, 0, 0]), f"block {k}, rotation"), ang))
+            size = np.array(num(b, b.get("size", [1, 1, 1]), f"block {k}, size"), float) * tot
+            V = (R @ (CUBE_V * size).T).T + to_unity(num(b, b.get("position", [0, 0, 0]), f"block {k}, position"), tot)
+            out.meshes.append(Mesh(V, CUBE_T, colour(b, [0.5, 0.5, 0.5, 0.5], f"block {k}, color"), True, EVENT_QUEUE))
+    for k, x in enumerate(objs("hexahedrons")):
         vs = x.get("vertices")
         if shown(x) and isinstance(vs, list) and len(vs) == 8:
-            R = file_rotation(to_deg(x.get("rotation", [0, 0, 0]), ang))
+            vs = num(x, vs, f"hexahedron {k}, vertices")
+            R = file_rotation(to_deg(num(x, x.get("rotation", [0, 0, 0]), f"hexahedron {k}, rotation"), ang))
             LV = np.array([(-v[0] * tot, v[1] * tot, v[2] * tot) for v in vs], float)
-            V = (R @ LV.T).T + to_unity(x.get("position", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, HEXA_TRIS, parse_color(x.get("color"), [0.5, 0.5, 0.5, 0.5]), False,
+            V = (R @ LV.T).T + to_unity(num(x, x.get("position", [0, 0, 0]), f"hexahedron {k}, position"), tot)
+            out.meshes.append(Mesh(V, HEXA_TRIS, colour(x, [0.5, 0.5, 0.5, 0.5], f"hexahedron {k}, color"), False,
                                    EVENT_QUEUE))
-    for c in objs("clusters"):
+    for k, c in enumerate(objs("clusters")):
         if shown(c):
-            p = to_unity(c["position"], tot)
+            p = to_unity(num(c, c["position"], f"cluster {k}, position"), tot)
             d = p / np.linalg.norm(p) if np.linalg.norm(p) > 0 else np.array([0.0, 0.0, 1.0])
-            L, g = c.get("length", 0.0) * tot, c.get("granularity", 0.0) * tot
+            L = num(c, c.get("length", 0.0), f"cluster {k}, length") * tot
+            g = num(c, c.get("granularity", 0.0), f"cluster {k}, granularity") * tot
             V = (look_rotation(d) @ (CUBE_V * [g, g, L]).T).T + p + d * L / 2
-            out.meshes.append(Mesh(V, CUBE_T, parse_color(c.get("color"), [1, 1, 1, 1]), True, EVENT_QUEUE))
-    for j in objs("jets"):
+            out.meshes.append(Mesh(V, CUBE_T, colour(c, [1, 1, 1, 1], f"cluster {k}, color"), True, EVENT_QUEUE))
+    for k, j in enumerate(objs("jets")):
         if shown(j):
-            th, ph = to_rad(j["angles"], ang)
-            L = j.get("length", 100.0) * tot
-            r = L * math.tan(to_rad(j.get("R", 0.0), ang) / 2)
+            th, ph = to_rad(num(j, j["angles"], f"jet {k}, angles"), ang)
+            L = num(j, j.get("length", 100.0), f"jet {k}, length") * tot
+            r = L * math.tan(to_rad(num(j, j.get("R", 0.0), f"jet {k}, R"), ang) / 2)
             d = np.array([-math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)])
             a = 2 * math.pi * np.arange(20) / 20
             LV = np.vstack([[0, 0, 0], np.column_stack([np.cos(a) * r, np.full(20, L), np.sin(a) * r]), [0, L, 0]])
             T = [(0, 1 if i == 19 else i + 2, i + 1) for i in range(20)] + \
                 [(21, i + 1, 1 if i == 19 else i + 2) for i in range(20)]          # CreateConeMesh
             R = look_rotation(d) @ Rx(90)
-            V = (R @ LV.T).T + to_unity(j.get("position", [0, 0, 0]), tot)
-            out.meshes.append(Mesh(V, T, parse_color(j.get("color"), [1, 1, 1, 0.5]), True, EVENT_QUEUE))
+            V = (R @ LV.T).T + to_unity(num(j, j.get("position", [0, 0, 0]), f"jet {k}, position"), tot)
+            out.meshes.append(Mesh(V, T, colour(j, [1, 1, 1, 0.5], f"jet {k}, color"), True, EVENT_QUEUE))
 
-    tu = ns_per_time_unit(header)
-    c_light = C_LIGHT * tu                                        # m per time unit
-    c_unit = 0.299792458 * tu / units                             # path formulas' c: length unit per time unit
     upto = (lambda tt: True) if time is None else (lambda tt: tt <= time)
     for k, t in enumerate(objs("tracks")):
         tr = t.get("time")
@@ -910,8 +937,9 @@ def build_event(header, ev, time=None):
             raise ValueError(f"track {k}: needs \"time\": [start, end]")
         t0, t1 = float(tr[0]), float(tr[1])
         seg = segment_time(t, c_unit)
-        width = t["width"] * units * scale if t.get("width", -1.0) >= 0 else TRACK_WIDTH
-        rgba = parse_color(t.get("color"), [1, 1, 1, 1])
+        w_ = num(t, t.get("width", -1.0), f"track {k}, width")
+        width = w_ * units * scale if w_ >= 0 else TRACK_WIDTH
+        rgba = colour(t, [1, 1, 1, 1], f"track {k}, color")
         if "path" in t:                                           # EventGeometry.AddPathTrack
             path = EventPath(t, c_unit, f"track {k}")
             span = t1 - t0
@@ -958,8 +986,9 @@ def build_event(header, ev, time=None):
             P = ends
         else:
             continue
-        width = ln["thickness"] * tot if ln.get("thickness", -1.0) >= 0 else TRACK_WIDTH
-        out.segments.append((to_unity(P[0], tot), to_unity(P[1], tot), width, parse_color(ln.get("color"), [1, 1, 1, 1])))
+        th_ = num(ln, ln.get("thickness", -1.0), f"line {k}, thickness")
+        width = th_ * tot if th_ >= 0 else TRACK_WIDTH
+        out.segments.append((to_unity(P[0], tot), to_unity(P[1], tot), width, colour(ln, [1, 1, 1, 1], f"line {k}, color")))
 
     # particles (the header's with every event, and the event's own): drawn at --time while it is inside their
     # time; a particle with one time stays once it has appeared. Without --time (fully played) none are drawn.
@@ -991,11 +1020,14 @@ def build_event(header, ev, time=None):
             U = at(time)
             if U is None or not np.all(np.isfinite(U)):
                 continue
-            size = b.get("size", 100.0) * tot
+            names = {"pi": math.pi, "e": math.e, "c": c_unit, "C": c_unit, **(b.get("params") or {})}
+            tt = min(max(time, start), end)
+            size = b.get("size", 100.0)
+            if isinstance(size, str):
+                size = compile_formula(size, names, f"particle {k}, size")(tt)
+            size *= tot
             col = b.get("color")
             if isinstance(col, list) and any(isinstance(v, str) for v in col):   # channels that are formulas of t
-                names = {"pi": math.pi, "e": math.e, "c": c_unit, "C": c_unit, **(b.get("params") or {})}
-                tt = min(max(time, start), end)
                 col = [min(1.0, max(0.0, compile_formula(v, names, f"particle {k}, color")(tt))) if isinstance(v, str)
                        else v for v in col]
             rgba = parse_color(col, [1, 1, 1, 1])
