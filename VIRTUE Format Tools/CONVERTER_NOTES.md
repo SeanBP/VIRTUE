@@ -1,0 +1,82 @@
+# 4.0.0 converter: concrete decisions
+
+Working notes for `convert_v4.py` and the new loader. The agreed spec
+(consolidated proposal, 2026-12-23) is the authority; this file pins down
+what it leaves open, and how each old construct maps exactly.
+
+## Files and includes
+- Model `X.json` -> `X Model.vscene.json` when an events file pairs with it
+  (then `"hidden": true`), else `X.vscene.json`. Events `Y.json` -> `Y.vscene.json`.
+  Tours -> `.vtour.json`. Subject folders: the Models/Events/Tours level is dropped.
+- An events file includes its model: `{"file": "<rel>", "as": "<alias>"}`.
+  Alias: the model's title (or file stem), with `/` replaced by `-`. Celestial Sphere is `"sky"`.
+  Empty Model / Empty Events are dropped; no include is made for them.
+- An include may carry `position`, `rotation` (the object convention) and a uniform `scale`.
+  These compose down the chain. The same file included twice is read once and drawn once per include.
+- Old event defaults units (mm, ns, GeV, deg) are written explicitly.
+
+## Formulas
+- Rewritten token by token: `^` -> `**`, `pi` -> `PI`, `e` -> `E`, `c` -> `C`,
+  `ln(` -> `log(`, `arcsin(`.. -> `asin(`.., `arctan2(` -> `atan2(`, `power(` -> `pow(`,
+  `absolute(` -> `abs(`.
+- A param whose name is an alias or a reserved name (`s`, `time`, `C`, `t`, a Math name) is renamed `p_<name>`.
+- Precedence is unchanged (power binds tighter than unary minus, right side unary), so the new parser keeps the old grammar.
+- `C` is the speed of light in the object's file length per time unit (old `c`).
+
+## Precedence (new loader, matches old)
+For each field: own (an instance's fields beat its members') > collection member >
+type+group > group > type defaults. Params merge name by name at every level.
+Old: instance > member > group (models only) > type > built-in.
+Old built-ins are written into the converted type defaults, so the new built-ins never apply to converted files.
+Where two old kinds share a new type in one file (hits+particles -> spheroid; blocks, clusters
+and hexahedrons -> hexahedron; tracks+lines -> curve; model block+hexahedron -> hexahedron),
+fields whose defaults differ are written onto that kind's objects.
+`verify` re-resolves every leaf both ways and fails on any difference.
+
+## Shapes
+- Box collection `box`, a hexahedron from params `sx, sy, sz`, centered.
+  File-frame vertices (x mirrored from MakeBlock's Unity corners):
+  (+,-,-) (-,-,-) (-,+,-) (+,+,-) then the same with +z, each `/2`.
+  Old block -> `{"collection": "box", "params": {"sx","sy","sz"}}` (its outline edge order matches MakeBlock's).
+- Collection `bar`: the same box from z = 0 to sz. A cluster becomes `bar` with
+  sx = sy = granularity and sz = length, at its position, with rotation
+  [-asin(py/|p|), atan2(px, pz), 0] (LookRotation of the radial direction; x mirror folded in).
+- Jet -> tube, sides 20, profile [[0,0],[L, L*tan(R/2)],[L,0]], rotation
+  [-asin(dy), atan2(dx, dz), 0] with d = (sin th cos ph, sin th sin ph, cos th).
+- Toroid -> tube with a 4-point profile:
+  [[-lo/2, ro1], [lo/2, ro2], [li/2+off, ri2], [-li/2+off, ri1]].
+  -1 radii and lengths are resolved as the old code did: left[0] == -1 takes right; else right[0] == -1 takes left.
+  The same rule applies to length. Facet turn: old Unity facet angles are 360i/n + T,
+  with T = 90 + 360//(2n) for even n (integer division) and 90 for odd n.
+  New tubes put facets at 360k/n in the file frame, so rotation z gets T - 180, reduced mod 360/n.
+- Helix (tracks, particles): params x0,y0,z0 (vertex), ux,uy,uz (momentum direction, file frame),
+  k = B*2.998e8*qOverP/eScale*metresPerUnit (0 = straight). Library params bx,by,bz come from
+  the field direction (file frame = (-dx, dy, dz) normalized, because the old code used it
+  unmirrored), and smax = 1e30. Functions:
+  hd() = min(C*(t-time[0]), smax); hp() = ux*bx+uy*by+uz*bz;
+  h{x,y,z}() = x0 + hp()*hd()*bx + sin(k*hd())/k*(ux-hp()*bx) + (1-cos(k*hd()))/k*(b x u)_x.
+  Straight: x0+ux*hd().
+- A helix track's boundary sets smax to the end of the last piece the old loop drew.
+  A path track's boundary replaces t with min(t, tcut), where tcut is the last sample inside.
+  Track times stay as written.
+- A helix particle's boundary ends its time at the exit time the old ClipToBoundary found.
+- Event line -> curve with position x0+s*(x1-x0) and segment = its length.
+  A moving line uses its ends' formulas in t.
+
+## Trails (new loader)
+Pieces: without `segment`, (t1-t0)/200 in time. With `segment`, the time step is
+segment / v, where v is the mean speed over the sampled intervals that move
+(256 samples). The cap is 20000 pieces. Zero-length pieces are skipped.
+
+## Events
+- info_text -> text.body. energy_scale -> color_bar.range.
+- A header color_bar containing log or lin -> `{"type":"events","color_bar":{"show":true,"scale":...}}`.
+- playback -> fields on `{"type":"events"}` (header) or on the event.
+- Header object lists -> `{"type":"events","objects":[...]}`.
+- Events referenced by tours are named "Event <n>" (1-based).
+- Unread informational fields (source, shifted_by, generated, fit, repeat, spills) are kept as is.
+
+## Intended differences (to list in reports)
+- Helix tracks end at their end time. The old loop could draw up to one more piece past it.
+- Trail piece ends can shift slightly, where the old sampled length differs.
+- Lighting and normals (unlit shader), per spec.
