@@ -76,6 +76,26 @@ segment / v, where v is the mean speed over the sampled intervals that move
 - Events referenced by tours are named "Event <n>" (1-based).
 - Unread informational fields (source, shifted_by, generated, fit, repeat, spills) are kept as is.
 
+## Keyframes (new loader)
+`"position": {"keys": [[t,x,y,z], ...], "interp": "spline" | "linear"}`.
+- "spline" is the default: Catmull-Rom (cubic Hermite) through the keys.
+  It isn't called "smooth", so it isn't confused with smoothstep().
+- The same form works for any time-varying value, including color.
+- Keys add to formulas; they don't replace them.
+- An object isn't shown outside its key range. Trails follow the interpolated path.
+- Evaluation uses a binary search or a cached cursor.
+
+## Compaction (compact_v4.py, after conversion)
+- **Rounding:**
+  - lengths to 1e-4 m or 5 significant digits, whichever is finer;
+  - times to 7 significant digits, because a time error moves a track by C*dt;
+  - everything else to 5 significant digits.
+- **Instancing:** identical repeated objects (ignoring place, name, group, draw_order and time) become a collection and its instances.
+- **Hoisting:** a type's most common value goes into the defaults wherever that saves space; objects that differ say so themselves.
+- **Dropping:** a field equal to what the object would get without it is removed.
+- **Check:** every object is resolved under the new rules before and after the last three passes, and the file is only written if all of them match.
+- **Output:** compact JSON, one object per line.
+
 ## Intended differences (to list in reports)
 - Helix tracks end at their end time. The old loop could draw up to one more piece past it.
 - Trail piece ends can shift slightly, where the old sampled length differs.

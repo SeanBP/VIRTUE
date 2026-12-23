@@ -627,6 +627,9 @@ class EventConverter:
         return v
 
     def path_position(self, path, t_as=None):
+        if "keys" in path:
+            # keyframed (4.0.0 keys written into an old file): passed through
+            return copy.deepcopy(path)
         return [self.rw(path.get(a, 0), t_as) if isinstance(path.get(a, 0), str) else path.get(a, 0)
                 for a in ("x", "y", "z")]
 
@@ -786,7 +789,7 @@ class EventConverter:
         if "path" in r:
             params = self.params(r.get("params") or {})
             pos = self.path_position(r["path"])
-            if bd is not None:
+            if bd is not None and isinstance(pos, list):
                 tcut = self.path_cut(pos, params, ts, te, seg, bd, where)
                 if tcut is not None:
                     params["tcut"] = tidy(tcut, 12)
@@ -802,6 +805,7 @@ class EventConverter:
                 params["hsmax"] = tidy(smax, 12)
         new["params"] = params
         new["position"] = pos
+        new["_motion"] = "helix" if pos[0] == "hx()" else "straight"
         return new
 
     def helix_cut(self, at, end_time, seg, bd):
@@ -912,7 +916,7 @@ class EventConverter:
 
     def path_particle_clip(self, r, new, where):
         bd = r.get("boundary")
-        if not (isinstance(bd, list) and len(bd) >= 3):
+        if not (isinstance(bd, list) and len(bd) >= 3) or not isinstance(new.get("position"), list):
             return new
         tm = r.get("time")
         start, end = (tm, FOREVER) if not isinstance(tm, list) else tm
@@ -987,7 +991,9 @@ class EventConverter:
                 new.pop(k, None)
             new["position"] = phys["position"]
             if "params" in phys:
-                new["params"] = phys["params"]
+                new["params"] = dict(new.get("params") or {}, **phys["params"])
+            if "_motion" in phys:
+                new["_motion"] = phys["_motion"]
             new["type"] = "curve"
             return self.baked_fields(kind, merged, new, where)
         if kind == "blocks":
@@ -1012,7 +1018,8 @@ class EventConverter:
                 nn = self.path_particle_clip(r, rr, where)
                 if nn is None:
                     return None
-                new["time"] = nn["time"]
+                if "time" in nn:      # (keyframed paths aren't clipped)
+                    new["time"] = nn["time"]
                 new.pop("boundary", None)
         if "collection" not in new and "type" not in new:
             new["type"] = NEW_TYPE[kind]
@@ -1131,6 +1138,81 @@ class EventConverter:
                             diff[f] = mine
                 self.bake[k] = diff
 
+    def share_track_motion(self, roots):
+        """The tracks' motion written once: the more common one's position
+        formulas, and the helix params most tracks share, go in the curve
+        defaults entry; each track keeps what differs."""
+        tracks = []
+
+        def walk(v):
+            if isinstance(v, dict):
+                if "_motion" in v:
+                    tracks.append(v)
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+        walk(roots)
+        if not tracks:
+            return
+        b = self.helix_b or (0, 0, 1)
+        fallback = {"hx0": 0, "hy0": 0, "hz0": 0, "hsmax": FOREVER,
+                    "hbx": tidy(b[0]), "hby": tidy(b[1]), "hbz": tidy(b[2])}
+        motions = {}
+        for t in tracks:
+            motions[t["_motion"]] = motions.get(t["_motion"], 0) + 1
+        major = max(motions, key=lambda m: motions[m])
+        pos = ["hx()", "hy()", "hz()"] if major == "helix" else ["hx0+hux*hd()", "hy0+huy*hd()", "hz0+huz*hd()"]
+        entry = next((e for e in self.entries if e.get("type") == "curve"), None)
+        if entry is None:
+            entry = {"type": "curve"}
+            self.entries.append(entry)
+        if "position" in entry:
+            raise ConvertError("tracks' position default and helix tracks together")
+        entry["position"] = pos
+        for t in tracks:
+            if t.get("position") == pos:
+                del t["position"]
+
+        def eff(t, name):
+            p = t.get("params") or {}
+            return p[name] if name in p else fallback.get(name, MISSING)
+        shared = {}
+        for name in ("hux", "huy", "huz", "hx0", "hy0", "hz0", "hk", "hbx", "hby", "hbz", "hsmax"):
+            counts = {}
+            for t in tracks:
+                if name in ("hk", "hbx", "hby", "hbz") and t["_motion"] != "helix":
+                    continue
+                v = eff(t, name)
+                if v is not MISSING:
+                    counts[v] = counts.get(v, 0) + 1
+            if not counts:
+                continue
+            v, n = max(counts.items(), key=lambda kv: kv[1])
+            if n >= 2 and v != fallback.get(name, MISSING):
+                shared[name] = v
+        if shared:
+            if set(shared) & set(entry.get("params") or {}):
+                raise ConvertError("track defaults params clash with the helix params")
+            entry["params"] = dict(entry.get("params") or {}, **shared)
+        for t in tracks:
+            p = dict(t.get("params") or {})
+            for name, v in shared.items():
+                if name in ("hk", "hbx", "hby", "hbz") and t["_motion"] != "helix":
+                    p.pop(name, None)
+                    continue
+                e = eff(t, name)
+                if e == v:
+                    p.pop(name, None)
+                elif e is not MISSING:
+                    p[name] = e
+            if p:
+                t["params"] = p
+            else:
+                t.pop("params", None)
+            del t["_motion"]
+
     def convert(self, model_include, event_names):
         self.plan_types()
         h = self.header
@@ -1178,6 +1260,8 @@ class EventConverter:
                     ne[k] = copy.deepcopy(v)   # informational (generated, fit, repeat, spills)
             ne["objects"] = self.object_list(e, "event %d" % i)
             events.append(ne)
+
+        self.share_track_motion([events, events_defaults, self.colls.new])
 
         library = {}
         params = {}
