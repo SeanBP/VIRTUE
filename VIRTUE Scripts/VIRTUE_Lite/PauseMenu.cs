@@ -571,12 +571,16 @@ public class PauseMenu : MonoBehaviour
 
     // ---- The settings menu with the file controls (FileMenu) ----
     // The navigation menu's button for a menu that's no longer used, gone,
-    // and its row closed up.
+    // and its row closed up. The logo above the buttons comes down a row, so
+    // the hidden menu slides down a row less, its logo showing where it did.
     public void RemoveNavButton(GameObject button)
     {
         if (button == null) return;
-        Vector2 move = VirtueCore.Shared.SettingsMenuLayout.RemoveRow(button.GetComponent<RectTransform>());
+        var rt = button.GetComponent<RectTransform>();
+        float row = rt.rect.height * navigationMenu.transform.localScale.y;
+        Vector2 move = VirtueCore.Shared.SettingsMenuLayout.RemoveRow(rt);
         initialMenuPositions[navigationMenu] += (Vector3)move;
+        navigationMenuHideOffset += row;
     }
 
     // The settings menu laid out again (FileMenu has added to its grid), and

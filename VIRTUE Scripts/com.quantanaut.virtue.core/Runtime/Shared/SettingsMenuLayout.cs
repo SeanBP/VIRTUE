@@ -252,14 +252,18 @@ namespace VirtueCore.Shared
                 if (child != item && child.anchorMin.y == child.anchorMax.y)   // (not the stretched panel)
                     places.Add((child, child.localPosition));
 
-            Vector2 move = new Vector2(0f, -menu.pivot.y * row);
+            // The pivot comes down this far in the menu's own units, and its
+            // place in the parent's (the menu may be scaled: 4.8 in Desktop
+            // and Lite), so the bottom edge stays where it was.
+            Vector2 local = new Vector2(0f, -menu.pivot.y * row);
+            Vector2 move = local * menu.localScale.y;
             menu.sizeDelta -= new Vector2(0f, row);
             menu.anchoredPosition += move;
-            // The menu's pivot (the children's origin) came down by `move`.
-            foreach (var (rt, local) in places)
+            // The menu's pivot (the children's origin) came down by `local`.
+            foreach (var (rt, l) in places)
             {
-                Vector3 p = local - (Vector3)move;
-                if (local.y > y + 1f) p.y -= row;
+                Vector3 p = l - (Vector3)local;
+                if (l.y > y + 1f) p.y -= row;
                 rt.localPosition = p;
             }
             return move;

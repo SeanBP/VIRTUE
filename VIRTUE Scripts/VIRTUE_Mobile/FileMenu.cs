@@ -5,16 +5,19 @@ using UnityEngine;
 using UnityEngine.UI;
 using VirtueCore.Shared;
 
-// The File menu, in the Tour menu's place, on the menus' grid (MenuGrid):
-// the model, event and tour files in use, by name, then Select File and
-// Start Tour, as tall as the navigation menu.
+// The file controls, in the settings menu, on the menus' grid (MenuGrid);
+// the tour menu and its button in the navigation menu are not used:
 //
-//   File Menu
-//   Model  ePIC
-//   Event  ePIC Events
-//   Tour   EIC Tour (Detailed)
-//   [ Select File ]
-//   [ Start Tour  ]
+//           Settings Menu
+//      Volume     ------o------
+//   Tour  EIC Tour (Detailed)
+//   [ Start Tour ][ Select File ]
+//   [   Reset    ][   Credits   ]
+//
+// The tour in use by name, Start Tour (the scene's, moved here) and Select
+// File; the volume slider as the model menu's Expand row; the version line
+// moved into the credits' top bar. Four rows, as the model and event menus,
+// and the navigation menu, one button shorter, as tall as they are.
 //
 // Select File is the only way in: one file browser (VirtueCore.Shared.
 // FileBrowser) over every model, event and tour, in the folders Models,
@@ -32,7 +35,7 @@ using VirtueCore.Shared;
 // a frame later, once they're made. The scene isn't edited.
 public class FileMenu : MonoBehaviour
 {
-    private const int Rows = 5;   // Start Tour, Select File and three names: as tall as the navigation menu
+    private const int Rows = 4;   // as the model and event menus
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
@@ -54,27 +57,34 @@ public class FileMenu : MonoBehaviour
     private readonly List<FileList> lists = new List<FileList>();
     private readonly List<(FileList list, int index)> entries = new List<(FileList, int)>();
     private FileBrowser.Source browser;
-    private RectTransform menu;
+    private RectTransform menu;               // the settings menu
+    private RectTransform tourMenu;
     private Button start;
     private Text titleText;
+    private Transform version;                // the settings menu's version line, hidden
+    private PauseMenu pause;
     private string lastFolder;                // the folder of the file picked last
     private ComponentMaker models;
     private EventLoader events;
     private TourMaker tours;
 
     // ---- The menu, on the grid ----
-    // Bottom up: Start Tour, Select File, then the tour, event and model
-    // names, each across both columns; the title above them.
+    // Bottom up: Reset and Credits, Start Tour and Select File, the tour's
+    // name across both columns, the Volume row; the title above them.
     private void Layout(TourMaker tourMaker)
     {
         tours = tourMaker;
         models = FindAnyObjectByType<ComponentMaker>(FindObjectsInactive.Include);
         events = FindAnyObjectByType<EventLoader>(FindObjectsInactive.Include);
-        menu = tours.tourDropdown.transform.parent as RectTransform;
-        PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
-        start = menu != null ? menu.Find("Start Tour")?.GetComponent<Button>() : null;
+        pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        tourMenu = tours.tourDropdown.transform.parent as RectTransform;
+        menu = pause != null && pause.mainMenu != null ? pause.mainMenu.transform as RectTransform : null;
+        start = tourMenu != null ? tourMenu.Find("Start Tour")?.GetComponent<Button>() : null;
         titleText = menu != null ? menu.Find("Menu Text")?.GetComponent<Text>() : null;
-        if (menu == null || start == null || models == null || events == null || pause == null || pause.navigationMenu == null)
+        Button reset = menu != null ? menu.Find("Reset")?.GetComponent<Button>() : null;
+        Slider volume = menu != null ? menu.Find("Audio Slider")?.GetComponent<Slider>() : null;
+        if (menu == null || tourMenu == null || start == null || reset == null || models == null || events == null
+            || pause.navigationMenu == null)
             return;
 
         lists.Add(new FileList { folder = "Models", caption = "Model", source = () => models.BrowserSource });
@@ -82,17 +92,25 @@ public class FileMenu : MonoBehaviour
         lists.Add(new FileList { folder = "Tours", caption = "Tour", source = () => tours.BrowserSource });
 
         tours.tourDropdown.gameObject.SetActive(false);
-        // the panel exactly fills the menu, as in the other menus (the
-        // scene's reaches 65 past its left edge)
-        if (menu.Find("Panel") is RectTransform panel)
-        {
-            panel.anchoredPosition = Vector2.zero;
-            panel.sizeDelta = Vector2.zero;
-        }
-        MenuGrid.Fit(menu, pause.navigationMenu.GetComponent<RectTransform>(), Rows);
-        MenuGrid.Place(menu, "Start Tour", MenuGrid.Middle, 0, MenuGrid.Both);
 
-        // Select File: a copy of Start Tour, without Start Tour's own calls.
+        // The navigation menu loses its Tour Menu (File Menu) button first:
+        // the settings menu is fitted to it.
+        if (pause.navigationMenu.transform.Find("Tour Menu") is Transform tourButton)
+            pause.RemoveNavButton(tourButton.gameObject);
+        MenuGrid.Fit(menu, pause.navigationMenu.GetComponent<RectTransform>(), Rows);
+        version = titleText != null ? titleText.transform.Find("Version") : null;
+        if (version != null) version.gameObject.SetActive(false);   // into the credits, in Start
+
+        MenuGrid.Place(menu, "Reset", MenuGrid.Left, 0);
+        MenuGrid.Place(menu, "Credits", MenuGrid.Right, 0);
+        var resetRect = (RectTransform)reset.transform;
+
+        // Start Tour (with its calls) and Select File, a copy of it without
+        // them, sized and lettered as the settings buttons.
+        start.transform.SetParent(menu, false);
+        start.transform.localScale = reset.transform.localScale;
+        Restyle(start, reset);
+        MenuGrid.Place(menu, "Start Tour", MenuGrid.Left, 1);
         var select = Instantiate(start.gameObject, menu, false).GetComponent<Button>();
         select.name = "Select File";
         for (int i = 0; i < select.onClick.GetPersistentEventCount(); i++)
@@ -101,12 +119,36 @@ public class FileMenu : MonoBehaviour
         select.onClick.AddListener(OpenBrowser);
         Text selectText = select.GetComponentInChildren<Text>(true);
         if (selectText != null) selectText.text = "Select File";
-        MenuGrid.Place(menu, "Select File", MenuGrid.Middle, 1, MenuGrid.Both);
+        MenuGrid.Place(menu, "Select File", MenuGrid.Right, 1);
 
-        for (int k = 0; k < lists.Count; k++)
-            lists[k].name = NameRow(lists[k].caption, Rows - 1 - k);
+        // Volume: the caption in the left cell, the slider in the right one.
+        if (volume != null)
+        {
+            Text caption = EventSpeedRow.MakeCaption(reset, titleText, new Vector2(MenuGrid.Left, MenuGrid.RowY(Rows - 1)), "Volume Caption");
+            if (caption != null) caption.text = "Volume";
+            if (volume.transform.Find("Volume") is Transform own) own.gameObject.SetActive(false);
+            var rt = (RectTransform)volume.transform;
+            rt.anchorMin = resetRect.anchorMin;
+            rt.anchorMax = resetRect.anchorMax;
+            rt.pivot = resetRect.pivot;
+            rt.sizeDelta = new Vector2(MenuGrid.Cell * resetRect.localScale.x / Mathf.Max(1e-6f, rt.localScale.x), rt.sizeDelta.y);
+            rt.anchoredPosition = new Vector2(MenuGrid.Right, MenuGrid.RowY(Rows - 1));
+            EventSpeedRow.FitHandle(volume);
+        }
 
-        RenameMenu();
+        lists[2].name = NameRow(lists[2].caption, 2);
+    }
+
+    // A button lettered as another (font and size).
+    private static void Restyle(Button button, Button like)
+    {
+        Text t = button.GetComponentInChildren<Text>(true), l = like.GetComponentInChildren<Text>(true);
+        if (t == null || l == null) return;
+        t.font = l.font;
+        t.fontSize = l.fontSize;
+        t.resizeTextForBestFit = l.resizeTextForBestFit;
+        t.resizeTextMaxSize = l.resizeTextMaxSize;
+        t.resizeTextMinSize = l.resizeTextMinSize;
     }
 
     private Text NameRow(string caption, int row)
@@ -122,7 +164,7 @@ public class FileMenu : MonoBehaviour
         rt.sizeDelta = new Vector2(MenuGrid.Both - 2f * inset, MenuGrid.Row);
         rt.anchoredPosition = new Vector2(MenuGrid.Middle, MenuGrid.RowY(row));
         var text = go.AddComponent<Text>();
-        Text buttonText = start.GetComponentInChildren<Text>(true);
+        Text buttonText = menu.Find("Reset")?.GetComponentInChildren<Text>(true);
         text.font = titleText != null ? titleText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         text.color = titleText != null ? titleText.color : Color.white;
         int size = buttonText != null ? buttonText.fontSize : 24;
@@ -166,6 +208,8 @@ public class FileMenu : MonoBehaviour
     {
         yield return null;   // after every Start: the lists and their browsers are made
         if (lists.Count == 0) yield break;
+        // the version line (set by now) into the credits' top bar
+        if (version != null && version.GetComponent<Text>() is Text v) CreditsView.AddVersion(pause.credits, v.text);
         foreach (FileList l in lists) if (l.source() == null) yield break;
         browser = new FileBrowser.Source
         {
@@ -249,14 +293,4 @@ public class FileMenu : MonoBehaviour
         });
     }
 
-    // "Tour Menu" -> "File Menu": the menu's title and its button.
-    private void RenameMenu()
-    {
-        foreach (Text t in FindObjectsByType<Text>(FindObjectsInactive.Include))
-        {
-            if (t.text == null || t.text.Trim() != "Tour Menu") continue;
-            bool button = t.GetComponentInParent<Button>(true) != null;
-            if (button || t.transform.IsChildOf(menu)) t.text = t.text.Replace("Tour Menu", "File Menu");
-        }
-    }
 }

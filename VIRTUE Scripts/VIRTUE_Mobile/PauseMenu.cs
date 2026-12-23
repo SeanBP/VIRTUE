@@ -138,6 +138,34 @@ public class PauseMenu : MonoBehaviour
         });
     }
 
+    // A navigation menu button taken out (FileMenu, before Start): the menu
+    // a row shorter, its bottom edge and the buttons below the one taken out
+    // where they were, what was above (the logo) a row lower, and the hidden
+    // menu slid down a row less, so its logo shows where it did.
+    public void RemoveNavButton(GameObject button)
+    {
+        var nav = navigationMenu.GetComponent<RectTransform>();
+        var b = button != null ? button.transform as RectTransform : null;
+        if (b == null || b.parent != nav) return;
+        float row = b.rect.height, y = b.localPosition.y;
+        var places = new List<(Transform t, Vector3 world, bool above)>();
+        foreach (Transform child in nav)
+        {
+            var rt = child as RectTransform;
+            if (child == b || (rt != null && rt.anchorMin.y != rt.anchorMax.y)) continue;   // (the stretched panel)
+            places.Add((child, child.position, child.localPosition.y > y + 1f && child.name != "MenuContainer"));
+        }
+        button.SetActive(false);
+        nav.sizeDelta -= new Vector2(0f, row);
+        nav.anchoredPosition -= new Vector2(0f, nav.pivot.y * row * nav.localScale.y);
+        Vector3 down = nav.TransformVector(0f, row, 0f);
+        foreach (var (t, world, above) in places)
+            t.position = above ? world - down : world;
+        containerOffset += row * nav.localScale.y;
+        if (initialMenuPositions.ContainsKey(navigationMenu))
+            initialMenuPositions[navigationMenu] = nav.anchoredPosition;
+    }
+
     private void InitializeMenuPositions()
     {
         // Store the initial position of each menu (relative to its starting position)

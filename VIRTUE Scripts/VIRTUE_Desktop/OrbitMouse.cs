@@ -100,7 +100,7 @@ public class OrbitMouse : MonoBehaviour
         }
 
         Vector2 mouse = Input.mousePosition;
-        bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+        bool overUi = OverMenu(mouse);
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
@@ -150,6 +150,31 @@ public class OrbitMouse : MonoBehaviour
         if (scroll != 0f && !overUi) Zoom(scroll, mouse);
 
         if (turning) Turn();
+    }
+
+    // Over a menu: a control (button, slider, list) or a visible panel. Not
+    // the scene's invisible full-screen containers (NavigationContainer,
+    // TourTextContainer, the menus' MenuContainer) or the HUD's text, which
+    // also take the pointer (EventSystem.IsPointerOverGameObject counts them).
+    private readonly System.Collections.Generic.List<RaycastResult> hits = new System.Collections.Generic.List<RaycastResult>();
+    private bool OverMenu(Vector2 mouse)
+    {
+        if (EventSystem.current == null) return false;
+        var pointer = new PointerEventData(EventSystem.current) { position = mouse };
+        hits.Clear();
+        EventSystem.current.RaycastAll(pointer, hits);
+        foreach (RaycastResult h in hits)
+            if (Blocks(h.gameObject)) return true;
+        return false;
+    }
+
+    private static bool Blocks(GameObject go)
+    {
+        if (go.GetComponentInParent<UnityEngine.UI.Selectable>() != null
+            || go.GetComponentInParent<UnityEngine.UI.ScrollRect>() != null)
+            return true;
+        var image = go.GetComponent<UnityEngine.UI.Image>();
+        return image != null && image.enabled && image.color.a > 0.01f;
     }
 
     // ---- The camera's pose ----
@@ -271,6 +296,25 @@ public class OrbitMouse : MonoBehaviour
     public void DevToggle() { Toggle(); Debug.Log("OrbitMouse: on=" + On); }
     public void DevStartingView() { if (Usable) StartingView(); Log("starting view"); }
     public void DevLog() => Log("now");
+    // Why it would or wouldn't take the mouse: each condition, and the UI
+    // under a few points of the screen.
+    public void DevWhy()
+    {
+        Debug.Log($"OrbitMouse why: on={On} lock={Cursor.lockState} browser={FileBrowser.IsOpen} credits={CreditsView.IsOpen} "
+            + $"free={(player != null ? player.FreeView.ToString() : "-")} gravity={(player != null ? player.GravityOn.ToString() : "-")} "
+            + $"tour={(cam != null ? cam.InTour.ToString() : "-")} usable={Usable}");
+        if (EventSystem.current == null) { Debug.Log("OrbitMouse why: no EventSystem"); return; }
+        foreach (Vector2 f in new[] { new Vector2(0.5f, 0.5f), new Vector2(0.25f, 0.5f), new Vector2(0.5f, 0.25f), new Vector2(0.75f, 0.75f), new Vector2(0.2f, 0.8f), new Vector2(0.9f, 0.15f) })
+        {
+            var data = new PointerEventData(EventSystem.current) { position = ScreenAt(f.x, f.y) };
+            var hits = new System.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(data, hits);
+            string names = "";
+            foreach (RaycastResult h in hits) names += " | " + Path(h.gameObject.transform);
+            Debug.Log($"OrbitMouse why: UI at {f}: {hits.Count}{names}; blocks={OverMenu(data.position)}");
+        }
+    }
+    private static string Path(Transform t) => t.parent == null ? t.name : Path(t.parent) + "/" + t.name;
     public void DevOrbit(string s) { if (Usable) Orbit(V2(s)); Log("orbit " + s); }
     public void DevPan(string s) { if (Usable) Pan(V2(s)); Log("pan " + s); }
     public void DevZoom(string s)
