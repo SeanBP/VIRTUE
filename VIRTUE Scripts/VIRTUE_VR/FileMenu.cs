@@ -12,13 +12,12 @@ using VirtueCore.Shared;
 //   Tour  EIC Tour (Detailed)
 //   [ Start Tour ][   Select File   ]
 //   [   Reset    ]  -----o-----
-//                       Volume
-//   [  Controls  ]  VIRTUE VR v4.0.0
+//   [  Controls  ]      Volume
 //   [  Credits   ][ Show Name Tags  ]
 //
 // The tour in use by name (in the version line's row), Start Tour (the
-// scene's, moved here) and Select File (a new row); the version line in the
-// empty cell beside Controls.
+// scene's, moved here) and Select File (a new row); the version line moved
+// into the credits' top bar (CreditsView.AddVersion), as in the other editions.
 //
 // Select File is the only way in: one file browser (VirtueCore.Shared.
 // FileBrowser) over every model, event and tour, in the folders Models,
@@ -149,17 +148,19 @@ public class FileMenu : MonoBehaviour
         float rightEdge = selectRect.anchoredPosition.x + (1f - selectRect.pivot.x) * selectRect.sizeDelta.x * selectRect.localScale.x;
         lists[2].name = NameText(reset, left, rightEdge, tourY);
 
-        // The version line in the right column's empty cell, beside Controls.
-        if (settings.Find("Version") is RectTransform version && settings.Find("Controls") is RectTransform controls)
+        // The version line into the credits panel's top right corner, as the
+        // other editions have it in their credits' top bar.
+        if (settings.Find("Version") is RectTransform version)
         {
-            float w = version.sizeDelta.x * version.localScale.x;
-            float cellCentre = selectRect.anchoredPosition.x
-                + (0.5f - selectRect.pivot.x) * selectRect.sizeDelta.x * selectRect.localScale.x;
-            // on the row's bottom edge, clear of the Volume caption above
-            float h = version.sizeDelta.y * version.localScale.y;
-            float bottom = controls.anchoredPosition.y - controls.pivot.y * controls.sizeDelta.y * controls.localScale.y;
-            version.anchoredPosition = new Vector2(cellCentre + (version.pivot.x - 0.5f) * w, bottom + Row * 0.05f + version.pivot.y * h);
-            foreach (Text v in version.GetComponentsInChildren<Text>(true)) v.alignment = TextAnchor.LowerCenter;
+            TMP_Text tmp = version.GetComponentInChildren<TMP_Text>(true);
+            Text v = version.GetComponentInChildren<Text>(true);
+            string text = tmp != null ? tmp.text : v != null ? v.text : null;
+            PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+            if (!string.IsNullOrEmpty(text) && pause != null)
+            {
+                CreditsView.AddVersion(pause.credits, text);
+                version.gameObject.SetActive(false);
+            }
         }
         return true;
     }

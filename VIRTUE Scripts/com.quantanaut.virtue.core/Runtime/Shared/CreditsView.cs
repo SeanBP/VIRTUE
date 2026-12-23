@@ -70,7 +70,7 @@ namespace VirtueCore.Shared
             if (!(view.panel.Find("Top") is RectTransform top) || top.Find("Version") != null) return;
             Text title = top.GetComponentInChildren<Text>(true);
             Font font = title != null ? title.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            int size = Application.isMobilePlatform ? 22 : 16;
+            int size = Application.isMobilePlatform || view.OnGrid ? 22 : 16;
             Text t = Label(top, font, version, size, FontStyle.Normal, Body);
             t.name = "Version";
             t.alignment = TextAnchor.MiddleRight;
@@ -82,6 +82,44 @@ namespace VirtueCore.Shared
         public static void AttachControls(GameObject controls, string edition)
         {
             Attach(controls, "Controls", ControlsResource, true, new[] { edition });
+        }
+
+        // ---- VR: on the menus' grid ----
+        // The same panels in VR, where they sit on the menus' grid as the file
+        // window does (FileBrowser.MenuGridSpot): in the open menu's place,
+        // `menuPanel` (its width; its top level with the navigation menu's),
+        // growing down, a row being `rowButton`'s height. One column, as on
+        // phones, since the panel is a menu wide.
+        public static void AttachWorld(GameObject credits, RectTransform menuPanel, RectTransform rowButton, params string[] tags)
+        {
+            Attach(credits, "Credits", Resource, false, tags, menuPanel, rowButton);
+        }
+
+        public static void AttachControlsWorld(GameObject controls, RectTransform menuPanel, RectTransform rowButton, string edition)
+        {
+            Attach(controls, "Controls", ControlsResource, false, new[] { edition }, menuPanel, rowButton);
+        }
+
+        private const float RowUnits = 60f;   // the panel's canvas units in a menu row
+        private RectTransform gridMenu, gridRow;
+        private bool OnGrid => gridMenu != null;
+        private float margin = Margin;
+
+        private void PlaceOnGrid()
+        {
+            Canvas menus = gridMenu.GetComponentInParent<Canvas>();
+            if (menus == null || gridRow == null || canvasRect == null) return;
+            var from = (RectTransform)menus.rootCanvas.transform;
+            float unit = gridRow.rect.height * gridRow.lossyScale.y / Mathf.Max(1e-6f, from.lossyScale.y);
+            FileBrowser.MenuGridSpot(from, gridMenu, out float left, out float top, out float width);
+            width = Mathf.Max(width, unit * FileBrowser.WorldPanelMinWidth);
+            float height = unit * FileBrowser.WorldPanelRows;
+            float k = unit / RowUnits;
+            canvasRect.localRotation = from.localRotation;
+            canvasRect.localScale = from.localScale * k;
+            canvasRect.sizeDelta = new Vector2(width, height) / k;
+            Vector3 centre = from.TransformPoint(new Vector3(left + width * 0.5f, top - height * 0.5f, 0f));
+            canvasRect.position = centre - from.forward * 0.0012f;   // just in front of the menus
         }
 
         // The lines of a text resource that show for these tags.
@@ -122,7 +160,8 @@ namespace VirtueCore.Shared
             return text.ToString().TrimEnd();
         }
 
-        private static void Attach(GameObject credits, string title, string resource, bool fitHeight, string[] tags)
+        private static void Attach(GameObject credits, string title, string resource, bool fitHeight, string[] tags,
+            RectTransform gridMenu = null, RectTransform gridRow = null)
         {
             if (credits == null || credits.GetComponent<CreditsView>() != null) return;
 
@@ -143,17 +182,38 @@ namespace VirtueCore.Shared
                 Destroy(credits.transform.GetChild(i).gameObject);
             foreach (Graphic g in credits.GetComponents<Graphic>()) Destroy(g);
 
-            // Its own overlay canvas, above the menus.
+            // Its own overlay canvas, above the menus; in VR, a panel beside
+            // the menus' own canvas, facing the same way and taking the same
+            // pointers (placed on the grid each time it opens).
             var root = new GameObject(title + " Canvas", typeof(RectTransform));
             Canvas canvas = root.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 500;
-            CanvasScaler scaler = root.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 1f;
-            root.AddComponent<GraphicRaycaster>();
+            Canvas menus = gridMenu != null ? gridMenu.GetComponentInParent<Canvas>()?.rootCanvas : null;
+            if (menus != null)
+            {
+                root.layer = menus.gameObject.layer;
+                root.transform.SetParent(menus.transform.parent, false);
+                canvas.renderMode = RenderMode.WorldSpace;
+                canvas.worldCamera = menus.worldCamera;
+                canvas.sortingLayerID = menus.sortingLayerID;
+                canvas.sortingOrder = menus.sortingOrder + 90;
+                root.AddComponent<CanvasScaler>().dynamicPixelsPerUnit = 3f;   // sharp text up close
+                foreach (BaseRaycaster raycaster in menus.GetComponents<BaseRaycaster>())
+                    root.AddComponent(raycaster.GetType());
+                if (root.GetComponent<BaseRaycaster>() == null) root.AddComponent<GraphicRaycaster>();
+                fitHeight = false;   // a fixed height on the grid
+            }
+            else
+            {
+                gridMenu = null;
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.sortingOrder = 500;
+                CanvasScaler scaler = root.AddComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
+                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+                scaler.matchWidthOrHeight = 1f;
+                root.AddComponent<GraphicRaycaster>();
+            }
 
             credits.transform.SetParent(root.transform, false);
             var rt = (RectTransform)credits.transform;
@@ -165,9 +225,15 @@ namespace VirtueCore.Shared
             rt.localScale = Vector3.one;
             rt.localRotation = Quaternion.identity;
 
+            if (gridMenu != null && credits.layer != root.layer)
+                foreach (Transform t in credits.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = root.layer;
+
             CreditsView view = credits.AddComponent<CreditsView>();
             view.canvasRect = (RectTransform)root.transform;
             view.fitHeight = fitHeight;
+            view.gridMenu = gridMenu;
+            view.gridRow = gridRow;
+            if (view.OnGrid) { view.margin = 0f; view.PlaceOnGrid(); }
             view.Build(font, title, resource, logos, tags ?? new string[0]);
             credits.SetActive(wasActive);
         }
@@ -180,28 +246,32 @@ namespace VirtueCore.Shared
 
         private void Build(Font font, string heading1, string resource, List<(string name, Sprite sprite)> logos, string[] tags)
         {
-            bool mobile = Application.isMobilePlatform;
+            bool mobile = Application.isMobilePlatform || OnGrid;   // (VR: the phone's sizes, in any headset)
             int body = mobile ? 24 : 18;
             int heading = Mathf.RoundToInt(body * 1.5f);
             int entry = Mathf.RoundToInt(body * 1.08f);
 
             // Dimmed backdrop: blocks the menus and closes the panel when
             // clicked. A sibling of the panel, not its parent, so clicks on
-            // the panel don't reach it.
-            RectTransform backdrop = Rect("Backdrop", transform);
-            Fill(backdrop, 0f, 0f, 0f, 0f);
-            backdrop.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
-            Button closeOutside = backdrop.gameObject.AddComponent<Button>();
-            closeOutside.transition = Selectable.Transition.None;
-            closeOutside.onClick.AddListener(Close);
+            // the panel don't reach it. (Not in VR, where the panel is its
+            // whole canvas.)
+            if (!OnGrid)
+            {
+                RectTransform backdrop = Rect("Backdrop", transform);
+                Fill(backdrop, 0f, 0f, 0f, 0f);
+                backdrop.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.55f);
+                Button closeOutside = backdrop.gameObject.AddComponent<Button>();
+                closeOutside.transition = Selectable.Transition.None;
+                closeOutside.onClick.AddListener(Close);
+            }
 
             panel = Rect("Panel", transform);
             panel.anchorMin = new Vector2(0.5f, fitHeight ? 0.5f : 0f);
             panel.anchorMax = new Vector2(0.5f, fitHeight ? 0.5f : 1f);
-            panel.offsetMin = new Vector2(0f, fitHeight ? 0f : Margin);
-            panel.offsetMax = new Vector2(0f, fitHeight ? 0f : -Margin);
+            panel.offsetMin = new Vector2(0f, fitHeight ? 0f : margin);
+            panel.offsetMax = new Vector2(0f, fitHeight ? 0f : -margin);
             Image bg = panel.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.05f, 0.06f, 0.09f, 0.97f);
+            bg.color = new Color(0.05f, 0.06f, 0.09f, OnGrid ? 1f : 0.97f);   // on the grid, over the menus: opaque
             panel.gameObject.AddComponent<Outline>().effectColor = new Color(0.4f, 0.55f, 0.75f, 0.45f);
 
             // Top bar: title and Close.
@@ -263,7 +333,7 @@ namespace VirtueCore.Shared
             }
             List<string> lines = Lines(file.text, tags);
             RectTransform halves = null;
-            if (!mobile && lines.Contains("||"))
+            if (!mobile && !OnGrid && lines.Contains("||"))
             {
                 halves = Halves(content);
                 content = Half(halves, column.spacing);
@@ -279,7 +349,7 @@ namespace VirtueCore.Shared
                     firstHeading = true;
                 }
                 else if (at > 0)
-                    Row(content, font, line.Substring(0, at), line.Substring(at + 4), body, body * (mobile ? 13f : 9.5f));
+                    Row(content, font, line.Substring(0, at), line.Substring(at + 4), body, body * (OnGrid ? 8f : mobile ? 13f : 9.5f));
                 else if (line.StartsWith("# "))
                 {
                     if (!firstHeading) Spacer(content, body * 0.6f);
@@ -503,6 +573,7 @@ namespace VirtueCore.Shared
         {
             openCount++;
             lastWidth = -1f;
+            if (OnGrid) PlaceOnGrid();   // where the open menu is now
             if (scroll != null)
             {
                 Canvas.ForceUpdateCanvases();
@@ -524,7 +595,7 @@ namespace VirtueCore.Shared
         {
             // The panel's width follows the screen's (rotation, window size).
             if (canvasRect == null || panel == null) return;
-            float w = Mathf.Min(MaxPanelWidth, canvasRect.rect.width - 2f * Margin);
+            float w = Mathf.Min(MaxPanelWidth, canvasRect.rect.width - 2f * margin);
             if (!Mathf.Approximately(w, lastWidth))
             {
                 lastWidth = w;
@@ -533,7 +604,7 @@ namespace VirtueCore.Shared
             }
             if (fitHeight && scroll != null)
             {
-                float h = Mathf.Min(canvasRect.rect.height - 2f * Margin, scroll.content.rect.height + barHeight);
+                float h = Mathf.Min(canvasRect.rect.height - 2f * margin, scroll.content.rect.height + barHeight);
                 if (Mathf.Abs(h - panel.sizeDelta.y) > 0.5f)
                     panel.sizeDelta = new Vector2(panel.sizeDelta.x, h);
             }

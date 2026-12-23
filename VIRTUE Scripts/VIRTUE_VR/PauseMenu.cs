@@ -66,13 +66,14 @@ public class PauseMenu : MonoBehaviour
 
         ErrorMessage.EnableClickToDismiss(errorText);
 
-        // The controls' text is shared with the other editions (Controls.txt).
-        UnityEngine.UI.Text controlsText = controls.GetComponentInChildren<UnityEngine.UI.Text>(true);
-        string controlsList = VirtueCore.Shared.CreditsView.ControlsText("vr");
-        if (controlsText != null && controlsList != null)
+        // The credits and the controls as in the other editions (Credits.txt,
+        // Controls.txt), on the menus' grid in the settings menu's place.
+        var settingsPanel = mainMenu.transform.Find("Panel") as RectTransform;
+        var rowButton = mainMenu.transform.Find("Reset") as RectTransform;
+        if (settingsPanel != null && rowButton != null)
         {
-            controlsText.supportRichText = true;
-            controlsText.text = controlsList;
+            VirtueCore.Shared.CreditsView.AttachWorld(credits, settingsPanel, rowButton);
+            VirtueCore.Shared.CreditsView.AttachControlsWorld(controls, settingsPanel, rowButton, "vr");
         }
 
         componentMaker = FindAnyObjectByType<ComponentMaker>();

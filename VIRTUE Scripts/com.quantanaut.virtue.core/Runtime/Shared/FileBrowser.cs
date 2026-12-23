@@ -180,17 +180,29 @@ namespace VirtueCore.Shared
         // top (level with the navigation menu's top), growing downward, so
         // its rows line up with the navigation menu's buttons, which stay
         // uncovered and usable, and no part of the submenu shows beside it.
+        // Where a VR panel goes on the menus' grid, in the menus' canvas's
+        // units: the open submenu's left edge, top and width (VR's credits
+        // and controls use it too: CreditsView).
+        internal const float WorldPanelRows = WorldRows + 2f * WorldMargin, WorldPanelMinWidth = WorldWidth;
+
+        internal static void MenuGridSpot(RectTransform from, RectTransform submenu, out float left, out float top, out float width)
+        {
+            Rect r = submenu.rect;
+            Vector3 lowLeft = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMin, r.yMin, 0f)));
+            Vector3 upRight = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMax, r.yMax, 0f)));
+            left = lowLeft.x;
+            top = upRight.y;
+            width = upRight.x - lowLeft.x;
+        }
+
         private static Canvas MakeWorldCanvas(Canvas menus, Source source)
         {
             var from = (RectTransform)menus.transform;
             var styleRect = (RectTransform)source.style.transform;
             float unit = styleRect.rect.height * styleRect.lossyScale.y / Mathf.Max(1e-6f, from.lossyScale.y);
             RectTransform submenu = source.panel != null ? source.panel.rectTransform : styleRect;
-            Rect r = submenu.rect;
-            Vector3 lowLeft = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMin, r.yMin, 0f)));
-            Vector3 upRight = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMax, r.yMax, 0f)));
-            float left = lowLeft.x, top = upRight.y;
-            var size = new Vector2(Mathf.Max(unit * WorldWidth, upRight.x - lowLeft.x), unit * (WorldRows + 2f * WorldMargin));
+            MenuGridSpot(from, submenu, out float left, out float top, out float menuWidth);
+            var size = new Vector2(Mathf.Max(unit * WorldWidth, menuWidth), unit * (WorldRows + 2f * WorldMargin));
 
             var go = new GameObject("File Browser Panel", typeof(RectTransform));
             go.layer = menus.gameObject.layer;
