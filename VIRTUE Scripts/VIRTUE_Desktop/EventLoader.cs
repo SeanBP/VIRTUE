@@ -1348,6 +1348,40 @@ public class EventLoader : MonoBehaviour
         }
     }
 
+#if VIRTUE_DEV
+    // DEV builds: the current event as it is at event time t (the clock's
+    // reading), paused there, for DevProbe dumps ("EventLoader.DevAt=2.5";
+    // "2.5@1": event 1 at 2.5).
+    public void DevAt(string arg)
+    {
+        if (loadingEvent || hitObjects == null || iEvt < 0 || iEvt >= hitObjects.Length) return;
+        string[] parts = arg.Split('@');
+        float t = float.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+        animating = false;
+        looping = false;
+        int next = 0;
+        if (parts.Length > 1)
+        {
+            int want = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+            if (want < 0 || want >= hitObjects.Length) return;
+            if (want != iEvt)
+            {
+                SyncPlayback(iEvt);
+                while (!playback.HideSome(iEvt, ref next, int.MaxValue)) { }
+                particles.HideAll();
+                iEvt = want;
+                next = 0;
+            }
+        }
+        SyncPlayback(iEvt);
+        while (!playback.HideSome(iEvt, ref next, int.MaxValue)) { }
+        playback.Restart(iEvt);
+        playback.Advance(iEvt, t);
+        particles.Animate(iEvt, t);
+        UnityEngine.Debug.Log("DevAt " + arg + " event " + iEvt);
+    }
+#endif
+
     public void StartClearHits()
     {
         if (activeCoroutines == 0 && loadingEvent == false)

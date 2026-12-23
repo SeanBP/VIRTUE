@@ -1,0 +1,134 @@
+{
+ "header": {
+  "version": "4.0.0",
+  "title": "Fixture Events",
+  "units": {"length": "cm", "time": "ns", "energy": "GeV", "angle": "deg"},
+  "scale": 1.5,
+  "color_bar": "Log",
+  "model_file": "Fixtures/Fixture Model.json",
+  "hidden": true,
+  "playback": {"time_before": 2, "time_after": 30, "speed": 1, "show_time": true},
+  "defaults": {
+   "hits": {"size": 12, "color": "#ffcc00"},
+   "tracks": {"B_field": 2, "B_field_direction": [0, 1, 1], "boundary": [300, -400, 400], "segment": 5, "width": 0.8},
+   "particles": {"size": 6},
+   "jets": {"color": [0.2, 0.9, 0.3, 0.4]},
+   "blocks": {"color": [0.3, 0.3, 0.9, 0.6]},
+   "lines": {"thickness": 0.5}
+  },
+  "collections": {
+   "dot": {"size": 8, "color": [1, 0, 0, 1]},
+   "pair": [
+    {"position": [-10, 0, 0], "size": 5},
+    {"position": [10, 0, 0], "size": 7, "color": [0, 1, 0, 1]}
+   ],
+   "pair of pairs": [
+    {"position": [0, -30, 0], "collection": "pair"},
+    {"position": [0, 30, 0], "collection": "pair", "rotation": [0, 0, 90]}
+   ],
+   "bar": [
+    {"start": [0, 0, 0], "end": [0, 50, 0]},
+    {"start": [0, 50, 0], "end": [20, 50, 0], "color": [1, 0.5, 0, 1]}
+   ],
+   "brick": {"size": [10, 20, 30], "rotation": [10, 0, 0]}
+  },
+  "hits": [
+   {"position": [0, 0, -150], "size": 20, "color": [1, 1, 1, 0.3], "name": "Header hit"}
+  ],
+  "lines": [
+   {"start": [-100, -100, -100], "end": [100, -100, -100], "name": "Header line"}
+  ],
+  "particles": [
+   {"time": [-2, 10], "size": 10, "color": [0, 0.5, 1, 1], "path": {"x": "0", "y": "0", "z": "-c*t"}}
+  ]
+ },
+ "events": [
+  {
+   "info_text": "Fixture 0: hits, blocks, clusters, hexahedrons, collections",
+   "energy_scale": [0.1, 100],
+   "hits": [
+    {"position": [100, 0, 0]},
+    {"position": [0, 100, 0], "size": 25, "time": 3, "color": [0.5, 0, 0.5, 0.8], "name": "Timed hit"},
+    {"position": [0, 0, 100], "time": [2, 6], "color": [1, 0, 0, 1]},
+    {"position": ["50*cos(pi*t/10)", "50*sin(pi*t/10)", 20], "size": "8+2*sin(t)", "time": [0, 20],
+     "color": [1, "0.5+0.5*sin(t)", 0, "smoothstep(0, 5, t)"], "name": "Moving hit"},
+    {"position": [-100, 0, 0], "collection": "dot", "time": 1},
+    {"position": [-100, 100, 0], "collection": "pair", "time": 4},
+    {"position": [-100, -100, 50], "collection": "pair of pairs", "rotation": [0, 30, 0], "time": 5},
+    {"position": ["e^2", "ln(10)", "power(2, 3)"], "size": "absolute(-9)", "time": [0, 30]},
+    {"position": ["arcsin(0.5)*10", "arccos(0.5)*10", "arctan(1)*10"], "size": "pi^1.5", "time": [0, 30]}
+   ],
+   "blocks": [
+    {"position": [0, -100, 0], "size": [20, 20, 20]},
+    {"position": [100, -100, 0], "size": [60, 10, 10], "time": 2, "color": [0, 0, 1, 0.5]},
+    {"position": [100, 100, 100], "size": [10, 20, 30], "time": [1, 9], "color": [1, 0, 0, 1], "rotation": [100, 200, 300], "name": "Turned block"},
+    {"position": [-50, -150, 0], "size": ["10+5*t", 10, 10], "rotation": [0, "18*t", 0], "time": [0, 20]},
+    {"position": [50, -150, 0], "collection": "brick", "glow": true, "color": [1, 0.8, 0.2, 1]}
+   ],
+   "clusters": [
+    {"position": [150, 0, 0], "granularity": 10, "length": 100},
+    {"position": [0, 150, 0], "granularity": 20, "length": 200, "time": 10, "color": [0, 1, 0, 0.8]},
+    {"position": [0, 150, 150], "granularity": "5+t", "length": "10*t", "time": [0, 15], "color": [0, 0, 1, 1]}
+   ],
+   "hexahedrons": [
+    {"vertices": [[-10, -10, -10], [10, -10, -10], [10, 10, -10], [-10, 10, -10],
+                  [-12, -12, 10], [12, -12, 10], [12, 12, 10], [-12, 12, 10]],
+     "position": [0, -200, 50], "rotation": [0, 45, 0], "color": [0.9, 0.2, 0.9, 0.7], "name": "Hex"},
+    {"vertices": [[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0], [0, 0, 20], [20, 0, 20], [20, 20, 20], [0, 20, 20]],
+     "position": ["-200+10*t", 0, 0], "rotation": [0, 0, "9*t"], "time": [0, 20], "glow": true, "color": [0.2, 1, 1, 1]}
+   ]
+  },
+  {
+   "info_text": "Fixture 1: tracks, lines, jets",
+   "energy_scale": [1, 50],
+   "tracks": [
+    {"time": [0, 10], "angles": [60, 30], "qOverP": 0.5, "name": "Helix"},
+    {"time": [1, 12], "angles": [120, -60], "qOverP": -1.5, "position": [5, 0, 0], "color": [1, 0, 0, 0.5]},
+    {"time": [0, 8], "angles": [90, 0], "qOverP": 0, "color": [0, 1, 0, 1], "width": "0.5+0.1*t"},
+    {"time": [0, 15], "angles": [45, 90], "qOverP": 2, "B_field": 0.5, "B_field_direction": [0, 0, 1],
+     "boundary": [100, -50, 50], "segment": 1, "color": [1, 1, 0, 1]},
+    {"time": [2, 20], "path": {"x": "30*cos(t)", "y": "30*sin(t)", "z": "3*t"}, "color": [1, 0, 1, 1], "segment": 2, "name": "Path track"},
+    {"time": [0, 10], "params": {"R": 40, "w": 0.4}, "path": {"x": "R*(1-cos(w*t))", "y": "R*sin(w*t)", "z": "0.5*c*t"},
+     "boundary": [60, -100, 100]}
+   ],
+   "lines": [
+    {"start": [0, 0, 0], "end": [50, 50, 50], "color": [1, 1, 1, 1], "name": "Fixed line"},
+    {"start": [-50, 0, 0], "end": [-50, 80, 0], "time": 4, "thickness": 2},
+    {"start": [0, -50, 0], "end": [0, -50, 80], "time": [2, 9], "thickness": "1+0.2*t", "color": [0, 1, 1, 1]},
+    {"start": [0, 0, 0], "end": {"x": "40*cos(t)", "y": "40*sin(t)", "z": "0"}, "time": [0, 12], "name": "Moving line"},
+    {"position": [100, 0, 0], "collection": "bar", "time": 3}
+   ],
+   "jets": [
+    {"length": 100, "R": 28.6478898, "angles": [0, 0]},
+    {"time": 4, "position": [10, 0, 0], "length": 200, "R": 17.1887339, "angles": [89.9543738, 0], "color": [0, 1, 0, 0.8]},
+    {"time": [2, 12], "position": [0, 10, 0], "length": "20*t", "R": "5+t", "angles": [45, "9*t"], "color": [0, 0, 1, 1], "name": "Opening jet"},
+    {"time": 6, "length": 150, "R": 10, "angles": [135, 45], "glow": true, "color": [1, 0.5, 0, 0.6]}
+   ]
+  },
+  {
+   "info_text": "Fixture 2: particles",
+   "energy_scale": [0, 10],
+   "particles": [
+    {"time": [0, 10], "path": {"x": "10*t", "y": "0", "z": "0"}, "color": [1, 0, 0, 1], "name": "Path particle"},
+    {"time": 3, "path": {"x": "0", "y": "5*t", "z": "0"}, "size": 12},
+    {"time": [0, 20], "qOverP": 1, "angles": [70, 20], "position": [0, 0, 0], "B_field": 1, "B_field_direction": [0, 0, 1],
+     "boundary": [80, -60, 60], "color": [0, 1, 0, 1]},
+    {"time": [1, 15], "qOverP": 0, "angles": [30, 200], "color": [0, 0, 1, 1]},
+    {"time": [0, 30], "glow": true, "size": 20, "color": [1, 1, 0.5, 0.9], "path": {"x": "60*cos(0.2*t)", "y": "60*sin(0.2*t)", "z": "0"}},
+    {"time": [0, 30], "glow": true, "size": 15, "color": [0.5, 1, 1, "0.5+0.5*sin(t)"], "path": {"x": "40*cos(0.3*t)", "y": "0", "z": "40*sin(0.3*t)"}},
+    {"time": [0, 25], "collection": "pair", "path": {"x": "4*t", "y": "4*t", "z": "0"}},
+    {"time": [0, 12], "size": "3+t", "path": {"x": "-5*t", "y": "0", "z": "2*t"}, "params": {"k": 2}}
+   ]
+  },
+  {
+   "info_text": "Fixture 3: own playback, loop",
+   "energy_scale": [5, 500],
+   "loop": true,
+   "playback": {"time_before": 1, "time_after": 5, "speed": 2, "show_time": false},
+   "hits": [
+    {"position": [0, 0, 0], "size": 30, "time": 0},
+    {"position": [30, 0, 0], "size": 30, "time": 2, "color": [0, 1, 0, 1]}
+   ]
+  }
+ ]
+}

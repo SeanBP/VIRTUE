@@ -1,0 +1,40 @@
+{
+ "header": {
+  "version": "4.0.0",
+  "title": "Fixture Tour",
+  "model_file": "Fixtures/Fixture Model.json",
+  "event_file": "Fixtures/Fixture Events.json",
+  "units": {"length": "cm"},
+  "camera_editor": true,
+  "hidden": true,
+  "defaults": {
+   "autoplay_seconds": 6,
+   "text": {"title": "Fixture"},
+   "model": {"lines_active": ["Gates"]}
+  }
+ },
+ "scenes": [
+  {
+   "text": {"body": "All parts, first event."},
+   "camera": {"position": [0, 500, -2000], "focus": [0, 0, 0]},
+   "model": {"components": "all"},
+   "event": {"index": 0, "time_before": 1, "speed": 2}
+  },
+  {
+   "text": {"title": "Numbers", "body": "Parts by number; outlines by number."},
+   "camera": {"position": [800, 200, 0], "focus": [0, 0, 500], "projection": "orthographic"},
+   "model": {"components": [0, 1, 2, 6, 19], "lines_active": [0, 2, 19]},
+   "event": {"index": 1}
+  },
+  {
+   "text": {"body": "Parts by group and number mixed; no event."},
+   "camera": {"position": [-600, 300, 600], "focus": [0, 0, 600]},
+   "model": {"components": ["Front rings", "Stars", 10, "Gates"], "lines_active": ["End pieces"]}
+  },
+  {
+   "text": {"body": "Particles, last scene."},
+   "model": {"components": "all"},
+   "event": {"index": 2, "time_after": 12}
+  }
+ ]
+}
