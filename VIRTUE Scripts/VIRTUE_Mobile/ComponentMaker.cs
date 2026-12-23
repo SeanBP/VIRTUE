@@ -172,7 +172,7 @@ public class ComponentMaker : MonoBehaviour
         rt.pivot = cell.pivot;
         rt.sizeDelta = new Vector2(cell.sizeDelta.x * cell.localScale.x / Mathf.Max(1e-6f, rt.localScale.x), rt.sizeDelta.y);
         rt.anchoredPosition = sliderPos;
-        VirtueCore.Shared.EventSpeedRow.FitHandle(explodeSlider);
+        VirtueCore.Shared.EventSpeedRow.FitHandleToCell(explodeSlider, cell);
     }
 
 
@@ -403,6 +403,7 @@ public class ComponentMaker : MonoBehaviour
     public void RestoreTourReturnState()
     {
         if (tourLoadCoroutine != null) { StopCoroutine(tourLoadCoroutine); tourLoadCoroutine = null; }
+        PreparingTour = false;
         if (activateComponentsCoroutine != null) { StopCoroutine(activateComponentsCoroutine); activateComponentsCoroutine = null; }
 
         if (!tourReturnState.HasValue)
@@ -456,8 +457,16 @@ public class ComponentMaker : MonoBehaviour
         return reference;
     }
 
+    // A tour's model: true from LoadTourFile until the model is built and
+    // its fade prepared, so the tour can show the model and its first event
+    // together. TourProgress (0..1) is how far that has got.
+    public bool PreparingTour { get; private set; }
+    public float TourProgress { get; private set; }
+
     public void LoadTourFile(string newFilename)
     {
+        PreparingTour = true;
+        TourProgress = 0f;
         if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
         tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
     }
@@ -518,6 +527,13 @@ public class ComponentMaker : MonoBehaviour
         // If figures are active, toggle them off
         if (figures.activeSelf)
             ToggleFigures();
+
+        // The fade's part lookups are built here, behind the loading bar,
+        // rather than when the first scene starts (slow on phones, and the
+        // event would start first).
+        yield return ComponentFade.BuildCache(detectorParts, cache => componentFadeCache = cache, 8f,
+                                              f => TourProgress = 0.8f + 0.2f * f);
+        PreparingTour = false;
     }
 
     // Fades to a tour scene's components. A newer call (the user skipping
@@ -686,6 +702,8 @@ public class ComponentMaker : MonoBehaviour
     private void OnProgress(AssetLoaderContext assetLoaderContext, float progress, int token)
     {
         if (token != modelLoadToken) return;
+
+        if (PreparingTour) { TourProgress = 0.8f * Mathf.Clamp01(progress); return; }
 
         if (progress < 1f)
         {

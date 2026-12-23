@@ -1,4 +1,4 @@
-?desktop,lite # Moving Around
+?desktop,lite # Fly Mode (Camera Menu)
 ?desktop,lite Mouse :: Look around (menu closed)
 ?desktop,lite W A S D, arrows :: Move forward, left, back and right
 ?desktop,lite Space :: Move up, or jump with gravity on
@@ -8,22 +8,26 @@
 ?desktop,lite W A S D, arrows :: Pan
 ?desktop,lite Shift :: Zoom in
 ?desktop,lite Space :: Zoom out
+?desktop,lite # Circle Camera (Camera Menu)
+?desktop,lite Scroll wheel :: Move in or out
+?desktop,lite Left drag :: Move around and up or down
+?desktop,lite Right drag :: Set the speed and direction
 ?desktop,lite # Gamepad
 ?desktop,lite Left stick :: Move forward, back and sideways
 ?desktop,lite Right stick :: Turn, and move up and down
 ?desktop,lite D-pad up, down :: Tilt the view
 ?desktop,lite ||
-?desktop,lite # Menu and Display
-?desktop,lite Esc, E, M :: Open or close the menu
-?desktop,lite H :: Show or hide the HUD
-?desktop,lite F :: Enter or exit fullscreen
-?desktop V :: Mute or unmute the music
-?desktop,lite # Orbit Mouse (Settings Menu)
+?desktop,lite # Orbit Mode (Camera Menu)
 ?desktop,lite Left or middle drag :: Circle around the pivot
 ?desktop,lite Right drag :: Pan (or Shift + drag)
 ?desktop,lite Scroll wheel :: Zoom toward the pointer
 ?desktop,lite Double-click :: Circle around what was clicked
 ?desktop,lite Middle double-click :: Back to the starting view
+?desktop,lite # Menu and Display
+?desktop,lite Esc, E, M :: Open or close the menu
+?desktop,lite H :: Show or hide the HUD
+?desktop,lite F :: Enter or exit fullscreen
+?desktop,lite V :: Mute or unmute the music
 ?desktop,lite # Tours
 ?desktop,lite Right arrow :: Next scene
 ?desktop,lite Left arrow :: Previous scene

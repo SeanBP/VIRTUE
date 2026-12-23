@@ -78,6 +78,84 @@ namespace VirtueCore.Shared
             Fill((RectTransform)t.transform, 200f, size * 5.2f + 14f + 24f, 0f, 0f);
         }
 
+        // Sliders moved into the panel, above its text (Desktop and Lite's
+        // Move Speed and Sensitivity, from the settings menu): side by side
+        // on one row, each with its caption (its own child Text, as in the
+        // menus: SliderRow) to its left. Each keeps its object, values and
+        // calls, so what it's wired to and its saved setting stay as they were.
+        public static void AddSliders(GameObject panelObject, params Slider[] sliders)
+        {
+            CreditsView view = panelObject != null ? panelObject.GetComponent<CreditsView>() : null;
+            if (view == null || view.scroll == null || view.scroll.content == null) return;
+            RectTransform content = view.scroll.content;
+            if (content.Find("Sliders") != null) return;
+            bool mobile = Application.isMobilePlatform || view.OnGrid;
+            int body = mobile ? 24 : 18;
+
+            RectTransform row = Rect("Sliders", content);
+            row.SetSiblingIndex(content.Find("Logos") != null ? 1 : 0);
+            HorizontalLayoutGroup h = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 44f;
+            h.childControlWidth = h.childControlHeight = true;
+            h.childForceExpandWidth = true;
+            h.childForceExpandHeight = false;
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = SliderRow.Handle + 12f;
+
+            // One caption width for both, so the sliders start level.
+            var captions = new List<Text>();
+            float captionWidth = 0f;
+            foreach (Slider s in sliders)
+            {
+                Text c = SliderRow.CaptionOf(s);
+                captions.Add(c);
+                if (c == null) continue;
+                c.fontSize = body;
+                c.fontStyle = FontStyle.Bold;
+                c.color = Color.white;
+                float w = c.preferredWidth;
+                if (w < 1f) w = c.text.Length * body * 0.6f;   // (not measured while hidden)
+                captionWidth = Mathf.Max(captionWidth, w + 4f);
+            }
+
+            for (int i = 0; i < sliders.Length; i++)
+            {
+                Slider s = sliders[i];
+                if (s == null) continue;
+                RectTransform cell = Rect("Cell", row);
+                LayoutElement le = cell.gameObject.AddComponent<LayoutElement>();
+                le.minWidth = le.preferredWidth = 0f;
+                le.flexibleWidth = 1f;
+                le.preferredHeight = SliderRow.Handle + 12f;
+
+                var rt = (RectTransform)s.transform;
+                rt.SetParent(cell, false);
+                foreach (Transform t in rt.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = cell.gameObject.layer;
+                rt.localScale = Vector3.one;
+                rt.localRotation = Quaternion.identity;
+                rt.anchorMin = new Vector2(0f, 0.5f);
+                rt.anchorMax = new Vector2(1f, 0.5f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.offsetMin = new Vector2(captionWidth + SliderRow.Gap * 2f, 0f);
+                rt.offsetMax = new Vector2(-SliderRow.Gap, 0f);
+                rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, 0f);
+                SliderRow.Fit(s);
+                s.gameObject.SetActive(true);
+
+                Text caption = captions[i];
+                if (caption == null) continue;
+                var c = (RectTransform)caption.transform;
+                c.anchorMin = c.anchorMax = new Vector2(0f, 0.5f);
+                c.pivot = new Vector2(1f, 0.5f);
+                c.localScale = Vector3.one;
+                c.sizeDelta = new Vector2(captionWidth, SliderRow.Handle + 6f);
+                c.anchoredPosition = new Vector2(-SliderRow.Gap * 2f, 0f);
+                caption.alignment = TextAnchor.MiddleLeft;
+                caption.horizontalOverflow = HorizontalWrapMode.Overflow;
+                caption.gameObject.SetActive(true);
+            }
+            Spacer(content, body * 0.4f).SetSiblingIndex(row.GetSiblingIndex() + 1);
+        }
+
         // The controls object, the same way; `edition` is the Controls.txt tag.
         public static void AttachControls(GameObject controls, string edition)
         {
@@ -528,10 +606,11 @@ namespace VirtueCore.Shared
             return half;
         }
 
-        private static void Spacer(RectTransform parent, float height)
+        private static RectTransform Spacer(RectTransform parent, float height)
         {
             RectTransform r = Rect("Space", parent);
             r.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+            return r;
         }
 
         private static void Rule(RectTransform parent)

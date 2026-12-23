@@ -220,9 +220,10 @@ public class PauseMenu : MonoBehaviour
     // their flips, then perspective (PlayerController.CycleView, as Mobile's),
     // and no gravity button (gravity comes with a platformer level:
     // PlayerController.MatchGravityToModel). On the menus' 30-unit rows:
-    //   Radius  ------ | View          | Reset Camera
-    //   Height  ------ | Circle Camera | Disable HUD
-    //   Speed   ------ | Recorder      | Show Name Tags
+    //   View          | Reset Camera
+    //   Circle Camera | Disable HUD
+    //   Recorder      | Show Name Tags
+    //   Fullscreen    | Orbit Mode
     private void ArrangeCameraMenu()
     {
         Transform menu = cameraMenu.transform;
@@ -248,22 +249,23 @@ public class PauseMenu : MonoBehaviour
             if (resetButton != null) resetButton.onClick.AddListener(player.MatchGravityToModel);
         }
 
-        // Three rows of three: the sliders (their captions to their left),
-        // then two 120-wide button columns. The menu widens to fit, one row
-        // shorter, its title above the rows.
-        PlaceModelMenuItem(menu, "Camera View", -188f, 80f, 120f);
-        PlaceModelMenuItem(menu, "Circle Camera", -188f, 50f, 120f);
-        PlaceModelMenuItem(menu, "Recorder", -188f, 20f, 120f);
-        PlaceModelMenuItem(menu, "Reset Position", -68f, 80f, 120f);
-        PlaceModelMenuItem(menu, "Toggle HUD", -68f, 50f, 120f);
-        PlaceModelMenuItem(menu, "Toggle Name Tags", -68f, 20f, 120f);
-        string[] sliders = { "Camera Radius", "Camera Height", "Camera Speed" };
-        for (int i = 0; i < sliders.Length; i++)
-        {
-            Slider s = menu.Find(sliders[i])?.GetComponent<Slider>();
-            VirtueCore.Shared.SliderRow.Place(s, -354f, -254f, 80f - 30f * i, VirtueCore.Shared.SliderRow.CaptionOf(s), -427.5f);
-        }
-        const float width = 435f, height = 125f;
+        AddDisplayButtons(menu);
+
+        // Four rows of two 120-wide button columns, Fullscreen and the
+        // Orbit / Fly Mode switch on the last, the title above the rows.
+        PlaceModelMenuItem(menu, "Camera View", -188f, 110f, 120f);
+        PlaceModelMenuItem(menu, "Circle Camera", -188f, 80f, 120f);
+        PlaceModelMenuItem(menu, "Recorder", -188f, 50f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Fullscreen", -188f, 20f, 120f);
+        PlaceModelMenuItem(menu, "Reset Position", -68f, 110f, 120f);
+        PlaceModelMenuItem(menu, "Toggle HUD", -68f, 80f, 120f);
+        PlaceModelMenuItem(menu, "Toggle Name Tags", -68f, 50f, 120f);
+        PlaceModelMenuItem(menu, "Orbit Mode", -68f, 20f, 120f);
+        // The circling sliders are hidden: Circle Camera is set with the
+        // mouse (CircleMouse), which keeps them for their values and limits.
+        foreach (string name in new[] { "Camera Radius", "Camera Height", "Camera Speed" })
+            if (menu.Find(name) is Transform s) s.gameObject.SetActive(false);
+        const float width = 255.5f, height = 155f;
         if (menu is RectTransform rt)
         {
             rt.anchoredPosition -= new Vector2((width - rt.sizeDelta.x) * (1f - rt.pivot.x), 0f);
@@ -276,8 +278,51 @@ public class PauseMenu : MonoBehaviour
             title.anchorMax = new Vector2(1f, 0f);
             title.pivot = new Vector2(0.5f, 0.5f);
             title.sizeDelta = new Vector2(-15f, 30f);
-            title.anchoredPosition = new Vector2(0f, 110f);
+            title.anchoredPosition = new Vector2(0f, 140f);
             if (title.GetComponent<Text>() is Text titleText) titleText.alignment = TextAnchor.MiddleCenter;
+        }
+    }
+
+    // Fullscreen, moved here from the settings menu, and the Orbit Mode /
+    // Fly Mode switch (OrbitMouse), a copy of the name tags' button, both
+    // made like the camera menu's own buttons.
+    private void AddDisplayButtons(Transform menu)
+    {
+        Transform style = menu.Find("Toggle Name Tags");
+        if (style == null) return;
+        Text styleText = style.GetComponentInChildren<Text>(true);
+        Transform fullscreen = fsText != null ? fsText.GetComponentInParent<Button>(true)?.transform : null;
+        if (fullscreen != null && fullscreen.parent != menu)
+        {
+            fullscreen.SetParent(menu, false);
+            var f = (RectTransform)fullscreen;
+            var s = (RectTransform)style;
+            f.anchorMin = s.anchorMin;
+            f.anchorMax = s.anchorMax;
+            f.pivot = s.pivot;
+            f.localScale = s.localScale;
+            f.sizeDelta = s.sizeDelta;
+            if (styleText != null) { fsText.font = styleText.font; fsText.fontSize = styleText.fontSize; }
+        }
+        if (menu.Find("Orbit Mode") == null)
+        {
+            Button orbit = Instantiate(style.GetComponent<Button>(), menu);
+            orbit.name = "Orbit Mode";
+            orbit.onClick = new Button.ButtonClickedEvent();
+            orbit.onClick.AddListener(OrbitMouse.Toggle);
+            orbit.gameObject.AddComponent<OrbitCaption>().label = orbit.GetComponentInChildren<Text>(true);
+        }
+    }
+
+    // What the switch's next press gives, as the other switches.
+    private class OrbitCaption : MonoBehaviour
+    {
+        public Text label;
+
+        void LateUpdate()
+        {
+            string text = OrbitMouse.On ? "Fly Mode" : "Orbit Mode";
+            if (label != null && label.text != text) label.text = text;
         }
     }
 
@@ -576,7 +621,7 @@ public class PauseMenu : MonoBehaviour
         fsText.text = FullscreenCaption;
     }
 
-    // What the button's next press gives (half a row wide, beside Orbit Mouse).
+    // What the button's next press gives (in the camera menu, beside Orbit Mode).
     private static string FullscreenCaption => Screen.fullScreen ? "Windowed" : "Fullscreen";
 
     // ---- The settings menu with the file controls (FileMenu) ----
@@ -598,7 +643,7 @@ public class PauseMenu : MonoBehaviour
     public void RearrangeSettings(RectTransform topLeft)
     {
         float shift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
-            navigationMenu.GetComponent<RectTransform>(), topLeft);
+            navigationMenu.GetComponent<RectTransform>(), topLeft, false);
         initialMenuPositions[mainMenu] += new Vector3(0f, shift, 0f);
         float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());

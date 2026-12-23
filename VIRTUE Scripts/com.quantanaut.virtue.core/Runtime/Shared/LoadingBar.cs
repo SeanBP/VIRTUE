@@ -3,7 +3,7 @@ using UnityEngine.UI;
 
 namespace VirtueCore.Shared
 {
-    // A loading bar under a caption, in place of "Loading events: 40%
+    // A loading bar under a caption ("Loading files"), in place of "Loading events: 40%
     // complete" messages: made at run time beside a message text (the
     // loaders' errorText), in its font, size and colour, so the scenes stay
     // as they are. Show(label, fraction) fills it to fraction (0..1); a
@@ -34,8 +34,17 @@ namespace VirtueCore.Shared
         // its own canvas layer, drawn last.
         private const int SortingOrder = 30000;
 
+        // A tour loads its model and its event file under one bar: Range
+        // maps what each step shows into its part of the bar (a step whose
+        // length isn't known then holds at its start rather than sliding).
+        private static float rangeFrom = 0f, rangeTo = 1f;
+        public static void Range(float from, float to) { rangeFrom = Mathf.Clamp01(from); rangeTo = Mathf.Clamp01(to); }
+        public static void ClearRange() => Range(0f, 1f);
+        private static bool Ranged => rangeFrom > 0f || rangeTo < 1f;
+
         public void Show(string label, float fraction)
         {
+            if (Ranged) fraction = rangeFrom + Mathf.Clamp01(fraction) * (rangeTo - rangeFrom);
             if (!gameObject.activeSelf)
             {
                 gameObject.SetActive(true);

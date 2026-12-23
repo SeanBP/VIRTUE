@@ -181,6 +181,7 @@ public class TourMaker : MonoBehaviour
         {
             StopCoroutine(activeTourLoadCoroutine);
             activeTourLoadCoroutine = null;
+            EndLoadingBar();
         }
 
         tourLoadToken++;
@@ -241,9 +242,25 @@ public class TourMaker : MonoBehaviour
         if (errorText != null) errorText.text = message;
     }
 
+    // A stopped tour load leaves no bar or bar range behind.
+    private void EndLoadingBar()
+    {
+        LoadingBar.ClearRange();
+        LoadingBar bar = LoadingBar.For(eventLoader.errorText);
+        if (bar != null) bar.Hide();
+    }
+
     private IEnumerator LoadTourCoroutine(int token)
     {
         normalMenu.SetActive(false);
+
+        // The model and the event file load under one "Loading files" bar,
+        // and the model's fade is prepared before the event starts, so the
+        // first scene's model and event appear together.
+        LoadingBar.ClearRange();
+        LoadingBar bar = LoadingBar.For(eventLoader.errorText);
+        bool hasEvents = !string.IsNullOrEmpty(currentTour.header.events_file);
+        float modelShare = hasEvents ? 0.3f : 1f;
 
         // Load model
         if (!string.IsNullOrEmpty(currentTour.header.model_file))
@@ -251,9 +268,14 @@ public class TourMaker : MonoBehaviour
             // Resolved by ComponentMaker like any other model reference, so
             // it can be a plain name or include a subfolder.
             componentMaker.LoadTourFile(currentTour.header.model_file);
-            while (componentMaker.loadingModel)
+            while (componentMaker.loadingModel || componentMaker.PreparingTour)
+            {
+                if (token != tourLoadToken) yield break;
+                if (bar != null) bar.Show("Loading files", modelShare * componentMaker.TourProgress);
                 yield return null;
+            }
         }
+        if (!hasEvents && bar != null) bar.Hide();
 
         // A newer tour selection has since started -- this load was
         // effectively aborted. Bail out before touching the shared UI/state
@@ -268,8 +290,10 @@ public class TourMaker : MonoBehaviour
             string eventsFilePath = currentTour.header.events_file;
             yield return new WaitUntil(() => eventLoader.activeCoroutines == 0);
             yield return new WaitUntil(() => eventLoader.loadingEvent == false);
+            LoadingBar.Range(modelShare, 1f);
             eventLoader.LoadTourFile(eventsFilePath);
             yield return new WaitUntil(() => eventLoader.loadingTour == false);
+            LoadingBar.ClearRange();
 
         }
 

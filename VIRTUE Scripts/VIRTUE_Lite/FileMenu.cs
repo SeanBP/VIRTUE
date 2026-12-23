@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -8,15 +8,15 @@ using VirtueCore.Shared;
 // The file controls, in the settings menu (the tour menu and its button in
 // the navigation menu are no longer used):
 //
-//                        Settings Menu
-//   Tour  Beamline Tour       [ Start Tour ][ Select File ]
-//        Volume  ----o----    [   Manual   ][    Reset    ]
-//    Move Speed  --o------    [  Controls  ][   Credits   ]
-//   Sensitivity  ---o-----    [ Fullscreen ][ Orbit Mouse ]
+//                  Settings Menu
+//   Tour  Beamline Tour        Volume ----o----
+//   [ Start Tour ][ Select File ][   Manual   ]
+//   [   Reset    ][  Controls   ][  Credits   ]
 //
 // The tour in use by name, Start Tour (the scene's, moved here) and Select
-// File; Fullscreen half a row wide beside the Orbit Mouse / Fly Mouse switch
-// (OrbitMouse); the version line moved into the credits' top bar.
+// File; Move Speed and Sensitivity in the controls window (CreditsView.
+// AddSliders); Fullscreen and the Orbit Mode / Fly Mode switch in the camera
+// menu (PauseMenu); the version line in the credits' top bar.
 //
 // Select File is the only way in: one file browser (VirtueCore.Shared.
 // FileBrowser) over every model, event and tour, in the folders Models,
@@ -51,7 +51,6 @@ public class FileMenu : MonoBehaviour
     private FileBrowser.Source browser;
     private string lastFolder;                // the folder of the file picked last
     private RectTransform settings;
-    private Text orbitText;
 
     private IEnumerator Start()
     {
@@ -96,31 +95,64 @@ public class FileMenu : MonoBehaviour
     {
         RectTransform manual = ButtonCalled(settings, "Manual"), reset = ButtonCalled(settings, "Reset");
         RectTransform controls = ButtonCalled(settings, "Controls"), credits = ButtonCalled(settings, "Credits");
-        RectTransform fullscreen = pause.fsText != null ? pause.fsText.GetComponentInParent<Button>(true)?.transform as RectTransform : null;
-        if (manual == null || reset == null || controls == null || credits == null || fullscreen == null) return false;
+        if (manual == null || reset == null || controls == null || credits == null) return false;
         float row = manual.anchoredPosition.y - controls.anchoredPosition.y;
         if (row <= 1f) row = 30f;
-        float top = manual.anchoredPosition.y + row;
+        float bottom = controls.anchoredPosition.y - row;   // the scene's bottom row (Fullscreen's, now in the camera menu)
         Text style = manual.GetComponentInChildren<Text>(true);
+        Slider volume = settings.Find("Audio Slider")?.GetComponent<Slider>();
+        Slider speed = settings.Find("Speed")?.GetComponent<Slider>();
+        Slider sensitivity = settings.Find("Sensitivity")?.GetComponent<Slider>();
+        Text captionStyle = SliderRow.CaptionOf(volume != null ? volume : speed) ?? style;
 
-        // Start Tour (with its calls) and Select File on a new top row.
+        // Start Tour (with its calls) and Select File.
         start.SetParent(settings, false);
-        Cell(start, manual, new Vector2(manual.anchoredPosition.x, top), style);
-        Button select = Copy(manual, "Select File", reset, top, style);
+        Cell(start, manual, manual.anchoredPosition, style);
+        Button select = Copy(manual, "Select File", reset, manual.anchoredPosition.y, style);
         select.onClick.AddListener(OpenBrowser);
 
-        // Fullscreen half as wide, Orbit Mouse beside it.
-        Cell(fullscreen, controls, new Vector2(controls.anchoredPosition.x, fullscreen.anchoredPosition.y), null);
-        Button orbit = Copy(manual, "Orbit Mouse", credits, fullscreen.anchoredPosition.y, style);
-        orbitText = orbit.GetComponentInChildren<Text>(true);
-        orbit.onClick.AddListener(() => { OrbitMouse.Toggle(); ShowOrbit(); });
-        ShowOrbit();
-        Widen(style, new[] { start, manual, controls, fullscreen },
-                     new[] { (RectTransform)select.transform, reset, credits, (RectTransform)orbit.transform });
+        // Three columns as wide as the longest caption, the right column's
+        // right edge and the gap between columns as the scene has them.
+        float width = CellWidth(style, reset.sizeDelta.x);
+        float gap = (reset.anchoredPosition.x - reset.pivot.x * reset.sizeDelta.x)
+                  - (manual.anchoredPosition.x + (1f - manual.pivot.x) * manual.sizeDelta.x);
+        float rightEdge = reset.anchoredPosition.x + (1f - reset.pivot.x) * reset.sizeDelta.x;
+        float Column(int i) => rightEdge - (2 - i) * (width + gap) - width * 0.5f;   // centres, left to right
+        void Put(RectTransform rt, int column, int fromBottom)
+        {
+            rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
+            rt.anchoredPosition = new Vector2(Column(column) + (rt.pivot.x - 0.5f) * width, bottom + fromBottom * row);
+        }
+        Put(start, 0, 1); Put((RectTransform)select.transform, 1, 1); Put(manual, 2, 1);
+        Put(reset, 0, 0); Put(controls, 1, 0); Put(credits, 2, 0);
 
-        // The tour's name, left of the new row, as the sliders' captions.
-        Text captionStyle = SliderRow.CaptionOf(settings.Find("Speed")?.GetComponent<Slider>()) ?? style;
+        // The top row: Volume on the right (its slider 4/5 of a column),
+        // the tour's name in the rest, on one line (a long name shrinks).
+        float top = bottom + 2f * row;
+        // Both captions in the buttons' size, so the name has room.
+        int textSize = style != null ? style.fontSize : captionStyle.fontSize;
+        float left = Column(0) - width * 0.5f, nameRight = rightEdge;
+        if (volume != null)
+        {
+            Text caption = SliderRow.CaptionOf(volume);
+            if (caption != null) caption.fontSize = textSize;
+            float captionWidth = caption == null ? 0f
+                : (caption.preferredWidth >= 1f ? caption.preferredWidth : caption.text.Length * caption.fontSize * 0.6f) * caption.transform.localScale.x + 4f;
+            float sliderLeft = rightEdge - width * 0.8f;
+            nameRight = sliderLeft - SliderRow.Gap - captionWidth;
+            SliderRow.Place(volume, sliderLeft, rightEdge, top, caption, nameRight);
+        }
         lists[2].name = NameText(captionStyle);
+        lists[2].name.fontSize = lists[2].name.resizeTextMaxSize = textSize;
+        lists[2].name.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(textSize * 0.6f));
+        var nameRect = (RectTransform)lists[2].name.transform;
+        nameRect.anchorMin = nameRect.anchorMax = new Vector2(1f, 0f);
+        nameRect.pivot = new Vector2(0f, 0.5f);
+        nameRect.sizeDelta = new Vector2(nameRight - 2f * SliderRow.Gap - left, Mathf.Min(row, lists[2].name.fontSize * 1.3f));
+        nameRect.anchoredPosition = new Vector2(left, top);
+
+        // Move Speed and Sensitivity into the controls window.
+        CreditsView.AddSliders(pause.controls, speed, sensitivity);
 
         // The version line into the credits.
         if (settings.Find("Version") is Transform version)
@@ -137,8 +169,7 @@ public class FileMenu : MonoBehaviour
             Text t = b.GetComponentInChildren<Text>(true);
             if (t != null && t.text != null && t.text.Trim() == "Tour Menu") { pause.RemoveNavButton(b.gameObject); break; }
         }
-        pause.RearrangeSettings((RectTransform)lists[2].name.transform);
-        foreach (Slider s in settings.GetComponentsInChildren<Slider>(true)) SliderRow.Fit(s);
+        pause.RearrangeSettings(nameRect);
         return true;
     }
 
@@ -180,40 +211,19 @@ public class FileMenu : MonoBehaviour
         return b;
     }
 
-    // Both columns as wide as the longest caption either can show, the
-    // right column's right edge and the gap between them as they were (the
-    // menu widens to the left: SettingsMenuLayout).
-    private static readonly string[] Captions =
-        { "Start Tour", "Select File", "Manual", "Reset", "Controls", "Credits", "Fullscreen", "Windowed", "Orbit Mouse", "Fly Mouse" };
+    // The grid's columns: as wide as the longest caption, at least `least`.
+    private static readonly string[] Captions = { "Start Tour", "Select File", "Manual", "Reset", "Controls", "Credits" };
     private const float CaptionPadding = 10f;
 
-    private static void Widen(Text style, RectTransform[] left, RectTransform[] right)
+    private static float CellWidth(Text style, float least)
     {
-        if (style == null) return;
-        RectTransform l = left[1], r = right[1];
-        float width = r.sizeDelta.x;
-        float need = width;
+        float need = least;
+        if (style == null) return need;
         var settings = style.GetGenerationSettings(Vector2.zero);
         foreach (string c in Captions)
             need = Mathf.Max(need, style.cachedTextGeneratorForLayout.GetPreferredWidth(c, settings) / style.pixelsPerUnit
                                    + 2f * CaptionPadding);
-        need = Mathf.Ceil(need);
-        if (need <= width) return;
-        float gap = (r.anchoredPosition.x - r.pivot.x * width) - (l.anchoredPosition.x + (1f - l.pivot.x) * l.sizeDelta.x);
-        float rightEdge = r.anchoredPosition.x + (1f - r.pivot.x) * width;
-        float rightX = rightEdge - (1f - r.pivot.x) * need;
-        float leftX = rightEdge - need - gap - (1f - l.pivot.x) * need;
-        foreach (RectTransform rt in right) rt.sizeDelta = new Vector2(need, rt.sizeDelta.y);
-        foreach (RectTransform rt in right) rt.anchoredPosition = new Vector2(rightX, rt.anchoredPosition.y);
-        foreach (RectTransform rt in left) rt.sizeDelta = new Vector2(need, rt.sizeDelta.y);
-        foreach (RectTransform rt in left) rt.anchoredPosition = new Vector2(leftX, rt.anchoredPosition.y);
-    }
-
-    private void ShowOrbit()
-    {
-        // What the next press gives, as the other switches.
-        string text = OrbitMouse.On ? "Fly Mouse" : "Orbit Mouse";
-        if (orbitText != null && orbitText.text != text) orbitText.text = text;
+        return Mathf.Ceil(need);
     }
 
     private Text NameText(Text style)
@@ -229,7 +239,7 @@ public class FileMenu : MonoBehaviour
         text.supportRichText = true;
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
         text.verticalOverflow = VerticalWrapMode.Truncate;
-        text.resizeTextForBestFit = true;   // a long name shrinks, then takes two lines
+        text.resizeTextForBestFit = true;   // a long name shrinks (the box is one line tall)
         text.resizeTextMaxSize = size;
         text.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(size * 0.6f));
         text.raycastTarget = false;
@@ -247,14 +257,14 @@ public class FileMenu : MonoBehaviour
             if (shown.EndsWith(" (user)")) shown = shown.Substring(0, shown.Length - 7);
             shown = shown.Substring(shown.LastIndexOf('/') + 1);   // the file's own name, not its folders
             if (string.IsNullOrWhiteSpace(shown)) shown = "None";
-            string text = "<b>" + l.caption + "</b>   " + shown;
+            string text = "<b>" + l.caption + "</b>  " + shown;
             if (l.name.text != text) l.name.text = text;
         }
     }
 
     private void Update()
     {
-        if (settings != null && settings.gameObject.activeInHierarchy) { ShowNames(); ShowOrbit(); }
+        if (settings != null && settings.gameObject.activeInHierarchy) ShowNames();
     }
 
     // ---- The browser ----

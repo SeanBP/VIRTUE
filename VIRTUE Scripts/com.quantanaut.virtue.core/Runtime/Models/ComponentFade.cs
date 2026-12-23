@@ -64,8 +64,10 @@ namespace VirtueCore.Models
 
         // Builds the cache for `parts` (spread over frames), storing it with
         // `store` once complete.
+        // `progress`, if given, hears the share done (0..1) at each pause.
         public static IEnumerator BuildCache(List<GameObject> parts, System.Action<Cache> store,
-                                             float frameBudgetMs = DefaultFrameBudgetMs)
+                                             float frameBudgetMs = DefaultFrameBudgetMs,
+                                             System.Action<float> progress = null)
         {
             int count = parts.Count;
             Cache cache = new Cache
@@ -121,6 +123,7 @@ namespace VirtueCore.Models
 
                 if (++done >= MinPartsPerFrame && watch.Elapsed.TotalMilliseconds > frameBudgetMs)
                 {
+                    progress?.Invoke((float)(i + 1) / count);
                     yield return null;
                     watch.Restart();
                     done = 0;

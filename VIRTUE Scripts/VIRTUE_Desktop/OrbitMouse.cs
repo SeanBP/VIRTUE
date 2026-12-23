@@ -2,8 +2,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using VirtueCore.Shared;
 
-// Orbit Mouse: CAD-style mouse controls, switched on in the settings menu
-// (its button beside Fullscreen; Fly Mouse, the usual look-around, is the
+// Orbit Mode: CAD-style mouse controls, switched on in the camera menu
+// (its button beside Fullscreen; Fly Mode, the usual look-around, is the
 // other way). The cursor stays free, menu open or closed, and
 //   left or middle drag      circles the camera around the pivot
 //   right drag, Shift + left or middle drag, Ctrl + middle drag   pans
@@ -37,8 +37,10 @@ public class OrbitMouse : MonoBehaviour
 
     public static bool On { get; private set; }
 
-    // The cursor stays free when the menu closes (PauseMenu.Resume).
-    public static bool KeepsCursorFree => On && instance != null && instance.player != null && !instance.player.GravityOn;
+    // The cursor stays free when the menu closes (PauseMenu.Resume): in
+    // Orbit Mode, and while circling (CircleMouse).
+    public static bool KeepsCursorFree => instance != null && instance.player != null && !instance.player.GravityOn
+                                          && (On || instance.player.Circling);
 
     public static void Toggle()
     {

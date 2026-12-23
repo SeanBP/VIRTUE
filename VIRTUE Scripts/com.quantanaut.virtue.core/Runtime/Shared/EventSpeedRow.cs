@@ -77,6 +77,40 @@ namespace VirtueCore.Shared
             handle.sizeDelta = new Vector2(height, 0f);
         }
 
+        // A larger round handle (Mobile, for fingers) that stays inside the
+        // slider's cell: `fraction` of the cell's height across, the handle's
+        // travel (and the fill's end) inset by its radius at each end, so at
+        // either end it sits flush with the track's ends, never past them.
+        // The slider must be centered on `cell` and as wide as it, as the
+        // grid's sliders are; the handle then never reaches a neighbour.
+        public static void FitHandleToCell(Slider slider, RectTransform cell, float fraction = 0.85f)
+        {
+            if (slider == null || cell == null || !(slider.handleRect is RectTransform handle)) return;
+            var rt = (RectTransform)slider.transform;
+            float scale = Mathf.Max(1e-6f, rt.localScale.y);
+            float d = Mathf.Min(cell.rect.height * cell.localScale.y / scale,
+                                cell.rect.width * cell.localScale.x / Mathf.Max(1e-6f, rt.localScale.x));
+            d *= fraction;
+            handle.localScale = Vector3.one;
+            if (handle.parent is RectTransform area)
+            {
+                bool tall = area.anchorMin.y == 0f && area.anchorMax.y == 1f;
+                float areaHeight = tall ? rt.rect.height + area.sizeDelta.y : area.rect.height;
+                handle.sizeDelta = new Vector2(d, d - areaHeight);
+                area.offsetMin = new Vector2(d * 0.5f, area.offsetMin.y);
+                area.offsetMax = new Vector2(-d * 0.5f, area.offsetMax.y);
+            }
+            if (slider.fillRect != null && slider.fillRect.parent is RectTransform fill)
+            {
+                // from the track's left end; its right end is then always
+                // under the handle (within half a handle of its centre)
+                fill.offsetMin = new Vector2(0f, fill.offsetMin.y);
+                fill.offsetMax = new Vector2(-d * 0.5f, fill.offsetMax.y);
+                slider.fillRect.offsetMin = new Vector2(0f, slider.fillRect.offsetMin.y);
+                slider.fillRect.offsetMax = new Vector2(0f, slider.fillRect.offsetMax.y);
+            }
+        }
+
         // A caption in a cell of the menu's grid: a copy of cellTemplate with
         // its background and click removed, its text coloured like the title.
         public static Text MakeCaption(Button cellTemplate, Graphic titleColour, Vector2 pos, string name)

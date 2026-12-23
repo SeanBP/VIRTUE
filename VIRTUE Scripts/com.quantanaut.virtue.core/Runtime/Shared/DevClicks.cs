@@ -46,6 +46,7 @@ namespace VirtueCore.Shared
             {
                 string name = clicks[next].name;
                 if (name == "!quit") quitAt = Time.realtimeSinceStartup + 1f;
+                else if (name == "!sliders=min" || name == "!sliders=max") SetSliders(name.EndsWith("max"));
                 else if (name.StartsWith("!")) StartCoroutine(Shoot(name.Substring(1)));
                 else Press(name);
                 next++;
@@ -56,6 +57,16 @@ namespace VirtueCore.Shared
                 Application.Quit();
                 quitAt = -1f;
             }
+        }
+
+        // "!sliders=min" / "!sliders=max": every slider's handle to that end,
+        // without notifying (nothing changes but the handles), for checking
+        // the handles' room at the ends.
+        private static void SetSliders(bool max)
+        {
+            foreach (Slider s in FindObjectsByType<Slider>(FindObjectsInactive.Include))
+                s.SetValueWithoutNotify(max ? s.maxValue : s.minValue);
+            Debug.Log("DevClicks: sliders " + (max ? "max" : "min"));
         }
 
         // The screen as shown, at the end of this frame.

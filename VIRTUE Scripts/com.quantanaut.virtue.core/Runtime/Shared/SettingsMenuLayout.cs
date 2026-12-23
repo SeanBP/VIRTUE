@@ -25,7 +25,12 @@ namespace VirtueCore.Shared
         // `topLeft`, if given (Desktop's tour name), takes the left of the
         // grid's top row, and the sliders start a row lower. An inactive
         // "Version" takes no row.
-        public static float Arrange(RectTransform menu, RectTransform matchTo = null, RectTransform topLeft = null)
+        // With placeSliders false, everything stays where it was put (Desktop
+        // and Lite's settings menu, laid out by their FileMenu): the menu is
+        // only made as wide as its controls and `topLeft` (and its margins),
+        // then given its title and height and levelled as below.
+        public static float Arrange(RectTransform menu, RectTransform matchTo = null, RectTransform topLeft = null,
+                                    bool placeSliders = true)
         {
             if (menu == null) return 0f;
 
@@ -42,6 +47,31 @@ namespace VirtueCore.Shared
                 gridLeft = Mathf.Min(gridLeft, child.anchoredPosition.x - child.sizeDelta.x / 2f);
             }
             if (bottom > top) return 0f;   // no grid of buttons: not the menu this expects
+
+            if (!placeSliders)
+            {
+                float left = gridLeft;
+                foreach (Slider s in sliders)
+                {
+                    var rt = (RectTransform)s.transform;
+                    top = Mathf.Max(top, rt.anchoredPosition.y + NavRow / 2f);
+                    left = Mathf.Min(left, rt.anchoredPosition.x - rt.pivot.x * rt.sizeDelta.x);
+                    if (SliderRow.CaptionOf(s) is Text t && t.gameObject.activeSelf)
+                        left = Mathf.Min(left, rt.anchoredPosition.x - rt.pivot.x * rt.sizeDelta.x
+                                               + ((RectTransform)t.transform).anchoredPosition.x - ((RectTransform)t.transform).sizeDelta.x);
+                }
+                if (topLeft != null)
+                {
+                    top = Mathf.Max(top, topLeft.anchoredPosition.y + (1f - topLeft.pivot.y) * topLeft.sizeDelta.y);
+                    left = Mathf.Min(left, topLeft.anchoredPosition.x - topLeft.pivot.x * topLeft.sizeDelta.x);
+                }
+                // Keep the right edge (the controls are anchored to it).
+                float width = Margin - left;
+                float grow = width - menu.sizeDelta.x;
+                menu.sizeDelta = new Vector2(width, menu.sizeDelta.y);
+                menu.anchoredPosition -= new Vector2(grow * (1f - menu.pivot.x) * menu.localScale.x, 0f);
+                sliders.Clear();
+            }
 
             // The sliders, top to bottom as in the scene, left of the grid, one
             // to a row of it from the top row down (as the camera menu's),

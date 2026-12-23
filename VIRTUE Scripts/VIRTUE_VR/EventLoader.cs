@@ -683,7 +683,7 @@ public class EventLoader : MonoBehaviour
         color_bar = "";
         SetHUD(true);
 
-        if (errorText.text.StartsWith("Reading event file") || errorText.text.StartsWith("Loading events"))
+        if (errorText.text.StartsWith("Loading files"))
             errorText.text = "";
 
         // No event file is loaded, so drop the previous file's timing too.
@@ -704,9 +704,9 @@ public class EventLoader : MonoBehaviour
         string filePath = FileListing.FullPath(path, filename);
         EventDataWrapper eventDataWrapper = null;
         int generation = eventGeneration;
-        if (errorText.text.StartsWith("Loading events") || errorText.text == "Reading event file") errorText.text = "";
+        if (errorText.text.StartsWith("Loading files")) errorText.text = "";
         LoadingBar bar = LoadingBar.For(errorText);
-        bar?.Show("Reading event file", -1f);
+        bar?.Show("Loading files", -1f);
         yield return null;
         // Read here and parsed on another thread, so a large file doesn't
         // stall the app; the bar moves meanwhile.
@@ -754,7 +754,7 @@ public class EventLoader : MonoBehaviour
 
         if (VersionCheck.IsCompatible(headerVersion, targetVersion, compatibleVersions))
         {
-            bar?.Show("Loading events", 0f);
+            bar?.Show("Loading files", 0f);
             ParseHeader(eventDataWrapper, chaseCompanion);
 
             // A file with no events (an empty "events" list, or none at all)
@@ -831,14 +831,14 @@ public class EventLoader : MonoBehaviour
                     int at = i;
                     Exception problem = null;
                     yield return particles.AddEventGradually(i, eventDataWrapper.events[i], EventGeometry.MakeMaterial,
-                        f => bar?.Show("Loading events", (at + f) / Math.Max(1, numEvents)), ex => problem = ex);
+                        f => bar?.Show("Loading files", (at + f) / Math.Max(1, numEvents)), ex => problem = ex);
                     if (problem != null) { eventOk = false; ReportEventLoadError(problem, i); }
                 }
                 yield return null;
 
                 if (!eventOk) break;
 
-                bar?.Show("Loading events", (float)(i + 1) / numEvents);
+                bar?.Show("Loading files", (float)(i + 1) / numEvents);
             }
         }
         else

@@ -133,7 +133,7 @@ public class FileMenu : MonoBehaviour
             rt.pivot = resetRect.pivot;
             rt.sizeDelta = new Vector2(MenuGrid.Cell * resetRect.localScale.x / Mathf.Max(1e-6f, rt.localScale.x), rt.sizeDelta.y);
             rt.anchoredPosition = new Vector2(MenuGrid.Right, MenuGrid.RowY(Rows - 1));
-            EventSpeedRow.FitHandle(volume);
+            EventSpeedRow.FitHandleToCell(volume, resetRect);
         }
 
         lists[2].name = NameRow(lists[2].caption, 2);

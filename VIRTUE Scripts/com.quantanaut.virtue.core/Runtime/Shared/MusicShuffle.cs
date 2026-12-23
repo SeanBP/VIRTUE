@@ -11,8 +11,8 @@ namespace VirtueCore.Shared
     // The order is a shuffle bag: every track plays once before any repeats,
     // and a fresh bag never starts with the track that just ended. The bag is
     // saved, so a new launch carries on with tracks not yet heard instead of
-    // starting over. Editions without a Resources/Music folder (Lite) are
-    // left alone.
+    // starting over. Editions without a Resources/Music folder are left
+    // alone. (Lite has three tracks, to keep its download small.)
     //
     // It also swaps the old music credit for the current one and centres the
     // "Volume" label over its slider, both at runtime so the scenes stay as
@@ -70,10 +70,21 @@ namespace VirtueCore.Shared
             AudioClip[] clips = Resources.LoadAll<AudioClip>(ResourceFolder);
             if (clips == null || clips.Length == 0) return;
 
-            // Each VIRTUE scene has a single AudioSource: the music.
+            // Each VIRTUE scene has a single AudioSource: the music. Lite's
+            // scene has none (nor a listener), so one is made here.
             AudioSource[] sources = Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include);
-            if (sources.Length == 0) return;
-            AudioSource source = sources[0];
+            AudioSource source;
+            if (sources.Length > 0) source = sources[0];
+            else
+            {
+                var go = new GameObject("Music");
+                source = go.AddComponent<AudioSource>();
+                source.playOnAwake = false;
+                source.spatialBlend = 0f;
+                source.volume = 0.05f;   // the settings menu's default (its slider runs 0 to 0.1)
+            }
+            if (Object.FindAnyObjectByType<AudioListener>(FindObjectsInactive.Exclude) == null)
+                source.gameObject.AddComponent<AudioListener>();
             if (source.GetComponent<MusicShuffle>() != null) return;
 
             MusicShuffle player = source.gameObject.AddComponent<MusicShuffle>();

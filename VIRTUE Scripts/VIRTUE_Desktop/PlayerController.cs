@@ -723,6 +723,12 @@ public class PlayerController : MonoBehaviour
         height = newValue;
     }
 
+    // Moves the circling camera this far around its circle (CircleMouse).
+    public void TurnCircle(float radians)
+    {
+        currentAngle = Mathf.Repeat(currentAngle + radians, 2f * Mathf.PI);
+    }
+
     public void Speed(float newValue)
     {
         omega = newValue;
@@ -782,6 +788,8 @@ public class PlayerController : MonoBehaviour
     // Free to move (perspective, not circling, in a fixed view or a tour's
     // camera move): when Orbit Mouse can take the camera.
     public bool FreeView => viewNum == 0 && !isMoving && controller != null && controller.enabled;
+    // Circling (Circle Camera): when CircleMouse takes the mouse.
+    public bool Circling => viewNum == 4 && !isMoving;
     public bool GravityOn => applyGravity;
 
     // After the player is put back at the start (ResetPosition), including

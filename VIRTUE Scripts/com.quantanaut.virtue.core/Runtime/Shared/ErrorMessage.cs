@@ -5,8 +5,8 @@ namespace VirtueCore.Shared
     // Lets the user clear the shared on-screen error/status text (the single
     // Text every loader, the tour maker and the pause menu write to).
     //
-    // Progress messages ("Loading model: 40%", "Reading event file",
-    // "Loading events: ...") are not dismissible: they clear themselves when
+    // Progress messages ("Loading model: 40%", "Loading files: ...")
+    // are not dismissible: they clear themselves when
     // the load finishes, and treating them as dismissible would make Escape
     // swallow the menu toggle for the whole duration of every load.
     public static class ErrorMessage
