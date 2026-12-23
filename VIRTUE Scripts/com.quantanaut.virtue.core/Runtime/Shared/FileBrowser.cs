@@ -166,7 +166,8 @@ namespace VirtueCore.Shared
         // ---- VR's panel ----
         // The window on the menus' own grid: their rows are one button apart
         // (the gap between buttons is in the button's sprite), with a sixth
-        // of a row around them. As wide as the event and model menus.
+        // of a row around them. As wide as the menu it opens from (at least
+        // WorldWidth rows).
         private const float WorldWidth = 9f, WorldRows = 12f, WorldMargin = 1f / 6f;   // in rows
         private const float WorldTextPixels = 20f;   // the text's pixels per unit, so it's sharp up close
 
@@ -175,17 +176,21 @@ namespace VirtueCore.Shared
 
         // A panel the size of the window, beside the menu's own canvas, with
         // the same scale, facing the same way and taking the same pointers.
-        // It takes the open submenu's place: from that menu's left edge and
-        // the menus' lower edge, growing upward, so its rows line up with the
-        // navigation menu's buttons, which stay uncovered and usable.
+        // It takes the open submenu's place: its left and right edges and its
+        // top (level with the navigation menu's top), growing downward, so
+        // its rows line up with the navigation menu's buttons, which stay
+        // uncovered and usable, and no part of the submenu shows beside it.
         private static Canvas MakeWorldCanvas(Canvas menus, Source source)
         {
             var from = (RectTransform)menus.transform;
             var styleRect = (RectTransform)source.style.transform;
             float unit = styleRect.rect.height * styleRect.lossyScale.y / Mathf.Max(1e-6f, from.lossyScale.y);
-            var size = new Vector2(unit * WorldWidth, unit * (WorldRows + 2f * WorldMargin));
             RectTransform submenu = source.panel != null ? source.panel.rectTransform : styleRect;
-            float left = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(submenu.rect.xMin, 0f, 0f))).x;
+            Rect r = submenu.rect;
+            Vector3 lowLeft = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMin, r.yMin, 0f)));
+            Vector3 upRight = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMax, r.yMax, 0f)));
+            float left = lowLeft.x, top = upRight.y;
+            var size = new Vector2(Mathf.Max(unit * WorldWidth, upRight.x - lowLeft.x), unit * (WorldRows + 2f * WorldMargin));
 
             var go = new GameObject("File Browser Panel", typeof(RectTransform));
             go.layer = menus.gameObject.layer;
@@ -194,7 +199,7 @@ namespace VirtueCore.Shared
             rt.localRotation = from.localRotation;
             rt.localScale = from.localScale;
             rt.sizeDelta = size;
-            Vector3 centre = from.TransformPoint(new Vector3(left + size.x * 0.5f, from.rect.yMin + size.y * 0.5f, 0f));
+            Vector3 centre = from.TransformPoint(new Vector3(left + size.x * 0.5f, top - size.y * 0.5f, 0f));
             rt.position = centre - from.forward * 0.001f;   // just in front of the menus
             var canvas = go.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
