@@ -13,10 +13,19 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Layout() => SceneFiles.TreeLayout = true;
 
+    // Again each time the scene reloads (Settings > Reset reloads it, and
+    // the File menu goes with the old scene).
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
     {
+        Add();
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) => Add();
+    }
+
+    private static void Add()
+    {
         if (FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include) == null) return;
+        if (FindAnyObjectByType<FileMenu>(FindObjectsInactive.Include) != null) return;
         new GameObject("FileMenu").AddComponent<FileMenu>();
     }
 

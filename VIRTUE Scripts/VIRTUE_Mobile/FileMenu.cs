@@ -22,11 +22,20 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 {
     private const int Rows = 4;   // as the model and event menus
 
+    // Again each time the scene reloads (Settings > Reset reloads it, and
+    // the File menu goes with the old scene).
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
     {
+        Add();
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) => Add();
+    }
+
+    private static void Add()
+    {
         TourMaker tours = FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include);
         if (tours == null || tours.tourDropdown == null) return;
+        if (FindAnyObjectByType<FileMenu>(FindObjectsInactive.Include) != null) return;
         new GameObject("FileMenu").AddComponent<FileMenu>();
     }
 
