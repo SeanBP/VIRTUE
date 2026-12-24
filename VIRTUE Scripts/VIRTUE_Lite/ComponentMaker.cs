@@ -660,6 +660,10 @@ public class ComponentMaker : MonoBehaviour
     // The model dropdown is switched to the loaded file. If the reference
     // doesn't match any available model, the previous model is cleared and
     // the model is left empty (dropdown blank) instead of loading anything.
+    // Whether LoadModelFile would find the file (listed or hidden).
+    public bool HasModelFile(string name) =>
+        FileSelection.FindIndex(fileNames, name) >= 0 || FileSelection.FindIndex(hiddenFileNames, name) >= 0;
+
     public void LoadModelFile(string newFilename)
     {
         int index = FileSelection.FindIndex(fileNames, newFilename);

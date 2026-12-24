@@ -12,7 +12,7 @@ using VirtueCore.Shared;
 
 namespace VirtueCore.Editor
 {
-    // For a Desktop or Lite standalone build, locks some StreamingAssets
+    // For a Desktop standalone build, locks some StreamingAssets
     // files (see VirtueCore.Shared.LockedFiles):
     // - before the build, packs them, encrypted, into
     //   Assets/Resources/VirtueLocked/<pack>.bytes, so the build carries them
@@ -107,7 +107,8 @@ namespace VirtueCore.Editor
         private static Lock[] LocksFor(string streaming) =>
             Directory.Exists(Path.Combine(streaming, "Models")) ? Locks : TreeLocks;
 
-        private static readonly string[] Products = { "VIRTUE Desktop", "VIRTUE Lite" };
+        // (Lite ships without the platformer and the SSC: nothing to lock)
+        private static readonly string[] Products = { "VIRTUE Desktop" };
 
         private const string PackFolder = "Assets/Resources/" + LockedFiles.ResourceFolder;
 

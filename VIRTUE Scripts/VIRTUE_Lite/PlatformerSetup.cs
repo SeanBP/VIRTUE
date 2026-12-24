@@ -69,12 +69,14 @@ public static class PlatformerSetup
             start = () =>
             {
                 if (tourMaker != null && tourMaker.TourActive) return;
-                // In a build the platformer's files are locked. The code opens
-                // them in memory only (MemoryFiles): nothing is written until
-                // the passphrase its finish_text gives is typed, which writes
-                // them, with the SSC, to the user's data folder.
+                // Where the platformer's files are locked in the build, the
+                // code opens them in memory only (MemoryFiles): nothing is
+                // written until the passphrase its finish_text gives is typed.
                 if (LockedFiles.TryLoad(PlatformerGame.CodePhrase, out _))
                     RefreshLists(componentMaker, eventLoader, tourMaker);
+                // An edition without them (Lite) plays a copy in the data
+                // folder, and otherwise does nothing.
+                if (!componentMaker.HasModelFile(ModelFile)) return;
                 if (eventLoader != null) eventLoader.LoadEventFileQuiet(EventFile);
                 componentMaker.LoadModelFile(ModelFile);
                 // Gravity goes on (below), so the platforms are solid, as
