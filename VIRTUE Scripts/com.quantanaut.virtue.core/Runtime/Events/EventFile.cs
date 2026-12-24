@@ -88,7 +88,7 @@ namespace VirtueCore.Events
             string Lap() { double now = clock.Elapsed.TotalSeconds, d = now - lap; lap = now; return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " s"; }
 #endif
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
-                throw new FormatException("not an event file (no JSON object)");
+                throw new FormatException("not a scene file (no JSON object)");
 #if VIRTUE_DEV
             string parse = Lap();
 #endif

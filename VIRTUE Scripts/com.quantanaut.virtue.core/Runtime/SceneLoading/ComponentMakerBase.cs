@@ -966,7 +966,7 @@ namespace VirtueCore.SceneLoading
             }
             catch (Exception ex)
             {
-                errorText.text = "Error loading model file: " + ex.Message;
+                errorText.text = "Error loading scene file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
 

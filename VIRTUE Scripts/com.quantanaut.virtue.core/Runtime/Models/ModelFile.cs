@@ -18,7 +18,7 @@ namespace VirtueCore.Models
         public static ComponentListWrapper FromJson(string json, string path = null)
         {
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
-                throw new FormatException("not a model file (no JSON object)");
+                throw new FormatException("not a scene file (no JSON object)");
             if (SceneFormat.IsScene(root))
             {
 #if VIRTUE_DEV

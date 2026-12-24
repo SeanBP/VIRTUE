@@ -293,7 +293,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
             try { BuildJsonModel(File.ReadAllText(path), path, chaseCompanion: true); }
             catch (Exception ex)
             {
-                errorText.text = "Error loading model file: " + ex.Message;
+                errorText.text = "Error loading scene file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
             loadingModel = false;

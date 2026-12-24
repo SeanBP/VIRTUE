@@ -903,8 +903,8 @@ namespace VirtueCore.SceneLoading
             catch (Exception ex)
             {
                 bar?.Hide();
-                errorText.text = "Error reading event file: " + ex.Message;
-                UnityEngine.Debug.LogError("Error reading event file: " + ex.Message);
+                errorText.text = "Error reading scene file: " + ex.Message;
+                UnityEngine.Debug.LogError("Error reading scene file: " + ex.Message);
                 // Finish the load as "nothing loaded" -- leaving loadingEvent set
                 // here used to leave anything waiting for the load (starting or
                 // leaving a tour, the next file) waiting forever.

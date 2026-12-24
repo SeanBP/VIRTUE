@@ -199,7 +199,7 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
                 case "Tours": lastFolder = ""; tours.AddPickedFile(path); break;
                 default:
                     if (models.errorText != null)
-                        models.errorText.text = "Not a VIRTUE model, event or tour file";
+                        models.errorText.text = "Not a VIRTUE scene or tour file";
                     break;
             }
         });
