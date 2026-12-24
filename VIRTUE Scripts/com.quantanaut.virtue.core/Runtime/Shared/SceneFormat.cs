@@ -784,12 +784,16 @@ namespace VirtueCore.Shared
         // include's position, rotation and scale, labeled "alias/label" for
         // tours ("alias/" when unlabeled) and numbered "alias/<object>".
         public static Dictionary<string, object> ToOldModel(Dictionary<string, object> root, string path, IncludeReader read) =>
-            ToOldModel(root, path, read, new List<string>());
+            ToOldModel(root, path, read, new List<string>(), 0.0);
 
-        private static Dictionary<string, object> ToOldModel(Dictionary<string, object> root, string path, IncludeReader read, List<string> chainOfFiles)
+        // topScale: the opened file's header scale (Unity units per metre),
+        // 0 for the opened file itself.
+        private static Dictionary<string, object> ToOldModel(Dictionary<string, object> root, string path, IncludeReader read, List<string> chainOfFiles,
+                                                             double topScale)
         {
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the file has no \"header\"");
+            if (chainOfFiles.Count == 0) topScale = HeaderScale(header);
             Dictionary<string, object> old = ToOldModelOwn(root, header, out bool moving);
             var oldHeader = (Dictionary<string, object>)old["header"];
             // Moving objects (its own or its includes') are the event menu's:
@@ -807,7 +811,7 @@ namespace VirtueCore.Shared
             }
             if (read == null || path == null) throw new FormatException("header.include: this build can't read included files yet");
             var components = (List<object>)old["components"];
-            double rad = AngleRad(header), metres = MetresPer(header);
+            double rad = AngleRad(header), unity = UnityPerUnit(header, chainOfFiles.Count == 0, topScale);
             var aliases = new HashSet<string>(StringComparer.Ordinal);
             for (int n = 0; n < includes.Count; n++)
             {
@@ -830,7 +834,7 @@ namespace VirtueCore.Shared
                     throw new FormatException(where + ": \"" + file + "\" isn't a scene file");
                 var chain2 = new List<string>(chainOfFiles) { path };
                 Dictionary<string, object> incOld;
-                try { incOld = ToOldModel(incRoot, full, read, chain2); }
+                try { incOld = ToOldModel(incRoot, full, read, chain2, topScale); }
                 catch (FormatException e) { throw new FormatException("\"" + file + "\": " + e.Message, e); }
                 if (incOld["header"] is Dictionary<string, object> ih && ih.ContainsKey(Moving)) moving = true;
                 var incHeader = (Dictionary<string, object>)incRoot["header"];
@@ -841,7 +845,12 @@ namespace VirtueCore.Shared
                     if (!(sv is double sd) || !(sd > 0) || double.IsInfinity(sd)) throw new FormatException(where + ": \"scale\" must be a number above 0");
                     s = sd;
                 }
-                s *= MetresPer(incHeader) / metres;
+                // (an included file with no units is in Unity units: the same
+                // size in any scene, whatever its unit and scale; files with
+                // units keep their unit ratio, as before)
+                if (!HasUnits(incHeader)) s /= unity;
+                else if (chainOfFiles.Count > 0 && !HasUnits(header)) s *= MetresPer(incHeader) * topScale;
+                else s *= MetresPer(incHeader) / MetresPer(header);
                 double[] off = inc.TryGetValue("position", out object pv) ? Numbers(pv, 3) : new double[3];
                 double[] turnE = inc.TryGetValue("rotation", out object rv) ? Numbers(rv, 3) : new double[3];
                 if (off == null || turnE == null) throw new FormatException(where + ": \"position\" and \"rotation\" must be three numbers");
@@ -880,6 +889,19 @@ namespace VirtueCore.Shared
             double m = EventHeaderMath.LengthUnitToScale(unit);
             return m > 0 ? m : 1.0;
         }
+
+        // Whether a file declares units (header "units" at all).
+        private static bool HasUnits(Dictionary<string, object> header) => header.ContainsKey("units");
+
+        // The header's scale (Unity units per metre), 1 if it gives none.
+        private static double HeaderScale(Dictionary<string, object> header) =>
+            header.TryGetValue("scale", out object v) && v is double d && d > 0 && !double.IsInfinity(d) ? d : 1.0;
+
+        // Unity units per one of a file's length units, as the loader builds
+        // the opened file (its unit times its header scale). An included file
+        // is at the opened file's scale; one with no units is in Unity units.
+        private static double UnityPerUnit(Dictionary<string, object> header, bool opened, double topScale) =>
+            !opened && !HasUnits(header) ? 1.0 : MetresPer(header) * topScale;
 
         // An included part in the includer's frame: scaled, turned and moved
         // (as a collection instance places its members), in the includer's
@@ -1689,7 +1711,10 @@ namespace VirtueCore.Shared
                 bool placed = inc.ContainsKey("position") || inc.ContainsKey("rotation") ||
                               (inc.TryGetValue("scale", out object sv) && !(sv is double sd && sd == 1.0));
                 var own = (Dictionary<string, object>)incRoot["header"];
-                if (placed || MetresPer(own) != MetresPer(header) || TimeNs(own) != TimeNs(header))
+                // (a file with no units is in Unity units, which only a file in
+                // metres at scale 1, or with no units, matches)
+                bool unitless = !HasUnits(own) && (HasUnits(header) || HeaderScale(header) != 1.0);
+                if (placed || unitless || MetresPer(own) != MetresPer(header) || TimeNs(own) != TimeNs(header))
                     throw new FormatException(where + ": \"" + file + "\" has moving objects, which can't yet be moved, turned, " +
                                               "rescaled or given other units by an include");
                 foreach (var kv in incHeader)
