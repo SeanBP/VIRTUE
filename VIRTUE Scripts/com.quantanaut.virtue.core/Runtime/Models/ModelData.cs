@@ -51,6 +51,10 @@ namespace VirtueCore.Models
         // Optional label a tour can use to show or outline every part that
         // carries it, instead of listing the parts by number. Never shown.
         public string group = "";
+        // A part brought in by an include: "alias/<object>" (its object's
+        // position in the included file; nested includes "a/b/<object>"),
+        // what a tour's "alias/12" names. Empty for the file's own parts.
+        public string include_ref = "";
         // This entry's position in the file's "components" list, from 0 --
         // what a tour's numbers refer to. Set by ModelFile.FromJson. The
         // members of a collection a component names all share its position.
@@ -117,12 +121,34 @@ namespace VirtueCore.Models
                 if (c == null) continue;
                 if (c.listPosition >= 0 && c.listPosition < byListPosition.Length)
                     (byListPosition[c.listPosition] ??= new System.Collections.Generic.List<int>()).Add(part);
+                if (!string.IsNullOrEmpty(c.include_ref))
+                {
+                    if (!byRef.TryGetValue(c.include_ref, out var refs))
+                        byRef[c.include_ref] = refs = new System.Collections.Generic.List<int>();
+                    refs.Add(part);
+                }
                 string label = c.group == null ? "" : c.group.Trim();
                 if (label.Length == 0) continue;
                 if (!byGroup.TryGetValue(label, out var parts))
                     byGroup[label] = parts = new System.Collections.Generic.List<int>();
                 parts.Add(part);
             }
+        }
+
+        // Included parts by "alias/<object>" (see Components.include_ref).
+        private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>> byRef =
+            new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>>(System.StringComparer.OrdinalIgnoreCase);
+
+        // "alias/*" (any depth of alias): every part an include brings. Their
+        // labels all start with the alias path and a "/".
+        private void AddPrefix(string prefix, System.Collections.Generic.HashSet<int> into)
+        {
+            foreach (var kv in byGroup)
+                if (kv.Key.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase))
+                    into.UnionWith(kv.Value);
+            foreach (var kv in byRef)
+                if (kv.Key.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase))
+                    into.UnionWith(kv.Value);
         }
 
         // Adds the parts that numbers and groups name to `into`. Labels that
@@ -153,6 +179,14 @@ namespace VirtueCore.Models
                 if (label.Length == 0) continue;
                 if (lookup != null && lookup.byGroup.TryGetValue(label, out var parts))
                     into.UnionWith(parts);
+                else if (lookup != null && lookup.byRef.TryGetValue(label, out var refs))
+                    into.UnionWith(refs);
+                else if (lookup != null && label.Length > 2 && label.EndsWith("/*") && !label.EndsWith("//*"))
+                {
+                    int before = into.Count;
+                    lookup.AddPrefix(label.Substring(0, label.Length - 1), into);
+                    if (into.Count == before) unknownGroups?.Add(label);
+                }
                 // "all" (when no group has that name): every part.
                 else if (label.Equals("all", System.StringComparison.OrdinalIgnoreCase))
                 {

@@ -76,6 +76,37 @@ namespace VirtueCore.Editor
             },
         };
 
+        // The same locks for a project whose StreamingAssets is the 4.0.0
+        // one-tree layout (no Models folder; see SceneFiles).
+        private static readonly Lock[] TreeLocks =
+        {
+            new Lock
+            {
+                pack = "a", passphrase = PlatformerGame.CodePhrase, message = "",
+                paths = new[]
+                {
+                    new[] { "Platformer/Platformer Model.vscene.json", "Platformer/Platformer Model.vscene.json" },
+                    new[] { "Platformer/Platformer Events.vscene.json", "Platformer/Platformer Events.vscene.json" }
+                }
+            },
+            new Lock
+            {
+                pack = "b", passphrase = "desertron",
+                message = "The Superconducting Super Collider is unlocked",
+                paths = new[]
+                {
+                    new[] { "Particle Physics/SSC", "Particle Physics/SSC" },
+                    new[] { "Platformer/Platformer Model.vscene.json", "Platformer/Platformer Model.vscene.json" },
+                    new[] { "Platformer/Platformer Events.vscene.json", "Platformer/Platformer Events.vscene.json" },
+                    new[] { "SOURCES SSC.txt", "SOURCES SSC.txt" }
+                },
+                extras = new[] { new[] { "Platformer/README.txt", PlatformerReadme.TreeText } }
+            },
+        };
+
+        private static Lock[] LocksFor(string streaming) =>
+            Directory.Exists(Path.Combine(streaming, "Models")) ? Locks : TreeLocks;
+
         private static readonly string[] Products = { "VIRTUE Desktop", "VIRTUE Lite" };
 
         private const string PackFolder = "Assets/Resources/" + LockedFiles.ResourceFolder;
@@ -102,7 +133,7 @@ namespace VirtueCore.Editor
         public static void MakePacks(string streaming)
         {
             Directory.CreateDirectory(PackFolder);
-            foreach (Lock l in Locks)
+            foreach (Lock l in LocksFor(streaming))
             {
                 var files = new List<KeyValuePair<string, byte[]>>();
                 foreach (string[] p in l.paths)
@@ -176,7 +207,10 @@ namespace VirtueCore.Editor
             foreach (string was in new[] { "Models/SSC", "Events/SSC" })
                 if (Directory.Exists(Path.Combine(streaming, was))) Directory.Delete(Path.Combine(streaming, was), true);
 
-            foreach (Lock l in Locks)
+            // (by the project's layout: the built folder may still hold a
+            // Models folder from a build before the one-tree layout)
+            string project = Path.Combine(Application.dataPath, "StreamingAssets");
+            foreach (Lock l in LocksFor(Directory.Exists(project) ? project : streaming))
             {
                 foreach (string[] p in l.paths)
                 {
@@ -184,6 +218,13 @@ namespace VirtueCore.Editor
                     if (File.Exists(full)) File.Delete(full);
                     else if (Directory.Exists(full)) Directory.Delete(full, true);
                     if (File.Exists(full + ".meta")) File.Delete(full + ".meta");
+                    // A folder the locked files leave empty goes too (an
+                    // empty "Platformer" folder would give it away).
+                    for (string dir = Path.GetDirectoryName(full);
+                         dir != null && dir.Length > streaming.TrimEnd('/', '\\').Length && Directory.Exists(dir)
+                         && !Directory.EnumerateFileSystemEntries(dir).Any();
+                         dir = Path.GetDirectoryName(dir))
+                        Directory.Delete(dir);
                 }
                 foreach (string[] s in l.sections)
                 {

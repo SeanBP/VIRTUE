@@ -25,7 +25,8 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private string filename = "BNL/ePIC.json";
+    private const string DefaultModel = "Particle Physics/BNL/EIC/ePIC Model.vscene.json";
+    private string filename = DefaultModel;
     private string lastFilename = null;
     private StreamReader source;
     private string fileContents;
@@ -67,6 +68,8 @@ public class ComponentMaker : MonoBehaviour
     public string FinishText { get; private set; } = "";
     // The current model's header.event_file (its fireworks, for a level).
     public string EventFile { get; private set; } = "";
+    // The model file selected (its list name: relative, or a full path).
+    public string CurrentFile => filename;
     // After a model is built or cleared.
     public event Action ModelChanged;
     public GameObject ActiveModel => activeModel;
@@ -143,14 +146,18 @@ public class ComponentMaker : MonoBehaviour
         if (RestoreSavedModel())
             return;
 
-        int initialIndex = FileSelection.FindIndex(fileNames, "BNL/ePIC.json");
+        // (a model an events file includes is hidden from the list: picking
+        // the events file brings it)
+        int initialIndex = FileSelection.FindIndex(fileNames, DefaultModel);
+        int hiddenIndex = initialIndex < 0 ? FileSelection.FindIndex(hiddenFileNames, DefaultModel) : -1;
         if (initialIndex != -1)
-        {
             filename = fileNames[initialIndex];
-        }
+        else if (hiddenIndex != -1)
+            filename = hiddenFileNames[hiddenIndex];
         else
         {
-            filename = fileNames[0];
+            ClearModel();
+            return;
         }
         // Shown without notifying the dropdown, which would build the model a
         // second time.
@@ -687,10 +694,23 @@ public class ComponentMaker : MonoBehaviour
             FileSelection.ShowSelection(fileDropdown, index);
     }
 
+    // The one-tree layout (SceneFiles): every scene file, from the top of
+    // StreamingAssets and of the data folder.
     private static string ModelsFolder
     {
-        get { return Path.Combine(UnityEngine.Application.streamingAssetsPath, "Models"); }
+        get { return UnityEngine.Application.streamingAssetsPath; }
     }
+
+    // The full path of list entry `index` (null for a model placed in the
+    // scene rather than read from a file).
+    public string FullPathOf(int index)
+    {
+        if (index < 0 || index >= fileNames.Count || objectIndexes.Contains(index)) return null;
+        return FileListing.FullPath(ModelsFolder, fileNames[index]);
+    }
+
+    private static bool Listed(string file) =>
+        SceneFiles.IsScenePath(file) || string.Equals(Path.GetExtension(file), ".fbx", StringComparison.OrdinalIgnoreCase);
 
     // The list entry a file reference points to -- a bare name, a path
     // relative to Models (files can be in subfolders), or an absolute path
@@ -858,7 +878,7 @@ public class ComponentMaker : MonoBehaviour
                 fileContents = MemoryFiles.ReadAllText(filePath);
 
                 ComponentListWrapper componentListWrapper =
-                    ModelFile.FromJson(fileContents);
+                    ModelFile.FromJson(fileContents, filePath);
 
                 string version = componentListWrapper.header.version;
 
@@ -1029,13 +1049,10 @@ public class ComponentMaker : MonoBehaviour
 
     void LoadFilesIntoDropdown()
     {
-        // Path to the "Models" subfolder in StreamingAssets
-        string path = Path.Combine(UnityEngine.Application.streamingAssetsPath, "Models");
-
-        // Check if the "Models" folder exists
+        string path = ModelsFolder;
         if (!Directory.Exists(path))
         {
-            errorText.text = "Models folder not found in StreamingAssets.";
+            errorText.text = "StreamingAssets not found.";
             return;
         }
 
@@ -1067,8 +1084,7 @@ public class ComponentMaker : MonoBehaviour
         // to Models ("LHC/ATLAS.json"; top-level files keep plain names),
         // then those in the user's data folder's Models, by full path (see
         // UserDataFolder).
-        foreach (UserDataFolder.Entry entry in UserDataFolder.List(path, "Models",
-            file => acceptedExtensions.Contains(Path.GetExtension(file).ToLower())))
+        foreach (UserDataFolder.Entry entry in UserDataFolder.List(path, "", Listed))
         {
             if (entry.Hidden)
             {

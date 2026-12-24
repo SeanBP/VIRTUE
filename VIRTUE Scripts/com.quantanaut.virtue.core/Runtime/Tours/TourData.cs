@@ -146,12 +146,29 @@ namespace VirtueCore.Tours
         // Reads a tour: JsonUtility for everything it can, then MiniJson for
         // each scene's "components" / "lines_active", whose entries may be
         // numbers or group labels (or a single label instead of a list).
-        public static TourFile FromJson(string json)
+        // path: the tour's own path, so a 4.0.0 tour (*.vtour.json) can find
+        // the file it includes.
+        public static TourFile FromJson(string json, string path = null)
         {
             // FileFormat checks the version and renames the scene sections
             // ("model", "event", "camera") to the fields below.
             if (!(VirtueCore.Shared.MiniJson.Parse(json) is Dictionary<string, object> root))
                 throw new System.FormatException("not a tour file (no JSON object)");
+            if (VirtueCore.Shared.SceneFormat.IsTour(root))
+                root = FromTour(root, path);
+#if VIRTUE_DEV
+            // DEV: play the converted (4.0.0) copy of this tour, read through
+            // the translation, with the old header's files.
+            string converted = VirtueCore.Shared.DevSceneFiles.TourFor(root);
+            if (converted != null && root.TryGetValue("header", out object hv) && hv is Dictionary<string, object> oldHeader &&
+                VirtueCore.Shared.MiniJson.Parse(System.IO.File.ReadAllText(converted)) is Dictionary<string, object> newRoot)
+            {
+                string ef = oldHeader.TryGetValue("event_file", out object e) ? e as string : null;
+                string events = VirtueCore.Shared.DevSceneFiles.ConvertedEvents(ef);
+                root = VirtueCore.Shared.SceneFormat.ToOldTour(newRoot, oldHeader, events != null ? System.IO.File.ReadAllText(events) : null);
+                UnityEngine.Debug.Log("[LoadLog] tour: " + converted);
+            }
+#endif
             VirtueCore.Shared.FileFormat.NormalizeTour(root);
             TourFile tour = UnityEngine.JsonUtility.FromJson<TourFile>(VirtueCore.Shared.MiniJson.Serialize(root));
             if (tour?.scenes == null) return tour;
@@ -177,6 +194,35 @@ namespace VirtueCore.Tours
                 }
             }
             return tour;
+        }
+
+        // A 4.0.0 tour in the layout below. Its include is an events file (whose
+        // own include is the model) or a model; both are named by full path.
+        private static Dictionary<string, object> FromTour(Dictionary<string, object> root, string path)
+        {
+            if (path == null) throw new System.FormatException("a 4.0.0 tour needs its own path to find what it includes");
+            var header = root.TryGetValue("header", out object hv) ? hv as Dictionary<string, object> : null;
+            if (header == null || !(header.TryGetValue("include", out object iv) && iv is List<object> inc) || inc.Count == 0 ||
+                !(inc[0] is Dictionary<string, object> first) || !(first.TryGetValue("file", out object fv) && fv is string file))
+                throw new System.FormatException("header: a tour includes the file it shows (\"include\": [{\"file\": ..., \"as\": ...}])");
+            if (inc.Count > 1) throw new System.FormatException("header: a tour includes one file");
+            string included = VirtueCore.Shared.SceneFiles.Resolve(path, file);
+            string text = VirtueCore.Shared.MemoryFiles.ReadAllText(included);
+            var files = new Dictionary<string, object> { { "version", "4.0.0" } };
+            List<string> names = null;
+            string alias;
+            if (VirtueCore.Shared.SceneFormat.TopLevelKeys(text).Contains("events"))
+            {
+                names = VirtueCore.Shared.SceneFormat.ScanEventNames(text, out alias, out string modelFile);
+                files["event_file"] = included;
+                if (modelFile != null) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
+            }
+            else
+            {
+                files["model_file"] = included;
+                alias = first.TryGetValue("as", out object av) ? av as string : null;
+            }
+            return VirtueCore.Shared.SceneFormat.ToOldTour(root, files, names, alias);
         }
 
         private static void ReadPartRefs(Dictionary<string, object> model, string key, List<int> numbers, List<string> groups)

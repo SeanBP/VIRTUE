@@ -59,6 +59,8 @@ namespace VirtueCore.Shared
             public Graphic panel;                // the menu's panel (window look)
             public Graphic titleColour;          // the menu's title (window text colour)
             public string userTag = "user";      // shown on the user's files
+            // Optional: entry index -> its type, shown in italics ("scene", "tour").
+            public Func<int, string> kind;
             // Optional: entry index -> its path in the browser ("CERN/LHC/ATLAS"),
             // in place of the dropdown's label (Mobile's labels drop the lab).
             public Func<int, string> path;
@@ -632,6 +634,21 @@ namespace VirtueCore.Shared
             Button b = NewRow(text, null, selectedRow);
             var label = (RectTransform)b.GetComponentInChildren<Text>().transform;
             int index = it.index;
+            // The file's type ("scene", "tour"), in italics at the right end
+            // (before the user tag, if any).
+            string kind = source.kind != null ? source.kind(index) : null;
+            if (!string.IsNullOrEmpty(kind))
+            {
+                float before = it.user ? row * 2f + gap * 2f + (source.removeUser != null ? row * 2.8f : 0f) : gap * 2f;
+                Text k = NewText("Kind", b.transform, kind, Mathf.Round(fontSize * 0.8f),
+                                 new Color(rowInk.r, rowInk.g, rowInk.b, 0.55f), TextAnchor.MiddleRight);
+                k.fontStyle = FontStyle.Italic;
+                var kr = (RectTransform)k.transform;
+                kr.anchorMin = new Vector2(1f, 0f); kr.anchorMax = new Vector2(1f, 1f); kr.pivot = new Vector2(1f, 0.5f);
+                kr.sizeDelta = new Vector2(row * 2.2f, 0f);
+                kr.anchoredPosition = new Vector2(-before, 0f);
+                label.offsetMax = new Vector2(-(row * 2.2f + before), label.offsetMax.y);
+            }
             if (it.user)
             {
                 // Remove (Mobile's added files), at the row's right end.
@@ -657,7 +674,7 @@ namespace VirtueCore.Shared
                 t.anchorMin = new Vector2(1f, 0f); t.anchorMax = new Vector2(1f, 1f); t.pivot = new Vector2(1f, 0.5f);
                 t.sizeDelta = new Vector2(row * 2f, 0f);
                 t.anchoredPosition = new Vector2(-right, 0f);
-                label.offsetMax = new Vector2(-(row * 2f + right), label.offsetMax.y);
+                label.offsetMax = new Vector2(Mathf.Min(label.offsetMax.x, -(row * 2f + right)), label.offsetMax.y);
             }
             b.onClick.AddListener(() => Pick(index));
         }

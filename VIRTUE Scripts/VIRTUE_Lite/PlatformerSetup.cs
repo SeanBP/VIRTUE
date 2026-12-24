@@ -11,8 +11,9 @@ using VirtueCore.Shared;
 // Lite only.
 public static class PlatformerSetup
 {
-    private const string ModelFile = "Platformer.json";
-    private const string EventFile = "Platformer Events.json";
+    // (the one-tree layout: in the data folder's Platformer folder once unlocked)
+    private const string ModelFile = "Platformer/Platformer Model.vscene.json";
+    private const string EventFile = "Platformer/Platformer Events.vscene.json";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Register()
@@ -51,8 +52,17 @@ public static class PlatformerSetup
             modelRoot = () => componentMaker.ActiveModel,
             tokens = () => componentMaker.Tokens,
             finishText = () => componentMaker.FinishText,
-            // The level's own event file (header.event_file), whichever level it is.
-            playFirework = i => { if (eventLoader != null) eventLoader.PlayEventOnce(componentMaker.EventFile, i); },
+            // The level's own event file (header.event_file); a 4.0.0 level
+            // names none, so the level that came with VIRTUE plays its own.
+            playFirework = i =>
+            {
+                if (eventLoader == null) return;
+                string fireworks = componentMaker.EventFile;
+                if (string.IsNullOrEmpty(fireworks) && (componentMaker.CurrentFile ?? "").Replace('\\', '/')
+                        .EndsWith(ModelFile, System.StringComparison.OrdinalIgnoreCase))
+                    fireworks = EventFile;
+                if (!string.IsNullOrEmpty(fireworks)) eventLoader.PlayEventOnce(fireworks, i);
+            },
             codeBlocked = () => (tourMaker != null && tourMaker.TourActive) || RecordingHooks.Rendering,
             tokenTexture = Resources.Load<Texture2D>("PlatformerToken"),
             hudAnchor = hudAnchor,

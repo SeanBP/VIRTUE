@@ -134,6 +134,14 @@ namespace VirtueCore.Events
             if (end < start)
                 throw new FormatException(label + ": its time ends before it starts");
 
+            // Keyframes ({"keys": [[t, x, y, z], ...]}, see Keyframes)
+            if (Keyframes.Is(pathValue))
+            {
+                Keyframes k = Keyframes.FromJson(pathValue, 3, label + ", position");
+                var kc = new Core(new[] { k.Channel(0) }, new[] { k.Channel(1) }, new[] { k.Channel(2) });
+                return new EventPath(start, end, new[] { start }, kc, 0, 0, 0);
+            }
+
             Dictionary<string, double> constants = Constants(obj, c, label);
 
             List<object> pieces = pathValue is List<object> list ? list : new List<object> { pathValue };
@@ -251,6 +259,12 @@ namespace VirtueCore.Events
             Dictionary<string, double> constants = Constants(obj, c, label);
             for (int k = 0; k < list.Count && k < 4; k++)
             {
+                // a keyframed channel ({"keys": [[t, v], ...]}): its end values hold outside its keys
+                if (Keyframes.Is(list[k]))
+                {
+                    channels[k] = Keyframes.FromJson(list[k], 1, label + ", color " + "rgba"[k]).Channel(0);
+                    continue;
+                }
                 if (!(list[k] is string text)) continue;
                 try { channels[k] = PathExpression.Compile(text, constants); }
                 catch (FormatException ex) { throw new FormatException(label + ", color " + "rgba"[k] + ": " + ex.Message); }

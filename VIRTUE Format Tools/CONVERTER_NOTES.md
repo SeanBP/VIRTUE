@@ -14,6 +14,12 @@ what it leaves open, and how each old construct maps exactly.
 - An include may carry `position`, `rotation` (the object convention) and a uniform `scale`.
   These compose down the chain. The same file included twice is read once and drawn once per include.
 - Old event defaults units (mm, ns, GeV, deg) are written explicitly.
+- Tour references: `/` separates aliases (`"LHC tour/CMS/CMS: Pixel Detector"`). A slash in a
+  label or name is written `//` there (`"LHC tour/mini_open/TT2//TT10"` is group "TT2/TT10");
+  references are read left to right, so `//` is always a literal slash. Labels and names keep
+  their slashes in scene files; they can't start or end with one (a load error).
+- `"alias/*"` is everything the alias brings, its own includes too. `"alias/12"` is the
+  included file's object 12 (its position in `objects`).
 
 ## Formulas
 - Rewritten token by token: `^` -> `**`, `pi` -> `PI`, `e` -> `E`, `c` -> `C`,
@@ -56,7 +62,8 @@ fields whose defaults differ are written onto that kind's objects.
   hd() = min(C*(t-time[0]), smax); hp() = ux*bx+uy*by+uz*bz;
   h{x,y,z}() = x0 + hp()*hd()*bx + sin(k*hd())/k*(ux-hp()*bx) + (1-cos(k*hd()))/k*(b x u)_x.
   Straight: x0+ux*hd().
-- A helix track's boundary sets smax to the end of the last piece the old loop drew.
+- A helix track's boundary sets smax to the end of the last piece the old loop drew
+  (its pieces: `segment` long, else 0.05 time units, the old default segment time).
   A path track's boundary replaces t with min(t, tcut), where tcut is the last sample inside.
   Track times stay as written.
 - A helix particle's boundary ends its time at the exit time the old ClipToBoundary found.
@@ -64,9 +71,14 @@ fields whose defaults differ are written onto that kind's objects.
   A moving line uses its ends' formulas in t.
 
 ## Trails (new loader)
-Pieces: without `segment`, (t1-t0)/200 in time. With `segment`, the time step is
-segment / v, where v is the mean speed over the sampled intervals that move
-(256 samples). The cap is 20000 pieces. Zero-length pieces are skipped.
+Pieces: without `segment`, 200 pieces over the time the curve moves (from its
+first sampled move to where it stops for good, e.g. at a boundary cut; its
+whole time if it never stops). With `segment`, the time step is segment / v,
+where v is the mean speed over the sampled intervals that move (256 samples).
+The cap is 20000 pieces over the moving time. Zero-length pieces are skipped,
+and nothing is sampled after the curve stops.
+(First written as "(t1-t0)/200": a track with time [0, 1000] that stops at the
+detector edge after a few ns then got two pieces while moving.)
 
 ## Events
 - info_text -> text.body. energy_scale -> color_bar.range.
@@ -95,6 +107,20 @@ segment / v, where v is the mean speed over the sampled intervals that move
 - **Dropping:** a field equal to what the object would get without it is removed.
 - **Check:** every object is resolved under the new rules before and after the last three passes, and the file is only written if all of them match.
 - **Output:** compact JSON, one object per line.
+
+## Untrusted files (loader hardening, to do)
+Every scene and tour file is untrusted input. Formulas are already safe: PathExpression is
+VIRTUE's own parser with a fixed function list, never a script engine. Still to do, each
+with a hostile fixture that must fail with a message (no hang, no crash):
+- Includes resolve to full paths inside their own place (StreamingAssets or the data
+  folder); `..` past the root, drive letters, UNC paths and links outside are rejected
+  before anything is opened.
+- Caps: total objects after collections and includes, formula length after function
+  inlining (a function calling itself twice per level), include count, keys per object,
+  `sides`, file size, JSON nesting depth (MiniJson recursion).
+- Numbers: NaN/Infinity and absurd sizes rejected or clamped at load.
+- Names, labels and tour text shown without rich-text tags (TextMeshPro `<size>`, `<link>`...).
+- Writes (camera editor, Mobile Add File) only inside the data folder.
 
 ## Intended differences (to list in reports)
 - Helix tracks end at their end time. The old loop could draw up to one more piece past it.

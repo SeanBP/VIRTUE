@@ -119,7 +119,7 @@ namespace VirtueCore.Shared
                 bool changes = false;
                 foreach (object x in list)
                 {
-                    if (x is string && formulas) changes = true;
+                    if ((x is string || VirtueCore.Events.Keyframes.Is(x)) && formulas) changes = true;
                     else if (!(x is double))
                         throw new FormatException(where + (formulas ? ": \"color\" values must be numbers or formulas of t"
                                                                     : ": \"color\" values must be numbers (models don't change: formulas of t are for event objects)"));
@@ -213,6 +213,7 @@ namespace VirtueCore.Shared
         {
             Dictionary<string, object> header = Header(root);
             RequireVersion(header);
+            root.Remove(SceneFormat.Translated);
             HadFormulas = false;
             Reject(header, "header", "length_unit", "time_unit", "energy_unit", "tracker_settings",
                 "time_before", "time_after", "speed", "show_time", "experiment");
@@ -522,15 +523,19 @@ namespace VirtueCore.Shared
                     if (kv.Value is Dictionary<string, object> d)
                         NoShapeOrType(d, "header.defaults.groups." + kv.Key, true);
 
+            // (a scene file, read by SceneFormat: its objects come resolved,
+            // each with the list position of the top-level object it is from)
+            bool translated = root.Remove(SceneFormat.Translated);
             if (!(root.TryGetValue("components", out object cv) && cv is List<object> components)) return;
             // A component naming a collection becomes its members, in its
             // place; each keeps the component's list position (list_position,
             // what tours number parts by), so later numbers don't shift.
             var built = new List<object>(components.Count);
-            for (int i = 0; i < components.Count; i++)
+            for (int n = 0; n < components.Count; n++)
             {
-                if (!(components[i] is Dictionary<string, object> c0)) { built.Add(components[i]); continue; }
-                string where = "component " + i;
+                if (!(components[n] is Dictionary<string, object> c0)) { built.Add(components[n]); continue; }
+                int i = translated && c0.TryGetValue("list_position", out object lp) && lp is double top ? (int)top : n;
+                string where = translated ? "object " + i : "component " + i;
                 Reject(c0, where, "color_rgba", "euler_angles_deg", "index", "shape");
 
                 var parts = new List<Dictionary<string, object>>();
@@ -555,6 +560,7 @@ namespace VirtueCore.Shared
                     parts.AddRange(Expand(c0, collections, where, rad, 0));
                 }
                 else parts.Add(c0);
+                if (translated) c0.Remove("list_position");
 
                 foreach (Dictionary<string, object> c in parts)
                 {

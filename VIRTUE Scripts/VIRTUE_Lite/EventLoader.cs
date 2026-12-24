@@ -118,7 +118,7 @@ public class EventLoader : MonoBehaviour
     private Vector3 bFieldDirection = Vector3.forward;
     private float[] trackerGeometry;
 
-    public string filename = "BNL/ePIC Events.json";
+    public string filename = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
     private string lastFilename = null;
     private string targetVersion = VirtueCore.Shared.FileFormat.Version;
     // Only format FileFormat.Version is read: no older versions.
@@ -302,14 +302,12 @@ public class EventLoader : MonoBehaviour
         if (RestoreSavedEvent())
             return;
 
+        // (the list holds every scene file, models too: no other file is
+        // opened in the default's place)
         int initialIndex = FileSelection.FindIndex(fileNames, filename);
         if (initialIndex != -1)
         {
             filename = fileNames[initialIndex];
-        }
-        else if (fileNames.Count > 0)
-        {
-            filename = fileNames[0];
         }
         else
         {
@@ -752,9 +750,11 @@ public class EventLoader : MonoBehaviour
             FileSelection.ShowSelection(fileDropdown, index);
     }
 
+    // The one-tree layout (SceneFiles): every scene file, from the top of
+    // StreamingAssets and of the data folder.
     private static string EventsFolder
     {
-        get { return Path.Combine(UnityEngine.Application.streamingAssetsPath, "Events"); }
+        get { return UnityEngine.Application.streamingAssetsPath; }
     }
 
     // The list entry a file reference points to -- a bare name, a path
@@ -822,7 +822,7 @@ public class EventLoader : MonoBehaviour
             // From disk, or from memory for a locked file that's open but not
             // written out (MemoryFiles, the platformer's level).
             string text = MemoryFiles.ReadAllText(filePath);
-            return (text, EventFile.FromJson(text));
+            return (text, EventFile.FromJson(text, filePath));
         });
         while (!reading.IsCompleted)
         {
@@ -1389,20 +1389,19 @@ public class EventLoader : MonoBehaviour
     void LoadFilesIntoDropdown()
     {
 
-        string path = Path.Combine(UnityEngine.Application.streamingAssetsPath, "Events");
+        string path = EventsFolder;
 
         if (!Directory.Exists(path))
         {
-            errorText.text = "Events folder not found in StreamingAssets.";
+            errorText.text = "StreamingAssets not found.";
             return;
         }
 
-        // All .json files in Events and its subfolders, as paths relative to
-        // Events ("LHC/run1.json"; top-level files keep plain names), then
-        // those in the user's data folder's Events, by full path (see
-        // UserDataFolder).
-        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "Events",
-            file => string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase));
+        // Every scene file in the tree, as paths relative to StreamingAssets
+        // ("Particle Physics/CERN/LHC/CMS Events.vscene.json"), then those in
+        // the user's data folder, by full path (see UserDataFolder). Which
+        // ones have events is only known on opening them (FileMenu).
+        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "", SceneFiles.IsScenePath);
 
         // Clear existing options and populate new ones
         fileDropdown.ClearOptions();

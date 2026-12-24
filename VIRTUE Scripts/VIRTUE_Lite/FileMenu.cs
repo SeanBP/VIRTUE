@@ -31,6 +31,11 @@ using VirtueCore.Shared;
 // scene's Start), so the scene isn't edited.
 public class FileMenu : MonoBehaviour
 {
+    // Lite uses the 4.0.0 one-tree layout (SceneFiles): scene files and
+    // tours together, by subject, in StreamingAssets and the data folder.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Layout() => SceneFiles.TreeLayout = true;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
     {
@@ -82,9 +87,11 @@ public class FileMenu : MonoBehaviour
             count = () => entries.Count,
             path = Path,
             isUser = i => From(i, (s, j) => s.isUser != null && s.isUser(j)),
-            isSelected = i => From(i, (s, j) => s.dropdown != null && s.dropdown.value == j),
+            isSelected = IsSelected,
+            kind = i => i >= 0 && i < entries.Count ? (entries[i].list == lists[2] ? "tour" : "scene") : null,
             pick = Pick,
         };
+        this.models = models;
 
         if (!BuildSettings(pause, start)) yield break;
         ShowNames();
@@ -268,11 +275,16 @@ public class FileMenu : MonoBehaviour
     }
 
     // ---- The browser ----
+    // Each file once: the scene files (the model list holds them all; the
+    // event list holds the same ones) and the tours.
+    private ComponentMaker models;
+
     private void OpenBrowser()
     {
         entries.Clear();
         foreach (FileList l in lists)
         {
+            if (l == lists[1]) continue;   // (the same files as the model list)
             int n = l.source.dropdown != null ? l.source.dropdown.options.Count : 0;
             for (int i = 0; i < n; i++) entries.Add((l, i));
         }
@@ -282,18 +294,41 @@ public class FileMenu : MonoBehaviour
     private T From<T>(int i, System.Func<FileBrowser.Source, int, T> ask) =>
         i >= 0 && i < entries.Count ? ask(entries[i].list.source, entries[i].index) : default;
 
-    // "Events/Particle Physics/CERN/LHC/CMS Events"
+    // "Particle Physics/CERN/LHC/CMS Events"
     private string Path(int i)
     {
         if (i < 0 || i >= entries.Count) return "";
         var (l, j) = entries[i];
         string p = l.source.path != null ? l.source.path(j) : null;
         if (string.IsNullOrEmpty(p)) p = l.source.dropdown.options[j].text ?? "";
-        return l.folder + "/" + p;
+        return p;
     }
 
-    // As from the list's own browser: the selected file again reloads it
-    // (models and events); another is selected, and models and events load.
+    // The event list's entry for the same file as model list entry j (by
+    // its label), or -1.
+    private int EventIndexOf(int j)
+    {
+        TMP_Dropdown m = lists[0].source.dropdown, e = lists[1].source.dropdown;
+        if (m == null || e == null || j < 0 || j >= m.options.Count) return -1;
+        string label = m.options[j].text;
+        for (int k = 0; k < e.options.Count; k++)
+            if (e.options[k].text == label) return k;
+        return -1;
+    }
+
+    private bool IsSelected(int i)
+    {
+        if (i < 0 || i >= entries.Count) return false;
+        var (l, j) = entries[i];
+        if (l.source.dropdown != null && l.source.dropdown.value == j) return true;
+        if (l != lists[0]) return false;
+        int k = EventIndexOf(j);
+        return k >= 0 && lists[1].source.dropdown.value == k;
+    }
+
+    // As from the list's own browser: the selected file again reloads it;
+    // another is selected, and it loads. A scene file with events goes to
+    // the event list (which loads its model too), any other to the model list.
     private void Pick(int i)
     {
         if (i < 0 || i >= entries.Count) return;
@@ -301,6 +336,12 @@ public class FileMenu : MonoBehaviour
         string p = Path(i);
         int slash = p.LastIndexOf('/');
         lastFolder = slash > 0 ? p.Substring(0, slash) : "";
+        if (l == lists[0] && models != null)
+        {
+            string full = models.FullPathOf(j);
+            int k = full != null && SceneFiles.HasEvents(full) ? EventIndexOf(j) : -1;
+            if (k >= 0) { l = lists[1]; j = k; }
+        }
         TMP_Dropdown d = l.source.dropdown;
         if (d.value == j) l.source.reselected?.Invoke(j);
         else d.value = j;
@@ -317,10 +358,11 @@ public class FileMenu : MonoBehaviour
         string folder = spec.Substring(0, bar), name = spec.Substring(bar + 1);
         OpenBrowser();
         FileBrowser.TryClose();
+        // ("Tours" for a tour; any other folder: a scene file)
         for (int i = 0; i < entries.Count; i++)
         {
             string p = Path(i);
-            if (p.StartsWith(folder + "/") && p.Substring(p.LastIndexOf('/') + 1) == name) { Pick(i); return; }
+            if ((entries[i].list == lists[2]) == (folder == "Tours") && p.Substring(p.LastIndexOf('/') + 1) == name) { Pick(i); return; }
         }
         Debug.LogWarning("FileMenu: no " + spec);
     }

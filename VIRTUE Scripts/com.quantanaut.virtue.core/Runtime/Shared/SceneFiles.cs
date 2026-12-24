@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace VirtueCore.Shared
+{
+    // The 4.0.0 one-tree layout: scene files (*.vscene.json) and tours
+    // (*.vtour.json) organised by subject in one tree, in two places -- the
+    // app's own (StreamingAssets, "app:/") and the user's data folder
+    // (UserDataFolder, "user:/").
+    //
+    // An include is a path relative to the including file's folder, in that
+    // file's own place: "RHIC.vscene.json", "../EIC/EIC.vscene.json",
+    // "/Particle Physics/CERN/LHC/LHC.vscene.json" (from the root of its own
+    // place), or in a named place: "app:/...", "user:/...". ".." stops at the
+    // root. A data-folder file looks for an include in the data folder first,
+    // then at the same path in the app; an app file looks only in the app.
+    //
+    // Files are untrusted (anyone can share one), so an include can't leave
+    // its place: drive letters, "\\server" and "//server" paths, NUL, links
+    // (reparse points) and anything that isn't a .vscene.json are refused.
+    public static class SceneFiles
+    {
+        public const string SceneExtension = ".vscene.json";
+        public const string TourExtension = ".vtour.json";
+
+        // Set by an edition that uses the one-tree layout (Lite), before its
+        // lists are made; the others keep Models / Events / Tours.
+        public static bool TreeLayout;
+
+        // Read once on the main thread (files are parsed on others, where
+        // PlayerPrefs can't be read), and again when the data folder changes.
+        private static string appRoot, userRoot;
+
+        public static void CacheRoots()
+        {
+            appRoot = Application.streamingAssetsPath;
+            userRoot = UserDataFolder.Folder;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void Init()
+        {
+            CacheRoots();
+            UserDataFolder.Changed += CacheRoots;
+        }
+
+        public static string AppRoot => appRoot ?? Application.streamingAssetsPath;
+        public static string UserRoot => userRoot ?? UserDataFolder.Folder;
+
+        public static bool IsScenePath(string path) =>
+            path != null && path.EndsWith(SceneExtension, StringComparison.OrdinalIgnoreCase);
+        public static bool IsTourPath(string path) =>
+            path != null && path.EndsWith(TourExtension, StringComparison.OrdinalIgnoreCase);
+
+        // "LHC/ATLAS.vscene.json" -> "LHC/ATLAS"; other names unchanged.
+        public static string StripExtension(string path)
+        {
+            if (IsScenePath(path)) return path.Substring(0, path.Length - SceneExtension.Length);
+            if (IsTourPath(path)) return path.Substring(0, path.Length - TourExtension.Length);
+            return null;
+        }
+
+        // ---- Includes ----
+
+        // SceneFormat.IncludeReader: an include's text, and its full path.
+        public static string ReadInclude(string from, string file, out string full)
+        {
+            full = Resolve(from, file);
+            return MemoryFiles.ReadAllText(full);
+        }
+
+        // The full path an include names, or FormatException saying why not.
+        public static string Resolve(string from, string file)
+        {
+            if (string.IsNullOrWhiteSpace(file)) throw new FormatException("an include has no \"file\"");
+            string f = file.Trim();
+            if (f.IndexOf('\0') >= 0 || f.IndexOf('\\') >= 0)
+                throw new FormatException("include \"" + file + "\": paths use \"/\" only");
+            if (f.StartsWith("//") || (f.Length >= 2 && f[1] == ':' && char.IsLetter(f[0])))
+                throw new FormatException("include \"" + file + "\": not a path inside VIRTUE's folders");
+            if (!IsScenePath(f))
+                throw new FormatException("include \"" + file + "\": only scene files (" + SceneExtension + ") can be included");
+
+            bool fromUser = Under(UserRoot, from, out string fromRel);
+            if (!fromUser && !Under(AppRoot, from, out fromRel))
+                throw new FormatException("include \"" + file + "\": the including file isn't in the app's or the data folder");
+
+            // The place and the path in it, as folder names.
+            bool user = fromUser, named = false;
+            string rest = f;
+            if (rest.StartsWith("app:/", StringComparison.Ordinal)) { user = false; named = true; rest = rest.Substring(5); }
+            else if (rest.StartsWith("user:/", StringComparison.Ordinal)) { user = true; named = true; rest = rest.Substring(6); }
+            var parts = new List<string>();
+            if (!named && !rest.StartsWith("/"))
+            {
+                string[] dir = fromRel.Split('/');
+                for (int i = 0; i < dir.Length - 1; i++) parts.Add(dir[i]);   // (the file's folder)
+            }
+            foreach (string seg in rest.Split('/'))
+            {
+                if (seg.Length == 0 || seg == ".") continue;
+                if (seg == "..")
+                {
+                    if (parts.Count == 0) throw new FormatException("include \"" + file + "\": goes above the root of its folder");
+                    parts.RemoveAt(parts.Count - 1);
+                    continue;
+                }
+                if (seg.StartsWith(".")) throw new FormatException("include \"" + file + "\": hidden files and folders can't be included");
+                parts.Add(seg);
+            }
+            string relative = string.Join("/", parts);
+
+            string tried = null;
+            if (user)
+            {
+                string full = Place(UserRoot, relative);
+                if (Exists(full)) return full;
+                tried = full;
+                if (named) throw new FormatException("include \"" + file + "\": no such file (" + full + ")");
+            }
+            string app = Place(AppRoot, relative);
+            if (Exists(app)) return app;
+            throw new FormatException("include \"" + file + "\": no such file (" + (tried != null ? tried + ", " : "") + app + ")");
+        }
+
+        // Whether path is inside root, and its path there ("a/b.vscene.json").
+        private static bool Under(string root, string path, out string relative)
+        {
+            relative = null;
+            if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(path)) return false;
+            try
+            {
+                string r = FileListing.Normalize(Path.GetFullPath(root)).TrimEnd('/') + "/";
+                string p = FileListing.Normalize(Path.GetFullPath(path));
+                if (!p.StartsWith(r, StringComparison.OrdinalIgnoreCase)) return false;
+                relative = p.Substring(r.Length);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // root + relative, checked to stay inside root and not to pass
+        // through a link.
+        private static string Place(string root, string relative)
+        {
+            string full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!Under(root, full, out _)) throw new FormatException("include \"" + relative + "\": outside its folder");
+            string r = Path.GetFullPath(root).TrimEnd('\\', '/');
+            for (string d = Path.GetDirectoryName(full); d != null && d.Length > r.Length; d = Path.GetDirectoryName(d))
+                if (Directory.Exists(d) && (File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0)
+                    throw new FormatException("include \"" + relative + "\": goes through a link");
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new FormatException("include \"" + relative + "\": is a link");
+            return full;
+        }
+
+        private static bool Exists(string full) => File.Exists(full) || MemoryFiles.TryGet(full, out _);
+
+        // ---- What a scene file is ----
+
+        // Whether a scene file has events (its top level has "events"),
+        // read without parsing the file. False if it can't be read.
+        public static bool HasEvents(string path)
+        {
+            try
+            {
+                string text = MemoryFiles.ReadAllText(path);
+                return SceneFormat.TopLevelKeys(text).Contains("events");
+            }
+            catch (Exception) { return false; }
+        }
+    }
+}

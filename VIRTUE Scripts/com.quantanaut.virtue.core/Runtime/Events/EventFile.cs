@@ -78,7 +78,9 @@ namespace VirtueCore.Events
         // format FileFormat.Version, uses a field no longer read, or has a
         // malformed object throws FormatException naming the object and the
         // problem.
-        public static EventDataWrapper FromJson(string json)
+        // path: the file's own path; a scene file's model (its include) is
+        // then given by its full path, found the way includes are.
+        public static EventDataWrapper FromJson(string json, string path = null)
         {
 #if VIRTUE_DEV
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -89,6 +91,26 @@ namespace VirtueCore.Events
                 throw new FormatException("not an event file (no JSON object)");
 #if VIRTUE_DEV
             string parse = Lap();
+#endif
+            bool scene = SceneFormat.IsScene(root);
+            if (scene)
+            {
+                Func<string, string> modelName = null;
+                // (a model that can't be found: the events still load, and the
+                // model is reported missing as before)
+                if (path != null)
+                    modelName = file =>
+                    {
+                        try { return SceneFiles.Resolve(path, file); }
+                        catch (FormatException e) { Debug.LogWarning(e.Message); return file; }
+                    };
+#if VIRTUE_DEV
+                if (DevSceneFiles.SourceOf(json) != null) modelName = DevSceneFiles.ModelName;
+#endif
+                root = SceneFormat.ToOldEvents(root, modelName);
+            }
+#if VIRTUE_DEV
+            string translate = scene ? Lap() : "-";
 #endif
             FileFormat.NormalizeEvents(root);
 #if VIRTUE_DEV
@@ -106,22 +128,24 @@ namespace VirtueCore.Events
             if (wrapper.header != null)
                 wrapper.header.units_given = FileFormat.GivesUnits(root);
             UseTimeNames(wrapper);
-            ReadSecondPass(json, wrapper, root);
+            ReadSecondPass(json, wrapper, root, scene);
             SpreadHeaderObjects(wrapper);
 #if VIRTUE_DEV
-            UnityEngine.Debug.Log("[LoadLog] event file: parse " + parse + ", normalize " + normalize + ", objects " + tree +
+            UnityEngine.Debug.Log("[LoadLog] event file: parse " + parse + ", scene " + translate + ", normalize " + normalize + ", objects " + tree +
                 ", formulas " + Lap() + "; managed memory " + (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
+            if (scene) UnityEngine.Debug.Log("[LoadLog] scene kinds: " + SceneFormat.DevReport());
 #endif
             return wrapper;
         }
-        private static void ReadSecondPass(string json, EventDataWrapper wrapper, Dictionary<string, object> root)
+        private static void ReadSecondPass(string json, EventDataWrapper wrapper, Dictionary<string, object> root, bool scene)
         {
-            bool hasHexahedrons = json.IndexOf("\"hexahedrons\"", StringComparison.Ordinal) >= 0;
-            bool hasPaths = json.IndexOf("\"path\"", StringComparison.Ordinal) >= 0;
+            // (a scene file's text doesn't name the kinds: they are all looked for)
+            bool hasHexahedrons = scene || json.IndexOf("\"hexahedrons\"", StringComparison.Ordinal) >= 0;
+            bool hasPaths = scene || json.IndexOf("\"path\"", StringComparison.Ordinal) >= 0;
             // (a colour list that may hold formulas)
-            bool hasColorLists = json.IndexOf("\"color\":[", StringComparison.Ordinal) >= 0 ||
+            bool hasColorLists = scene || json.IndexOf("\"color\":[", StringComparison.Ordinal) >= 0 ||
                               json.IndexOf("\"color\": [", StringComparison.Ordinal) >= 0;
-            bool hasLines = json.IndexOf("\"lines\"", StringComparison.Ordinal) >= 0;
+            bool hasLines = scene || json.IndexOf("\"lines\"", StringComparison.Ordinal) >= 0;
             // (fields given as formulas: FileFormat noticed them)
             bool hasFormulas = FileFormat.HadFormulas;
             hasPaths |= hasFormulas;   // (read with the paths)

@@ -846,6 +846,56 @@ namespace VirtueCore.Events
             return length;
         }
 
+        // When a path moves: from its first sampled move to the time it
+        // stops for good (found to 1/2^30 of a sample), and its mean speed
+        // (metres per time unit) over the sampled stretches where it moves.
+        // from = to when it never moves.
+        public static void MovingTime(EventPath path, float units, out double from, out double to, out double speed,
+            int samples = 256)
+        {
+            double span = path.End - path.Start;
+            from = to = path.Start;
+            speed = 0;
+            if (span <= 0) return;
+            double length = 0, time = 0, dt = span / samples;
+            int first = -1, last = -1;
+            bool havePrev = false;
+            Vector3 prev = Vector3.zero;
+            for (int i = 0; i <= samples; i++)
+            {
+                double t = path.Start + span * i / samples;
+                if (!path.TryEvaluate(t, out Vector3 p)) { havePrev = false; continue; }
+                Vector3 w = new Vector3(-p.x, p.y, p.z) * units;
+                if (havePrev)
+                {
+                    float d = (w - prev).magnitude;
+                    if (d > 0)
+                    {
+                        length += d; time += dt;
+                        if (first < 0) first = i - 1;
+                        last = i;
+                    }
+                }
+                prev = w;
+                havePrev = true;
+            }
+            if (first < 0) return;
+            speed = length / time;
+            from = path.Start + dt * first;
+            to = path.Start + dt * last;
+            // it stops somewhere in the last moving stretch: where it reaches its final place
+            if (last < samples && path.TryEvaluate(to, out Vector3 end))
+            {
+                double lo = to - dt, hi = to;
+                for (int k = 0; k < 30; k++)
+                {
+                    double mid = 0.5 * (lo + hi);
+                    if (path.TryEvaluate(mid, out Vector3 q) && q == end) hi = mid; else lo = mid;
+                }
+                to = hi;
+            }
+        }
+
         // A track with a "path": the line the path traces from time[0] to
         // time[1] (also split where an older multi-piece path's next piece
         // takes over, so corners stay sharp). Each segment appears at its end
@@ -859,20 +909,22 @@ namespace VirtueCore.Events
         {
             double span = path.End - path.Start;
             if (span <= 0) return;
+            // Pieces (format 4.0.0): with a segment length, a time step of
+            // segment / v, v the mean speed over the sampled stretches where
+            // it moves; else 200 pieces over the time it moves (a track that
+            // stops early, e.g. at a boundary, keeps its pieces short). Pieces
+            // that don't move aren't drawn.
             double step;
-            if (segmentLength > 0f)
-            {
-                double length = PathLength(path, units);
-                step = length > 0 ? span * (segmentLength * units) / length : span / 200.0;
-            }
-            else
-            {
-                step = segmentTime > 0f ? segmentTime : span / 200.0;
-            }
-            if (span / step > MaxTrackSegments) step = span / MaxTrackSegments;
+            MovingTime(path, units, out double moveFrom, out double moveTo, out double speed);
+            double moveSpan = moveTo - moveFrom;
+            if (moveSpan <= 0) moveSpan = span;
+            step = segmentLength > 0f && speed > 0 ? segmentLength * units / speed : moveSpan / 200.0;
+            if (moveSpan / step > MaxTrackSegments) step = moveSpan / MaxTrackSegments;
+            // (after it stops, nothing more is drawn: sampled up to then)
+            double sampleTo = moveTo > moveFrom ? Math.Min(path.End, moveTo + step) : path.End;
 
             var times = new List<double>();
-            for (double t = path.Start; t < path.End; t += step) times.Add(t);
+            for (double t = path.Start; t < sampleTo; t += step) times.Add(t);
             foreach (double s in path.PieceStarts)
                 if (s > path.Start && s < path.End) times.Add(s);
             times.Add(path.End);
@@ -892,6 +944,11 @@ namespace VirtueCore.Events
                 Vector3 world = new Vector3(-p.x, p.y, p.z) * units;   // file -> Unity: x mirrored, metres
                 if (boundary.HasValue && !boundary.Value.Contains(world))
                     break;
+                if (havePrev && world == prev)
+                {
+                    prevTime = t;   // (still: no piece)
+                    continue;
+                }
                 if (havePrev)
                 {
                     eventTrackTimes.Add((float)t);

@@ -24,6 +24,7 @@ namespace VirtueCore.Tours
         // Where saves from the tour at sourcePath go.
         public static string EditedPath(string sourcePath)
         {
+            if (SceneFiles.IsTourPath(sourcePath)) return EditedTourPath(sourcePath);
             string name = Path.GetFileNameWithoutExtension(sourcePath);
             string tours = UserDataFolder.Subfolder("Tours");
             if (name.EndsWith(EditedSuffix, StringComparison.Ordinal) &&
@@ -32,21 +33,43 @@ namespace VirtueCore.Tours
             return Path.Combine(tours, name + EditedSuffix + ".json");
         }
 
+        // A 4.0.0 tour (*.vtour.json): "<name> (edited).vtour.json" in the same
+        // subject folder of the data folder, so its include (relative to it)
+        // still finds the files (a data-folder file falls back to the app's).
+        private static string EditedTourPath(string sourcePath)
+        {
+            string full = FileListing.Normalize(Path.GetFullPath(sourcePath));
+            string user = FileListing.Normalize(Path.GetFullPath(UserDataFolder.Folder)).TrimEnd('/') + "/";
+            string app = FileListing.Normalize(Path.GetFullPath(Application.streamingAssetsPath)).TrimEnd('/') + "/";
+            string name = FileListing.StripExtension(Path.GetFileName(full));
+            if (full.StartsWith(user, StringComparison.OrdinalIgnoreCase) && name.EndsWith(EditedSuffix, StringComparison.Ordinal))
+                return sourcePath;   // (an edited copy: saved in place)
+            string relative = full.StartsWith(user, StringComparison.OrdinalIgnoreCase) ? full.Substring(user.Length)
+                            : full.StartsWith(app, StringComparison.OrdinalIgnoreCase) ? full.Substring(app.Length)
+                            : Path.GetFileName(full);
+            int slash = relative.LastIndexOf('/');
+            string folder = slash >= 0 ? relative.Substring(0, slash) : "";
+            return Path.Combine(UserDataFolder.Folder, folder.Replace('/', Path.DirectorySeparatorChar), name + EditedSuffix + SceneFiles.TourExtension);
+        }
+
         // Saves the camera (tour-file coordinates) of scene sceneIndex.
         // Returns the file written. Throws with a readable message if it can't.
         public static string SaveCamera(string sourcePath, int sceneIndex, Vector3 position, Vector3 focus)
         {
             string target = EditedPath(sourcePath);
             UserDataFolder.Ensure();
-            string text = File.ReadAllText(File.Exists(target) ? target : sourcePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            string read = File.Exists(target) ? target : sourcePath;
+            string text = File.ReadAllText(read);
+            bool stops = SceneFiles.IsTourPath(sourcePath);
 
             // Positions are in metres; the file may give them in another unit.
-            TourFile before = TourFile.FromJson(text);
+            TourFile before = TourFile.FromJson(text, read);
             float metres = before?.header != null && before.header.length_scale > 0f ? before.header.length_scale : 1f;
             position /= metres;
             focus /= metres;
 
-            int sceneStart = FindScene(text, sceneIndex);
+            int sceneStart = FindScene(text, sceneIndex, stops ? "stops" : "scenes");
             if (sceneStart < 0)
                 throw new InvalidOperationException("the tour file has no scene " + sceneIndex);
             int sceneEnd = MatchBrace(text, sceneStart);
@@ -68,7 +91,7 @@ namespace VirtueCore.Tours
             string edited = text.Substring(0, start) + block + text.Substring(end + 1);
 
             // Must still read as the same tour.
-            TourFile after = TourFile.FromJson(edited);
+            TourFile after = TourFile.FromJson(edited, target);
             if (after?.scenes == null || before?.scenes == null || after.scenes.Count != before.scenes.Count)
                 throw new InvalidOperationException("the edited tour didn't read back correctly");
 
@@ -79,9 +102,9 @@ namespace VirtueCore.Tours
         // Start (the '{') of scene sceneIndex in the "scenes" list, or -1.
         // (Counting scenes, not "camera" keys: a header's defaults can have a
         // camera, and a scene can have none.)
-        private static int FindScene(string text, int sceneIndex)
+        private static int FindScene(string text, int sceneIndex, string list)
         {
-            int k = IndexOfKey(text, "scenes", 0);
+            int k = IndexOfKey(text, list, 0);
             if (k < 0) return -1;
             int i = text.IndexOf('[', k);
             if (i < 0) return -1;

@@ -13,10 +13,22 @@ namespace VirtueCore.Models
         // (a hexahedron's nested "vertices" array) is copied on from MiniJson.
         // A file that isn't format FileFormat.Version, or uses a field that
         // is no longer read, throws FormatException saying so.
-        public static ComponentListWrapper FromJson(string json)
+        // path: the file's own path, so its includes can be found (a scene
+        // file read without one can't include).
+        public static ComponentListWrapper FromJson(string json, string path = null)
         {
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
                 throw new FormatException("not a model file (no JSON object)");
+            if (SceneFormat.IsScene(root))
+            {
+#if VIRTUE_DEV
+                // (a converted copy: its includes are read from its own folder tree)
+                string source = DevSceneFiles.SourceOf(json);
+                if (source != null) root = SceneFormat.ToOldModel(root, source, DevSceneFiles.ReadInclude);
+                else
+#endif
+                root = path != null ? SceneFormat.ToOldModel(root, path, SceneFiles.ReadInclude) : SceneFormat.ToOldModel(root);
+            }
             FileFormat.NormalizeModel(root);
 
             ComponentListWrapper wrapper = JsonUtility.FromJson<ComponentListWrapper>(MiniJson.Serialize(root));
@@ -26,7 +38,9 @@ namespace VirtueCore.Models
             {
                 for (int i = 0; i < wrapper.components.Length; i++)
                     if (wrapper.components[i] != null)
-                        wrapper.components[i].listPosition = wrapper.components[i].list_position >= 0 ? wrapper.components[i].list_position : i;
+                        // (an included part isn't numbered by its place here: see include_ref)
+                        wrapper.components[i].listPosition = wrapper.components[i].list_position >= 0 ? wrapper.components[i].list_position
+                            : string.IsNullOrEmpty(wrapper.components[i].include_ref) ? i : -1;
             }
             if (wrapper?.components == null ||
                 !root.TryGetValue("components", out object componentsValue) ||

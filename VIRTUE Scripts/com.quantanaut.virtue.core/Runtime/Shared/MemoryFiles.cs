@@ -20,10 +20,12 @@ namespace VirtueCore.Shared
 
         public static bool Any => files.Count > 0;
 
-        // Relative paths (to the data folder) of those under `subfolder`.
+        // Relative paths (to the data folder) of those under `subfolder`
+        // ("" or null: all of them).
         public static IEnumerable<string> Under(string subfolder)
         {
-            string prefix = FileListing.Normalize(subfolder).TrimEnd('/') + "/";
+            string s = FileListing.Normalize(subfolder ?? "").TrimEnd('/');
+            string prefix = s.Length == 0 ? "" : s + "/";
             foreach (string key in files.Keys)
                 if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) yield return key;
         }
@@ -32,6 +34,9 @@ namespace VirtueCore.Shared
         // path is one of these, else FileNotFoundException.
         public static string ReadAllText(string path)
         {
+#if VIRTUE_DEV
+            if (DevSceneFiles.TryRedirect(path, out string converted)) return converted;
+#endif
             if (File.Exists(path) || files.Count == 0) return File.ReadAllText(path);
             if (TryGet(path, out byte[] data))
             {
@@ -48,7 +53,8 @@ namespace VirtueCore.Shared
             string relative;
             try
             {
-                string root = FileListing.Normalize(Path.GetFullPath(UserDataFolder.Folder)).TrimEnd('/') + "/";
+                // (SceneFiles keeps the folder: this also runs off the main thread)
+                string root = FileListing.Normalize(Path.GetFullPath(SceneFiles.UserRoot)).TrimEnd('/') + "/";
                 string full = FileListing.Normalize(Path.GetFullPath(path));
                 if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
                 relative = full.Substring(root.Length);

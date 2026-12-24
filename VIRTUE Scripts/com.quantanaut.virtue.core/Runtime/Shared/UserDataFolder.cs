@@ -82,7 +82,9 @@ namespace VirtueCore.Shared
         {
             string folder = Folder;
             Directory.CreateDirectory(folder);
-            foreach (string sub in Subfolders) Directory.CreateDirectory(Path.Combine(folder, sub));
+            // (the one-tree layout has no folders by file type)
+            if (!SceneFiles.TreeLayout)
+                foreach (string sub in Subfolders) Directory.CreateDirectory(Path.Combine(folder, sub));
             return folder;
         }
 
@@ -171,7 +173,7 @@ namespace VirtueCore.Shared
                 result.Add(new Entry
                 {
                     Name = FileListing.Normalize(Path.GetFullPath(full)),
-                    Label = FileListing.DisplayName(inMemory.Substring(subfolder.Length + 1)),
+                    Label = FileListing.DisplayName(string.IsNullOrEmpty(subfolder) ? inMemory : inMemory.Substring(subfolder.Length + 1)),
                     FullPath = full,
                     Hidden = true,
                     User = true

@@ -574,6 +574,10 @@ TRACK_PHYSICS = ("qOverP", "angles", "B_field", "B_field_direction", "boundary",
 FORMULA_KEYS = {"position", "size", "rotation", "color", "length", "R", "angles", "width", "thickness",
                 "granularity", "vertices"}
 FOREVER = 1e30
+# The old loader's piece time for a track without a segment (file time
+# units; EventHeaderMath.SegmentTime with no tracker_settings): where the old
+# loop found a boundary exit.
+OLD_SEGMENT_TIME = 0.05
 MISSING = object()
 # A field's value meaning "as if not given".
 NEUTRAL = {"glow": False, "thickness": -1, "params": {}, "rotation": [0, 0, 0]}
@@ -813,7 +817,7 @@ class EventConverter:
         if seg is not None and seg > 0:
             step = seg * self.m / c_m
         else:
-            step = end_time / 200.0 if end_time > 0 else 1.0
+            step = OLD_SEGMENT_TIME   # the old loader's segment time (tracker_settings' default)
         if end_time / step > 20000:
             step = end_time / 20000.0
         last = 0.0
@@ -846,7 +850,7 @@ class EventConverter:
                 prev = p
             step = span * (seg * self.m) / length if length > 0 else span / 200.0
         else:
-            step = span / 200.0
+            step = OLD_SEGMENT_TIME
         if span / step > 20000:
             step = span / 20000.0
         times = []
@@ -1277,6 +1281,17 @@ class EventConverter:
             for a in "xyz":
                 functions["h%s()" % a] = ("h{a}0+hp()*hd()*hb{a}+sin(hk*hd())/hk*(hu{a}-hp()*hb{a})"
                                           "+(1-cos(hk*hd()))/hk*({cr})").format(a=a, cr=cr[a])
+        # functions (and params) an old file already gives in its header's
+        # "library" (4.0.0 functions written into an old file): passed through
+        old_lib = h.get("library") or {}
+        for name, body in (old_lib.get("functions") or {}).items():
+            if name in functions and functions[name] != body:
+                raise ConvertError("header.library.functions: \"%s\" clashes with the converter's own" % name)
+            functions[name] = body
+        for name, v in (old_lib.get("params") or {}).items():
+            if name in params and params[name] != v:
+                raise ConvertError("header.library.params: \"%s\" clashes with the converter's own" % name)
+            params[name] = v
         if params:
             library["params"] = params
         if functions:
@@ -1333,7 +1348,7 @@ def prefixed(items, alias):
         if isinstance(x, (int, float)):
             out.append("%s/%d" % (alias, int(x)) if alias else int(x))
         else:
-            out.append("%s/%s" % (alias, x) if alias else x)
+            out.append("%s/%s" % (alias, label(x)) if alias else label(x))
     return out
 
 
@@ -1373,6 +1388,16 @@ def tour_stop(s, alias, names, where):
 def load(path):
     with open(path, encoding="utf-8-sig") as f:
         return json.load(f)
+
+
+def label(g):
+    """A label or name in a tour reference: "/" separates aliases, so a
+    slash of its own is written "//" ("TT2/TT10" -> "TT2//TT10")."""
+    if not isinstance(g, str):
+        return g
+    if g.startswith("/") or g.endswith("/"):
+        raise ConvertError("a label or name can't start or end with \"/\": %r" % g)
+    return g.replace("/", "//")
 
 
 def dump(obj, path):

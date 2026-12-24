@@ -123,7 +123,7 @@ public class TourMaker : MonoBehaviour
     private const string TourKey = "tour.selected";
 
     // Selected the first time VIRTUE opens: a tour file's name.
-    private const string DefaultTour = "EIC Tour (Detailed)";
+    private const string DefaultTour = "Particle Physics/BNL/EIC/EIC Tour (Detailed)";
 
     private void SaveSettings()
     {
@@ -134,22 +134,21 @@ public class TourMaker : MonoBehaviour
 
     private void LoadTourFilesIntoDropdown()
     {
-        string path = Path.Combine(Application.streamingAssetsPath, "Tours");
+        // The one-tree layout (SceneFiles): every tour in StreamingAssets and
+        // its subfolders, then in the user's data folder, labelled with their
+        // folders ("Particle Physics/CERN/LHC/LHC Tour (Short)").
+        string path = Application.streamingAssetsPath;
 
         if (!Directory.Exists(path))
         {
             if (errorText != null)
-                errorText.text = "Tours folder not found in StreamingAssets";
+                errorText.text = "StreamingAssets not found";
 
-            Debug.LogError("Tours folder not found in StreamingAssets");
+            Debug.LogError("StreamingAssets not found");
             return;
         }
 
-        // Tours in Tours and its subfolders, then in the user's data
-        // folder's Tours (see UserDataFolder); subfolder tours are labelled
-        // with their folder ("LHC/ATLAS_Tour").
-        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "Tours",
-            file => string.Equals(Path.GetExtension(file), ".json", System.StringComparison.OrdinalIgnoreCase));
+        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "", SceneFiles.IsTourPath);
 
         tourDropdown.ClearOptions();
         tourFiles.Clear();
@@ -272,7 +271,7 @@ public class TourMaker : MonoBehaviour
 
         TourActive = true;
         currentTour = tour;
-        CurrentTourName = Path.GetFileNameWithoutExtension(tourFiles[index]);
+        CurrentTourName = FileListing.StripExtension(Path.GetFileName(tourFiles[index]));
         CurrentTourPath = tourFiles[index];
         // The tour's camera, model and events aren't the user's settings.
         SavedSettings.Suspended = true;
@@ -345,7 +344,7 @@ public class TourMaker : MonoBehaviour
 
         if (!File.Exists(path))
         {
-            ShowError("Tour file \"" + Path.GetFileNameWithoutExtension(path) + "\" no longer exists.");
+            ShowError("Tour file \"" + FileListing.StripExtension(Path.GetFileName(path)) + "\" no longer exists.");
             RemoveTourOption(index);
             return null;
         }
@@ -353,7 +352,7 @@ public class TourMaker : MonoBehaviour
         TourFile tour;
         try
         {
-            tour = TourFile.FromJson(File.ReadAllText(path));
+            tour = TourFile.FromJson(File.ReadAllText(path), path);
         }
         catch (System.Exception e)
         {
