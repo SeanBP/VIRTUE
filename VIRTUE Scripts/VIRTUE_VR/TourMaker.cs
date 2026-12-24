@@ -69,9 +69,13 @@ public class TourMaker : MonoBehaviour
         tourMenu.SetActive(false);
     }
 
-    // Clicking the dropdown opens a file browser window
-    // (VirtueCore.Shared.FileBrowser) instead of the dropdown's list.
-    // Also listed by the File menu (FileMenu), with the other files.
+    // Which tourFiles entries are from the user's data folder.
+    private readonly List<bool> tourIsUser = new List<bool>();
+
+    // The tour list opens in a file browser window (VirtueCore.Shared.FileBrowser)
+    // with folders and search, built-in and user tours together. Picking a
+    // tour only selects it; Start Tour starts it. The File menu (FileMenu)
+    // lists it with the scene files.
     public VirtueCore.Shared.FileBrowser.Source BrowserSource { get; private set; }
 
     private void AttachFileBrowser()
@@ -82,6 +86,7 @@ public class TourMaker : MonoBehaviour
         {
             dropdown = tourDropdown,
             title = "Tour Files",
+            isUser = i => i >= 0 && i < tourIsUser.Count && tourIsUser[i],
             style = menu.Find("Start Tour")?.GetComponent<Button>(),
             panel = menu.Find("Panel")?.GetComponent<Graphic>(),
             titleColour = menu.Find("MenuTitle")?.GetComponent<Graphic>(),
@@ -90,8 +95,10 @@ public class TourMaker : MonoBehaviour
 
     private const string TourKey = "tour.selected";
 
-    // Selected the first time VIRTUE opens: a tour file's name.
-    private const string DefaultTour = "EIC Tour (Detailed)";
+    // Selected the first time VIRTUE opens: a tour by its path in the tree.
+    // (A tour saved by its name before the one-tree layout isn't found, so
+    // this one is selected instead.)
+    private const string DefaultTour = "Particle Physics/BNL/EIC/EIC Tour (Detailed)";
 
     private void SaveSettings()
     {
@@ -106,27 +113,33 @@ public class TourMaker : MonoBehaviour
 
     private void LoadTourFilesIntoDropdown()
     {
-        string path = Path.Combine(Application.streamingAssetsPath, "Tours");
+        // The one-tree layout (SceneFiles): every tour in StreamingAssets and
+        // its subfolders, then in the user's data folder, labeled with their
+        // folders ("Particle Physics/CERN/LHC/LHC Tour (Short)").
+        string path = Application.streamingAssetsPath;
         if (!Directory.Exists(path))
         {
             if (errorText != null)
-                errorText.text = "Tours folder not found in StreamingAssets";
-            Debug.LogError("Tours folder not found in StreamingAssets");
+                errorText.text = "StreamingAssets not found";
+            Debug.LogError("StreamingAssets not found");
             return;
         }
 
-        // Tours in Tours and its subfolders; subfolder tours are labelled
-        // with their folder ("LHC/ATLAS_Tour").
-        List<string> files = FileListing.ListFiles(path,
-            file => string.Equals(Path.GetExtension(file), ".json", System.StringComparison.OrdinalIgnoreCase));
+        List<UserDataFolder.Entry> files = UserDataFolder.List(path, "", SceneFiles.IsTourPath);
         tourDropdown.ClearOptions();
         tourFiles.Clear();
+        tourIsUser.Clear();
         List<string> displayNames = new List<string>();
 
-        foreach (string relative in files)
+        foreach (UserDataFolder.Entry entry in files)
         {
-            tourFiles.Add(FileListing.FullPath(path, relative));
-            displayNames.Add(FileListing.DisplayName(relative));
+            // Tours whose header has "hidden": true are left out of the
+            // list, the same as hidden scene files.
+            if (entry.Hidden)
+                continue;
+            tourFiles.Add(entry.FullPath);
+            tourIsUser.Add(entry.User);
+            displayNames.Add(entry.Label);
         }
 
         tourDropdown.AddOptions(displayNames);
@@ -197,7 +210,7 @@ public class TourMaker : MonoBehaviour
 
         if (!File.Exists(path))
         {
-            ShowError("Tour file \"" + Path.GetFileNameWithoutExtension(path) + "\" no longer exists.");
+            ShowError("Tour file \"" + FileListing.StripExtension(Path.GetFileName(path)) + "\" no longer exists.");
             RemoveTourOption(index);
             return null;
         }
@@ -205,7 +218,8 @@ public class TourMaker : MonoBehaviour
         TourFile tour;
         try
         {
-            tour = TourFile.FromJson(File.ReadAllText(path));
+            // (its path, so its includes are found from its own folder)
+            tour = TourFile.FromJson(File.ReadAllText(path), path);
         }
         catch (System.Exception e)
         {
@@ -232,6 +246,7 @@ public class TourMaker : MonoBehaviour
     private void RemoveTourOption(int index)
     {
         tourFiles.RemoveAt(index);
+        if (index < tourIsUser.Count) tourIsUser.RemoveAt(index);
         tourDropdown.options.RemoveAt(index);
         tourDropdown.SetValueWithoutNotify(Mathf.Clamp(index, 0, Mathf.Max(0, tourFiles.Count - 1)));
         tourDropdown.RefreshShownValue();

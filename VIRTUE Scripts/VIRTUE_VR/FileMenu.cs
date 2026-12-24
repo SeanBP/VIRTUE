@@ -1,12 +1,12 @@
-using System.Collections;
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using VirtueCore.Shared;
 
-// The file controls, in the settings menu, as in the other editions (the
-// tour menu and its button in the navigation menu are no longer used):
+// The file controls in the settings menu: the shared code is in the core
+// package (VirtueCore.SceneLoading.FileMenuBase); here is VR's layout, on the
+// hand-held menus (laid out from their top-left corners in their own units,
+// rows 3 apart):
 //
 //              Settings Menu
 //   Tour  EIC Tour (Detailed)
@@ -17,91 +17,85 @@ using VirtueCore.Shared;
 //
 // The tour in use by name (in the version line's row), Start Tour (the
 // scene's, moved here) and Select File (a new row); the version line moved
-// into the credits' top bar (CreditsView.AddVersion), as in the other editions.
-//
-// Select File is the only way in: one file browser (VirtueCore.Shared.
-// FileBrowser) over every model, event and tour, in the folders Models,
-// Events and Tours (so files of the same name don't meet), built-in and user
-// files together. A picked file is used as from its own list: a model or
-// event loads, a tour is only selected (Start Tour starts it).
-//
-// The three lists stay where they were -- the model and event menus' file
-// dropdowns and the tour dropdown, now hidden -- so loading, saving and
-// listing work as before; the model and event menus close up the dropdowns'
-// rows. Built in code a frame after the scene's Start (once PauseMenu has
-// added its Name Tags button), so the scene isn't edited. The menus are laid
-// out from their top-left corners in their own units, rows 3 apart.
-public class FileMenu : MonoBehaviour
+// into the credits' top bar. Laid out a frame after the scene's Start (once
+// PauseMenu has added its Name Tags button). Added in code, so the scene
+// isn't edited.
+public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 {
+    // VR uses the 4.0.0 one-tree layout (SceneFiles): scene files and tours
+    // together, by subject, in StreamingAssets and the data folder.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void Layout() => SceneFiles.TreeLayout = true;
+
+    // Again each time the scene reloads: VR's Quit Tour (and Reset) reload
+    // it, and the File menu goes with the old scene.
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
     {
+        Add();
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) => Add();
+    }
+
+    private static void Add()
+    {
         if (FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include) == null) return;
+        if (FindAnyObjectByType<FileMenu>(FindObjectsInactive.Include) != null) return;
         new GameObject("FileMenu").AddComponent<FileMenu>();
     }
 
     private const float Row = 3f;
 
-    private sealed class FileList
+    private TourMaker tours;
+    private PauseMenu pause;
+
+    protected override void Awake()
     {
-        public string folder;                 // "Models"
-        public string caption;                // "Model"
-        public FileBrowser.Source source;
-        public Text name;                     // its name in the menu (the tour's only)
+        tours = FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include);
+        pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        base.Awake();
     }
 
-    private readonly List<FileList> lists = new List<FileList>();
-    private readonly List<(FileList list, int index)> entries = new List<(FileList, int)>();
-    private FileBrowser.Source browser;
-    private string lastFolder;                // the folder of the file picked last
-    private RectTransform settings;
+    protected override TMP_Dropdown TourDropdown => tours != null ? tours.tourDropdown : null;
+    protected override FileBrowser.Source TourSource => tours != null ? tours.BrowserSource : null;
 
-    private IEnumerator Start()
+    protected override GameObject SettingsMenu => pause != null ? pause.mainMenu : null;
+    protected override GameObject NavigationMenu => pause != null ? pause.navigationMenu : null;
+    protected override GameObject ControlsWindow => pause != null ? pause.controls : null;
+    protected override GameObject CreditsWindow => pause != null ? pause.credits : null;
+
+    // The navigation menu's Tour Menu button gone: the buttons below it come
+    // up a row and its panel loses a row at the bottom.
+    protected override void RemoveNavButton(GameObject button)
     {
-        yield return null;   // after every Start: the lists, browsers and Name Tags are made
-
-        TourMaker tours = FindAnyObjectByType<TourMaker>(FindObjectsInactive.Include);
-        ComponentMaker models = FindAnyObjectByType<ComponentMaker>(FindObjectsInactive.Include);
-        EventLoader events = FindAnyObjectByType<EventLoader>(FindObjectsInactive.Include);
-        PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
-        if (tours == null || tours.tourDropdown == null || models == null || events == null || pause == null) yield break;
-        var tourMenu = tours.tourDropdown.transform.parent as RectTransform;
-        var start = tourMenu != null ? tourMenu.Find("Start Tour") as RectTransform : null;
-        settings = pause.mainMenu != null ? pause.mainMenu.transform as RectTransform : null;
-        if (start == null || settings == null || models.BrowserSource == null || events.BrowserSource == null
-            || tours.BrowserSource == null) yield break;
-
-        lists.Add(new FileList { folder = "Models", caption = "Model", source = models.BrowserSource });
-        lists.Add(new FileList { folder = "Events", caption = "Event", source = events.BrowserSource });
-        lists.Add(new FileList { folder = "Tours", caption = "Tour", source = tours.BrowserSource });
-
-        if (!BuildSettings(start)) yield break;
-
-        CloseUpRow(models.fileDropdown);
-        CloseUpRow(events.fileDropdown);
-        RemoveNavButton(pause.navigationMenu.transform.Find("Tour Menu Button"));
-
-        browser = new FileBrowser.Source
+        if (button == null || !(button.transform is RectTransform rt) || !(rt.parent is RectTransform nav)) return;
+        float row = rt.sizeDelta.y * rt.localScale.y, y = rt.anchoredPosition.y;
+        button.SetActive(false);
+        foreach (RectTransform child in nav)
         {
-            title = "Files",
-            style = start.GetComponent<Button>(),
-            panel = settings.Find("Panel")?.GetComponent<Graphic>(),
-            titleColour = settings.Find("MenuTitle")?.GetComponent<Graphic>(),
-            count = () => entries.Count,
-            path = Path,
-            isUser = i => From(i, (s, j) => s.isUser != null && s.isUser(j)),
-            isSelected = i => From(i, (s, j) => s.dropdown != null && s.dropdown.value == j),
-            pick = Pick,
-        };
-        ShowNames();
+            if (child == rt || child.name == "Panel" || child.name == "MenuContainer") continue;
+            if (child.anchoredPosition.y < y - row * 0.5f)
+                child.anchoredPosition += new Vector2(0f, row);
+        }
+        if (nav.Find("Panel") is RectTransform panel) Grow(panel, -row);
+    }
+
+    // VR's menus close up their own rows (top down), here.
+    protected override bool ClosesUpListRows => false;
+    protected override string NameGap => "   ";
+
+    // In the settings menu's colors (the tour menu isn't shown in VR).
+    protected override void ConfigureBrowser(FileBrowser.Source source)
+    {
+        source.panel = settings.Find("Panel")?.GetComponent<Graphic>();
+        source.titleColour = settings.Find("MenuTitle")?.GetComponent<Graphic>();
     }
 
     // ---- The settings menu ----
-    private bool BuildSettings(RectTransform start)
+    protected override bool LayOutMenu()
     {
-        var reset = settings.Find("Reset") as RectTransform;
-        var tags = settings.Find("Name Tags") as RectTransform;
-        var panel = settings.Find("Panel") as RectTransform;
+        RectTransform reset = settings.Find("Reset") as RectTransform;
+        RectTransform tags = settings.Find("Name Tags") as RectTransform;
+        RectTransform panel = settings.Find("Panel") as RectTransform;
         if (reset == null || panel == null) return false;
         RectTransform right = tags != null ? tags : settings.Find("Volume") as RectTransform;
         if (right == null) return false;
@@ -120,6 +114,7 @@ public class FileMenu : MonoBehaviour
 
         // Start Tour (with its calls) left, Select File (a copy of Reset
         // without its call) right, as wide as Name Tags.
+        RectTransform start = startTour;
         start.SetParent(settings, false);
         start.anchorMin = reset.anchorMin;
         start.anchorMax = reset.anchorMax;
@@ -146,7 +141,7 @@ public class FileMenu : MonoBehaviour
         // edge to Select File's right edge.
         float left = reset.anchoredPosition.x - reset.pivot.x * reset.sizeDelta.x * reset.localScale.x;
         float rightEdge = selectRect.anchoredPosition.x + (1f - selectRect.pivot.x) * selectRect.sizeDelta.x * selectRect.localScale.x;
-        lists[2].name = NameText(reset, left, rightEdge, tourY);
+        TourName = NameText(reset, left, rightEdge, tourY);
 
         // The version line into the credits panel's top right corner, as the
         // other editions have it in their credits' top bar.
@@ -155,13 +150,19 @@ public class FileMenu : MonoBehaviour
             TMP_Text tmp = version.GetComponentInChildren<TMP_Text>(true);
             Text v = version.GetComponentInChildren<Text>(true);
             string text = tmp != null ? tmp.text : v != null ? v.text : null;
-            PauseMenu pause = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
-            if (!string.IsNullOrEmpty(text) && pause != null)
+            if (!string.IsNullOrEmpty(text) && pause.credits != null)
             {
                 CreditsView.AddVersion(pause.credits, text);
                 version.gameObject.SetActive(false);
             }
         }
+
+        // The model and event menus' file lists are the File menu's now:
+        // their rows close up, and the navigation menu's Tour Menu goes.
+        CloseUpRow(models.fileDropdown);
+        CloseUpRow(events.fileDropdown);
+        if (pause.navigationMenu != null && pause.navigationMenu.transform.Find("Tour Menu Button") is Transform tourButton)
+            RemoveNavButton(tourButton.gameObject);
         return true;
     }
 
@@ -206,68 +207,6 @@ public class FileMenu : MonoBehaviour
         return text;
     }
 
-    // "Tour  EIC Tour (Detailed)": what the tour list's dropdown shows.
-    private void ShowNames()
-    {
-        foreach (FileList l in lists)
-        {
-            if (l.name == null) continue;
-            TMP_Dropdown d = l.source.dropdown;
-            string shown = d != null && d.captionText != null ? d.captionText.text : "";
-            if (shown.EndsWith(" (user)")) shown = shown.Substring(0, shown.Length - 7);
-            shown = shown.Substring(shown.LastIndexOf('/') + 1);   // the file's own name, not its folders
-            if (string.IsNullOrWhiteSpace(shown)) shown = "None";
-            string text = "<b>" + l.caption + "</b>   " + shown;
-            if (l.name.text != text) l.name.text = text;
-        }
-    }
-
-    private void Update()
-    {
-        if (settings != null && settings.gameObject.activeInHierarchy) ShowNames();
-    }
-
-    // ---- The browser ----
-    private void OpenBrowser()
-    {
-        if (browser == null) return;
-        entries.Clear();
-        foreach (FileList l in lists)
-        {
-            int n = l.source.dropdown != null ? l.source.dropdown.options.Count : 0;
-            for (int i = 0; i < n; i++) entries.Add((l, i));
-        }
-        FileBrowser.Open(browser, lastFolder ?? "");
-    }
-
-    private T From<T>(int i, System.Func<FileBrowser.Source, int, T> ask) =>
-        i >= 0 && i < entries.Count ? ask(entries[i].list.source, entries[i].index) : default;
-
-    // "Events/Particle Physics/BNL/EIC/ePIC Events"
-    private string Path(int i)
-    {
-        if (i < 0 || i >= entries.Count) return "";
-        var (l, j) = entries[i];
-        string p = l.source.path != null ? l.source.path(j) : null;
-        if (string.IsNullOrEmpty(p)) p = l.source.dropdown.options[j].text ?? "";
-        return l.folder + "/" + p;
-    }
-
-    // As from the list's own browser: the selected file again reloads it
-    // (models and events); another is selected, and models and events load.
-    private void Pick(int i)
-    {
-        if (i < 0 || i >= entries.Count) return;
-        var (l, j) = entries[i];
-        string p = Path(i);
-        int slash = p.LastIndexOf('/');
-        lastFolder = slash > 0 ? p.Substring(0, slash) : "";
-        TMP_Dropdown d = l.source.dropdown;
-        if (d.value == j) l.source.reselected?.Invoke(j);
-        else d.value = j;
-        ShowNames();
-    }
-
     // ---- The other menus (laid out from the top down) ----
     // A panel `by` taller (or shorter, if negative), its top edge kept.
     private static void Grow(RectTransform panel, float by)
@@ -279,7 +218,7 @@ public class FileMenu : MonoBehaviour
 
     // The file dropdown hidden (its caption is its child) and its row closed
     // up: what was below it comes up a row and the panel loses a row.
-    private static void CloseUpRow(TMP_Dropdown dropdown)
+    private new static void CloseUpRow(TMP_Dropdown dropdown)
     {
         if (dropdown == null) return;
         var rt = (RectTransform)dropdown.transform;
@@ -294,22 +233,6 @@ public class FileMenu : MonoBehaviour
                 child.anchoredPosition += new Vector2(0f, row);
         }
         if (menu.Find("Panel") is RectTransform panel) Grow(panel, -row);
-    }
-
-    // The navigation menu's Tour Menu button gone: the buttons below it come
-    // up a row and its panel loses a row at the bottom.
-    private static void RemoveNavButton(Transform button)
-    {
-        if (!(button is RectTransform rt) || !(rt.parent is RectTransform nav)) return;
-        float row = rt.sizeDelta.y * rt.localScale.y, y = rt.anchoredPosition.y;
-        button.gameObject.SetActive(false);
-        foreach (RectTransform child in nav)
-        {
-            if (child == rt || child.name == "Panel" || child.name == "MenuContainer") continue;
-            if (child.anchoredPosition.y < y - row * 0.5f)
-                child.anchoredPosition += new Vector2(0f, row);
-        }
-        if (nav.Find("Panel") is RectTransform panel) Grow(panel, -row);
     }
 
 #if VIRTUE_DEV

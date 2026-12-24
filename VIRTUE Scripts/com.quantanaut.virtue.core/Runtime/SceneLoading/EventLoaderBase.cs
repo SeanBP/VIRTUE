@@ -214,6 +214,14 @@ namespace VirtueCore.SceneLoading
         // frame: an edition's tool may put its own in (Desktop's DEV video).
         protected virtual void OverridePlayback(ref float playSpeed, ref float timeBefore) { }
 
+        // The event menu's controls by name in the edition's scene (VR's
+        // scene names them otherwise).
+        protected virtual string MenuTitleName => "Menu Text";
+        protected virtual string SpeedRowLeftName => "Clear Hits";
+        protected virtual string SpeedRowRightName => "Loop Animation";
+        protected virtual string PreviousEventName => "Previous Event";
+        protected virtual string NextEventName => "Next Event";
+
         // The speed row's height in the event menu, and fitting the menu
         // around it (see BuildSpeedRow).
         protected virtual float SpeedRowY(float row) => ((RectTransform)fileDropdown.transform).anchoredPosition.y + row;
@@ -279,8 +287,8 @@ namespace VirtueCore.SceneLoading
             Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
             if (menu == null) return;
             if (arrowSprite == null) arrowSprite = VirtueCore.Shared.TourArrowButtons.MakeIcon(false);
-            VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find("Previous Event") as RectTransform, "Previous", true, arrowSprite);
-            VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find("Next Event") as RectTransform, "Next", false, arrowSprite);
+            VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find(PreviousEventName) as RectTransform, "Previous", true, arrowSprite);
+            VirtueCore.Shared.TourArrowButtons.LabelWithArrow(menu.Find(NextEventName) as RectTransform, "Next", false, arrowSprite);
         }
 
         // ---- Event speed ----
@@ -295,9 +303,9 @@ namespace VirtueCore.SceneLoading
         {
             var menu = fileDropdown != null ? fileDropdown.transform.parent as RectTransform : null;
             if (menu == null) return;
-            Button left = menu.Find("Clear Hits")?.GetComponent<Button>();
-            Button right = menu.Find("Loop Animation")?.GetComponent<Button>();
-            var title = menu.Find("Menu Text") as RectTransform;
+            Button left = menu.Find(SpeedRowLeftName)?.GetComponent<Button>();
+            Button right = menu.Find(SpeedRowRightName)?.GetComponent<Button>();
+            var title = menu.Find(MenuTitleName) as RectTransform;
             ComponentMakerBase models = FindAnyObjectByType<ComponentMakerBase>(FindObjectsInactive.Include);
             Slider template = models != null ? models.explodeSlider : null;
             if (left == null || right == null || template == null) return;
