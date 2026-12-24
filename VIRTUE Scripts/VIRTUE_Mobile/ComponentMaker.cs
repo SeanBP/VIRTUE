@@ -17,10 +17,6 @@ using VirtueCore.Shared;
 // scene's own ePIC menagerie, culling large models, and FBX loading (TriLib).
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
-    // Found at runtime the same way EventLoader finds componentMaker, since
-    // the two scripts are otherwise independent.
-    private EventLoader eventLoader;
-
     [Tooltip("Event file loaded with the scene's own 3D models (the ePIC menagerie).")]
     [SerializeField] private string sceneModelEventFile = "BNL/EIC/ePIC Events.json";
 
@@ -48,21 +44,12 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 
     protected override void Start()
     {
-        eventLoader = FindAnyObjectByType<EventLoader>();
-
         if (!Permission.HasUserAuthorizedPermission(Permission.ExternalStorageRead))
         {
             Permission.RequestUserPermission(Permission.ExternalStorageRead);
         }
         base.Start();
     }
-
-    // ---- Events ----
-
-    protected override bool HasEventLoader => eventLoader != null;
-
-    // (no quiet loading on the phone: there are no levels)
-    protected override void LoadEventFile(string file, bool quiet) => eventLoader.LoadEventFile(file);
 
     // ---- Files: built-in ones from the app, by path in the tree ----
 

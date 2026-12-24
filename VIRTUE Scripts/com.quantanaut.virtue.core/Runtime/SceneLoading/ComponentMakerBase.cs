@@ -15,8 +15,9 @@ namespace VirtueCore.SceneLoading
     // The model side of the scene (each edition's ComponentMaker): the model
     // list, loading and clearing models, the model menu's buttons, saved
     // settings and tours' model fades. What only an edition has (TriLib for
-    // FBX files, its EventLoader and PlayerController, phone storage) is
-    // reached through the hooks below.
+    // FBX files, its PlayerController, phone storage) is reached through the
+    // hooks below; the event side is the edition's EventLoader, an
+    // EventLoaderBase.
     //
     // The scenes keep the edition's ComponentMaker script, so the serialized
     // fields here keep their names and types.
@@ -97,12 +98,6 @@ namespace VirtueCore.SceneLoading
         // FbxMaterialsLoaded with the same token.
         protected abstract void LoadFbx(string filePath, int token);
 
-        // The edition's EventLoader, for a model's own event file: whether
-        // there is one, and loading a file (quietly for a level's fireworks:
-        // no autoplay, no info line, no clock).
-        protected abstract bool HasEventLoader { get; }
-        protected abstract void LoadEventFile(string file, bool quiet);
-
         // Whether the player's gravity is on (null: no player).
         protected virtual bool? PlayerGravityOn => null;
 
@@ -164,9 +159,16 @@ namespace VirtueCore.SceneLoading
 
         protected virtual void Awake() { }
 
+        // The scene's animated objects (the edition's EventLoader), found at
+        // runtime as the event loader finds this script: for a file's own
+        // event side.
+        protected EventLoaderBase eventLoader;
+
         // Start is called before the first frame update
         protected virtual void Start()
         {
+            eventLoader = FindAnyObjectByType<EventLoaderBase>();
+
             // The scene's own models follow the floating origin too (WorldOrigin).
             GameObject sceneModels = GameObject.Find("Models");
             if (sceneModels != null)
@@ -1009,14 +1011,18 @@ namespace VirtueCore.SceneLoading
 
                 // (a scene with moving objects: its own event side)
                 string companion = componentListWrapper.header.scene_moving ? filename : componentListWrapper.header.event_file;
-                if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && HasEventLoader)
+                if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && eventLoader != null)
                 {
                     // A level (a model with tokens): its event file is the
                     // fireworks, played one by one as tokens are collected --
                     // loaded quietly (no autoplay, no info line, no clock).
                     bool level = componentListWrapper.components != null && componentListWrapper.components.Any(
                         c => c != null && c.type != null && c.type.Trim().Equals("token", System.StringComparison.OrdinalIgnoreCase));
-                    System.Action loadCompanion = () => LoadEventFile(companion, level);
+                    System.Action loadCompanion = () =>
+                    {
+                        if (level) eventLoader.LoadEventFileQuiet(companion);
+                        else eventLoader.LoadEventFile(companion);
+                    };
                     if (restoringSettings)
                         restoredCompanion = loadCompanion;
                     else
