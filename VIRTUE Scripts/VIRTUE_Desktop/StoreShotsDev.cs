@@ -64,6 +64,7 @@ public partial class StoreShotsDev : MonoBehaviour
     }
 
     private string specPath, videoPath;
+    // (private fields are read from the core base classes, which declare them)
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
     private ComponentMaker models;
@@ -125,13 +126,13 @@ public partial class StoreShotsDev : MonoBehaviour
             yield return new WaitUntil(() => events.activeCoroutines == 0 || timedOut());
             if (shot.@event >= 0)
             {
-                typeof(EventLoader).GetField("iEvt", Any).SetValue(events, shot.@event);
+                typeof(VirtueCore.SceneLoading.EventLoaderBase).GetField("iEvt", Any).SetValue(events, shot.@event);
                 events.LoadHits();
             }
 
             // Expand, then the parts outside the fit box.
             if (models.explodeSlider != null) models.explodeSlider.value = shot.explode;
-            var lastValue = typeof(ComponentMaker).GetField("lastSliderValue", Any);
+            var lastValue = typeof(VirtueCore.SceneLoading.ComponentMakerBase).GetField("lastSliderValue", Any);
             if (lastValue != null && !Mathf.Approximately((float)lastValue.GetValue(models), shot.explode)) models.Explode(shot.explode);
             yield return null;
             if (shot.hideOutside && shot.fitBox != null && shot.fitBox.Length == 6) HideOutside(shot.fitBox);

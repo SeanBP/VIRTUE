@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using VirtueCore.Tours;
+using VirtueCore.Shared;
 
 public class CameraController : MonoBehaviour
 {
@@ -27,7 +28,7 @@ public class CameraController : MonoBehaviour
     private float sensitivity = 1f;
     [SerializeField] private float gamepadTurnDegreesPerSecond = 90f;
     [SerializeField] private float gamepadTiltDegreesPerSecond = 45f;
-    private float distance = 10f;
+    private float distance = 14f;
 
     private bool inTour = false;
     public float targetMoveDuration = 1.0f;
@@ -113,10 +114,6 @@ public class CameraController : MonoBehaviour
     }
 
     public Vector3 FocusPosition => focusPosition;
-
-    // The Sensitivity slider's value (Orbit Mouse turns by it too).
-    public float LookSensitivity => sliderSensitivity;
-    public bool InTour => inTour;
 
     // During a tour the camera's rotation is driven from here rather than by
     // re-aiming at the focus every frame: it turns smoothly from where it
@@ -227,6 +224,21 @@ public class CameraController : MonoBehaviour
         pivot.transform.position = target.transform.position;
         pivot.transform.parent = target.transform;
 
+        // The camera rig lives in render space and moves with each floating-
+        // origin recenter (WorldOrigin), as does the focus point.
+        WorldOrigin.AddRig(target);
+        WorldOrigin.AddRig(transform);
+        WorldOrigin.Shifted += OnOriginShifted;
+    }
+
+    private void OnDestroy()
+    {
+        WorldOrigin.Shifted -= OnOriginShifted;
+    }
+
+    private void OnOriginShifted(Vector3 delta)
+    {
+        focusPosition -= delta;
     }
 
     // Update is called once per frame
@@ -283,18 +295,25 @@ public class CameraController : MonoBehaviour
         float desiredXAngle = pitch;
 
         Quaternion rotation = Quaternion.Euler(desiredXAngle, desiredYAngle, 0);
-        transform.position = target.position - (rotation * offset);
+        Vector3 toTarget = rotation * offset;
+        transform.position = target.position - toTarget;
 
         if (transform.position.y < target.position.y - 0.5f)
         {
             transform.position = new Vector3(transform.position.x, target.position.y - 0.5f, transform.position.z);
+            toTarget = target.position - transform.position;
         }
         if (looping == true)
         {
-            target.transform.position = new Vector3(0f, 0f, 0f);
+            target.transform.position = WorldOrigin.ToRender(Vector3.zero);
+            toTarget = target.position - transform.position;
         }
+        // Aim along the offset itself rather than LookAt(target): the camera
+        // sits only ~1 cm from the target, and subtracting two world
+        // positions that close loses precision far from the origin (out
+        // along a collider ring), which made turning move in visible steps.
         if (!inTour)
-            transform.LookAt(target);
+            transform.rotation = Quaternion.LookRotation(toTarget);
         else if (tourRotationActive)
             transform.rotation = Quaternion.Slerp(tourRotationStart, tourRotationEnd, tourRotationProgress);
         else
@@ -316,7 +335,7 @@ public class CameraController : MonoBehaviour
         }
         catch
         {
-            distance = 10f;
+            distance = 14f;
         }
         
         if (distance < 0.2f)
@@ -343,7 +362,7 @@ public class CameraController : MonoBehaviour
         orthoView = false;
         looping = false;
 
-        target.transform.position = new Vector3(0f, 0f, 0f);
+        target.transform.position = WorldOrigin.ToRender(Vector3.zero);
         // Reset pivot rotation
         pivot.localRotation = Quaternion.identity;
 
@@ -380,5 +399,9 @@ public class CameraController : MonoBehaviour
 
     // As the slider set it (a gamepad lowers `sensitivity` for its sticks).
     private float sliderSensitivity = 1f;
+
+    // The Sensitivity slider's value (Orbit Mouse turns by it too).
+    public float LookSensitivity => sliderSensitivity;
+    public bool InTour => inTour;
 
 }

@@ -410,9 +410,9 @@ public partial class StoreShotsDev
     {
         if (events.loadingEvent || events.activeCoroutines > 0)
             Debug.LogWarning($"[StoreVideo] event {c.@event} cued while the events are busy");
-        typeof(EventLoader).GetField("iEvt", Any).SetValue(events, c.@event);
+        typeof(VirtueCore.SceneLoading.EventLoaderBase).GetField("iEvt", Any).SetValue(events, c.@event);
         events.AnimateHits();
-        bool animating = (bool)typeof(EventLoader).GetField("animating", Any).GetValue(events);
+        bool animating = (bool)typeof(VirtueCore.SceneLoading.EventLoaderBase).GetField("animating", Any).GetValue(events);
         Debug.Log($"[StoreVideo] event {c.@event} at {c.start:0.00}s: speed {GetFloat("speed"):0.####}, before {GetFloat("timeBeforeCollision"):0.###} ns, after {GetFloat("timeAfterCollision"):0.###} ns, animating {animating}");
     }
 
@@ -451,7 +451,7 @@ public partial class StoreShotsDev
     // afterwards (start = false) back off, opaque, as built.
     private void PrepareOutlines(bool start)
     {
-        var lines = (List<GameObject>)typeof(ComponentMaker).GetField("lineObjects", Any).GetValue(models);
+        var lines = (List<GameObject>)typeof(VirtueCore.SceneLoading.ComponentMakerBase).GetField("lineObjects", Any).GetValue(models);
         foreach (GameObject go in lines)
         {
             if (go == null) continue;
@@ -466,14 +466,14 @@ public partial class StoreShotsDev
             go.SetActive(start);
         }
         // The fade's recorded alphas no longer hold.
-        typeof(ComponentMaker).GetField("componentFadeCache", Any).SetValue(models, null);
+        typeof(VirtueCore.SceneLoading.ComponentMakerBase).GetField("componentFadeCache", Any).SetValue(models, null);
         Debug.Log($"[StoreVideo] outlines {(start ? "ready" : "put back")}: {lines.Count}");
     }
 
     // The mesh renderers of parts given by their position in the model file.
     private List<Renderer> PartRenderers(int[] positions)
     {
-        var lookup = (VirtueCore.Models.PartLookup)typeof(ComponentMaker).GetField("partLookup", Any).GetValue(models);
+        var lookup = (VirtueCore.Models.PartLookup)typeof(VirtueCore.SceneLoading.ComponentMakerBase).GetField("partLookup", Any).GetValue(models);
         var parts = new HashSet<int>();
         VirtueCore.Models.PartLookup.ResolveInto(lookup, positions, null, false, parts);
         var list = new List<Renderer>();
@@ -570,12 +570,12 @@ public partial class StoreShotsDev
         return null;
     }
 
-    private float GetFloat(string field) => (float)typeof(EventLoader).GetField(field, Any).GetValue(events);
+    private float GetFloat(string field) => (float)typeof(VirtueCore.SceneLoading.EventLoaderBase).GetField(field, Any).GetValue(events);
 
     private void SetExplode(float value)
     {
         if (models.explodeSlider != null) models.explodeSlider.value = value;
-        var lastValue = typeof(ComponentMaker).GetField("lastSliderValue", Any);
+        var lastValue = typeof(VirtueCore.SceneLoading.ComponentMakerBase).GetField("lastSliderValue", Any);
         if (lastValue != null && !Mathf.Approximately((float)lastValue.GetValue(models), value)) models.Explode(value);
     }
 

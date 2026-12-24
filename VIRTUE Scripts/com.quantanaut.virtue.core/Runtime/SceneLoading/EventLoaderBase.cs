@@ -210,6 +210,10 @@ namespace VirtueCore.SceneLoading
         // field to it).
         protected virtual void ShowInfo(string info) => EventInfo.text = info;
 
+        // Outside a tour, after the speed and time before are worked out each
+        // frame: an edition's tool may put its own in (Desktop's DEV video).
+        protected virtual void OverridePlayback(ref float playSpeed, ref float timeBefore) { }
+
         // The speed row's height in the event menu, and fitting the menu
         // around it (see BuildSpeedRow).
         protected virtual float SpeedRowY(float row) => ((RectTransform)fileDropdown.transform).anchoredPosition.y + row;
@@ -1231,6 +1235,7 @@ namespace VirtueCore.SceneLoading
                     float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, fileSpeed, EventHeaderMath.MaxSpeed) : fileSpeed;
                     speed = Mathf.Min(evtSpeed * speedScale, EventHeaderMath.MaxSpeed);
                     timeBeforeCollision = own != null ? EventHeaderMath.Own(own.time_before, fileBefore, EventHeaderMath.MaxTime) : fileBefore;
+                    OverridePlayback(ref speed, ref timeBeforeCollision);
                 }
                 float evtAfter = own != null ? EventHeaderMath.Own(own.time_after, fileAfter, EventHeaderMath.MaxTime) : fileAfter;
                 timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : evtAfter;
@@ -1355,6 +1360,40 @@ namespace VirtueCore.SceneLoading
                 }
             }
         }
+
+#if VIRTUE_DEV
+        // DEV builds: the current event as it is at event time t (the clock's
+        // reading), paused there, for DevProbe dumps ("EventLoader.DevAt=2.5";
+        // "2.5@1": event 1 at 2.5).
+        public void DevAt(string arg)
+        {
+            if (loadingEvent || hitObjects == null || iEvt < 0 || iEvt >= hitObjects.Length) return;
+            string[] parts = arg.Split('@');
+            float t = float.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+            animating = false;
+            looping = false;
+            int next = 0;
+            if (parts.Length > 1)
+            {
+                int want = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                if (want < 0 || want >= hitObjects.Length) return;
+                if (want != iEvt)
+                {
+                    SyncPlayback(iEvt);
+                    while (!playback.HideSome(iEvt, ref next, int.MaxValue)) { }
+                    particles.HideAll();
+                    iEvt = want;
+                    next = 0;
+                }
+            }
+            SyncPlayback(iEvt);
+            while (!playback.HideSome(iEvt, ref next, int.MaxValue)) { }
+            playback.Restart(iEvt);
+            playback.Advance(iEvt, t);
+            particles.Animate(iEvt, t);
+            UnityEngine.Debug.Log("DevAt " + arg + " event " + iEvt);
+        }
+#endif
 
         public bool Looping => looping;
 
