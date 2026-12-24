@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 
 MISSING = object()
@@ -293,6 +294,14 @@ def share(scene, min_chars=40):
     lib = scene.setdefault("library", {})
     colls = lib.setdefault("collections", {})
     keep = {"position", "rotation", "name", "group", "draw_order", "time"}
+    # Functions an event defines for itself exist only inside that event (and
+    # the same name can mean different things in two events), so an object
+    # calling one stays where it is.
+    own = set()
+    for e in scene.get("events") or []:
+        if isinstance(e, dict) and isinstance(e.get("functions"), dict):
+            own |= {n.split("(")[0].strip() for n in e["functions"]}
+    calls_own = re.compile(r"\b(?:%s)\s*\(" % "|".join(map(re.escape, sorted(own)))) if own else None
     saved = 0
     for key, objs in containers(scene):
         sigs = {}
@@ -303,6 +312,8 @@ def share(scene, min_chars=40):
             if not body:
                 continue
             s = json.dumps(body, sort_keys=True, separators=(",", ":"))
+            if calls_own and calls_own.search(s):
+                continue
             if len(s) >= min_chars:
                 sigs.setdefault(s, []).append(i)
         for s, idx in sigs.items():

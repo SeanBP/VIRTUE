@@ -64,21 +64,30 @@ def main(root):
         colls = lib.get("collections") or {}
         params = set((lib.get("params") or {}))
         funcs = {k.split("(")[0] for k in (lib.get("functions") or {})}
-        objs = []
+        objs = []   # (object, the functions it can call)
 
-        def walk(o):
+        def walk(o, fs):
             if isinstance(o, dict):
-                objs.append(o)
+                objs.append((o, fs))
                 for v in o.values():
-                    walk(v)
+                    walk(v, fs)
             elif isinstance(o, list):
                 for v in o:
-                    walk(v)
-        walk(j)
-        for o in objs:
+                    walk(v, fs)
+        # An event's own "functions" are visible only inside that event.
+        event_fns = []
+        for k, v in j.items():
+            if k != "events":
+                walk(v, funcs)
+        for e in j.get("events") or []:
+            own = e.get("functions") if isinstance(e, dict) and isinstance(e.get("functions"), dict) else {}
+            fs = funcs | {n.split("(")[0] for n in own}
+            event_fns.append((own, fs))
+            walk(e, fs)
+        for o, _ in objs:
             if isinstance(o.get("params"), dict):
                 params |= set(o["params"])
-        for o in objs:
+        for o, fs in objs:
             c = o.get("collection")
             if isinstance(c, str) and c not in colls and c != "nowhere":
                 problems.append("%s: collection \"%s\" not in library" % (rel, c))
@@ -86,13 +95,15 @@ def main(root):
                 for text in strings(o.get(f)):
                     if text.startswith("#"):
                         continue    # a color
-                    bad = names_in(text) - KNOWN - params - funcs
+                    bad = names_in(text) - KNOWN - params - fs
                     if bad:
                         problems.append("%s: unknown %s in %s \"%s\"" % (rel, sorted(bad), f, text[:60]))
-        for k, body in (lib.get("functions") or {}).items():
-            bad = names_in(body) - KNOWN - params - funcs
-            if bad:
-                problems.append("%s: function %s uses unknown %s" % (rel, k, sorted(bad)))
+        for fns, fs in [(lib.get("functions") or {}, funcs)] + event_fns:
+            for k, body in fns.items():
+                args = {a.strip() for a in k[k.find("(") + 1:k.rfind(")")].split(",")} if "(" in k else set()
+                bad = names_in(body) - KNOWN - params - fs - args
+                if bad:
+                    problems.append("%s: function %s uses unknown %s" % (rel, k, sorted(bad)))
     shown = {}
     for p in problems:
         key = p.split(":")[0]
