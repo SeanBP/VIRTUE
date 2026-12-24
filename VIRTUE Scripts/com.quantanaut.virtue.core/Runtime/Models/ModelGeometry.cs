@@ -342,9 +342,15 @@ namespace VirtueCore.Models
             lineRenderer.endColor = color;
             // (its own material: its queue is set per part, and tours fade
             // its alpha)
-            Material material = new Material(glowing && VirtueCore.Shared.EventMaterials.GlowLineShader != null
+            bool glows = glowing >= 0f && VirtueCore.Shared.EventMaterials.GlowLineShader != null;
+            Material material = new Material(glows
                 ? VirtueCore.Shared.EventMaterials.GlowLineShader : Cutaway.LineShader) { name = "Line" };
             material.color = new Color(1f, 1f, 1f, rgba[3]);
+            if (glows)
+            {
+                material.SetFloat("_Glow", Mathf.Clamp01(glowing));
+                material.SetFloat("_Cut", 1f);   // (cut away with the model)
+            }
             material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
             lineRenderer.sharedMaterial = material;
             lineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -363,7 +369,7 @@ namespace VirtueCore.Models
         // A glow sprite's mesh (Hidden/VIRTUE/EventGlow, standing still):
         // one quad, its corners all at the middle for the shader to spread,
         // size across; white, so the colour is the material's _Color.
-        public static Mesh GlowQuad(float size, int number)
+        public static Mesh GlowQuad(float size, int number, float glow = 1f)
         {
             var corners = new Vector2[] { new Vector2(-1f, -1f), new Vector2(1f, -1f), new Vector2(1f, 1f), new Vector2(-1f, 1f) };
             var info = new List<Vector4>();
@@ -384,27 +390,25 @@ namespace VirtueCore.Models
             mesh.SetUVs(4, new List<Vector2>(corners));
             mesh.SetUVs(5, white);
             mesh.SetUVs(6, white);
+            float g = Mathf.Clamp01(glow);   // (the glow's profile, Hidden/VIRTUE/EventGlow)
+            mesh.SetUVs(7, new List<Vector2> { new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f) });
             mesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * size);
             return mesh;
         }
 
-        // The component being built is glowing ("glow": true): soft light
-        // instead of a lit surface (see PartShader).
-        [ThreadStatic] private static bool glowing;
+        // The glow g of the component being built (a line's: see MakeLine),
+        // negative for none.
+        [ThreadStatic] private static float glowing = -1f;
 
         // A part's shader: Hidden/VIRTUE/ModelDiffuse (Transparent/Diffuse,
-        // with the cutaway: Cutaway), or for a glowing one
-        // Hidden/VIRTUE/GlowSolid (unshaded light added to what is behind).
-        private static Shader PartShader()
-        {
-            Shader glow = glowing ? VirtueCore.Shared.EventMaterials.GlowSolidShader : null;
-            return glow != null ? glow : Cutaway.PartShader;
-        }
+        // with the cutaway: Cutaway). (Glow is for spheroids and lines only.)
+        private static Shader PartShader() => Cutaway.PartShader;
 
-        // A glowing spheroid ("glow": true): soft light that always faces
-        // the camera, brightest in the middle and fading to nothing at its
-        // edge (Hidden/VIRTUE/ModelGlow), the shape of its spheroid's outline
+        // A glowing spheroid ("glow": a number g from 0 to 1, or true): light
+        // that always faces the camera (Hidden/VIRTUE/ModelGlow), at g = 1
+        // brightest in the middle and fading to nothing at its edge, at
+        // g = 0 a crisp, even disc; the shape of its spheroid's outline
         // on screen: round for a sphere, an ellipse for a stretched or
         // flattened one, turned with it. Light, haze, far stars, gas. It has
         // no outline or name tag and can't be clicked.
@@ -459,6 +463,7 @@ namespace VirtueCore.Models
             var s1 = new Vector2[4 * n];
             var corners = new Vector2[4 * n];
             var color = new Vector4[4 * n];
+            var glow = new Vector2[4 * n];
             var triangles = new int[6 * n];
             Bounds bounds = default;
             for (int i = 0; i < n; i++)
@@ -487,6 +492,7 @@ namespace VirtueCore.Models
                     s1[v] = m1;
                     corners[v] = new Vector2(k == 1 || k == 2 ? 1f : -1f, k >= 2 ? 1f : -1f);
                     color[v] = col;
+                    glow[v] = new Vector2(Mathf.Clamp01(c.glow), 0f);
                 }
                 int t = 6 * i, b0 = 4 * i;
                 triangles[t] = b0; triangles[t + 1] = b0 + 2; triangles[t + 2] = b0 + 1;
@@ -501,6 +507,7 @@ namespace VirtueCore.Models
             mesh.SetUVs(2, s1);
             mesh.SetUVs(4, corners);
             mesh.SetUVs(5, color);
+            mesh.SetUVs(7, glow);
             mesh.SetTriangles(triangles, 0);
             mesh.bounds = bounds;
             return mesh;
@@ -1022,7 +1029,7 @@ namespace VirtueCore.Models
             // part (GlowField), when the first of them comes up.
             var glowFields = new Dictionary<string, List<Components>>();
             foreach (var c in sortedComponents)
-                if (c != null && c.glow && string.IsNullOrEmpty(c.skip_reason) && !string.IsNullOrWhiteSpace(c.group) &&
+                if (c != null && c.Glows && string.IsNullOrEmpty(c.skip_reason) && !string.IsNullOrWhiteSpace(c.group) &&
                     (c.type ?? "").ToLowerInvariant().Contains("s") && IsSpheroidType(c.type))
                 {
                     string key = c.group.Trim().ToLowerInvariant() + "|" + c.index;
@@ -1164,7 +1171,7 @@ namespace VirtueCore.Models
                     rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
-                else if (typeLower.Contains("s") && data.glow && !string.IsNullOrWhiteSpace(data.group) &&
+                else if (typeLower.Contains("s") && data.Glows && !string.IsNullOrWhiteSpace(data.group) &&
                          glowFields.TryGetValue(data.group.Trim().ToLowerInvariant() + "|" + data.index, out var field) && field.Count > 1)
                 {
                     if (field[0] != data) continue;   // (built with the first)
@@ -1173,7 +1180,7 @@ namespace VirtueCore.Models
                     rawOrder.Add(sortedComponents.Count - index);
                     detCount++;
                 }
-                else if (typeLower.Contains("s") && data.glow)
+                else if (typeLower.Contains("s") && data.Glows)
                 {
                     if (!(GlowSize(data, result.Warnings) > 0f)) continue;
                     PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount);
@@ -1198,7 +1205,7 @@ namespace VirtueCore.Models
                 }
             }
 
-            glowing = false;
+            glowing = -1f;
             MoveToTransparentBand(result.DetectorParts, rawOrder);
             return result;
         }

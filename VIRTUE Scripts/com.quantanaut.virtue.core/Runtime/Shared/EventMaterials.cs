@@ -175,46 +175,35 @@ namespace VirtueCore.Shared
             return lineMaterials[i];
         }
 
-        // ---- Glow ("glow": true: soft light instead of a lit surface) ----
-        private static Shader glowSolid, glowLine, glowSprite;
-        private static Material glowLineMaterial;
+        // ---- Glow ("glow": light instead of a lit surface; spheroids and curves) ----
+        private static Shader glowLine, glowSprite;
+        private static readonly System.Collections.Generic.Dictionary<float, Material> glowLineMaterials =
+            new System.Collections.Generic.Dictionary<float, Material>();
 
-        public static Shader GlowSolidShader => glowSolid != null ? glowSolid : glowSolid = Resources.Load<Shader>("VirtueShaders/GlowSolid");
         public static Shader GlowLineShader => glowLine != null ? glowLine : glowLine = Resources.Load<Shader>("VirtueShaders/GlowLine");
         public static Shader GlowSpriteShader => glowSprite != null ? glowSprite : glowSprite = Resources.Load<Shader>("VirtueShaders/EventGlow");
 
-        // A glowing solid event object's material, in the given colour (see
-        // Hidden/VIRTUE/GlowSolid); see-through, so it draws with them (step 4).
-        public static Material GlowSolid(float[] rgba)
+        // The shared material of glowing event tracks and lines of glow g
+        // (0 crisp to 1 soft; their colour is the LineRenderer's): one for
+        // each g in use.
+        public static Material GlowLine(float g)
         {
             PrepareDepth();
-            Shader shader = GlowSolidShader;
-            if (shader == null) return Make(rgba);
-            return new Material(shader)
-            {
-                name = "Event Glow",
-                color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]),
-                renderQueue = RenderOrder.EventQueue
-            };
-        }
-
-        // The shared material of glowing event tracks and lines (their colour
-        // is the LineRenderer's).
-        public static Material GlowLine()
-        {
-            PrepareDepth();
-            if (glowLineMaterial == null)
+            g = Mathf.Clamp01(g);
+            if (!glowLineMaterials.TryGetValue(g, out Material material) || material == null)
             {
                 Shader shader = GlowLineShader;
                 if (shader == null) return Line(new Color(1f, 1f, 1f, 0.5f));
-                glowLineMaterial = new Material(shader)
+                material = new Material(shader)
                 {
                     name = "Event Glow Line",
                     renderQueue = RenderOrder.EventQueue,
                     hideFlags = HideFlags.DontUnloadUnusedAsset
                 };
+                material.SetFloat("_Glow", g);
+                glowLineMaterials[g] = material;
             }
-            return glowLineMaterial;
+            return material;
         }
 
         // A glowing round event object's material (a hit: a soft sprite facing

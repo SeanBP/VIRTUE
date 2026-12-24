@@ -25,7 +25,7 @@ namespace VirtueCore.Events
     // one material per look, and each frame the showing particles take
     // spheres from their look's pool.
     //
-    // Glow particles ("glow": true) are not spheres: a GlowBatch draws all of
+    // Glow particles ("glow": a number from 0 to 1, or true) are not spheres: a GlowBatch draws all of
     // a list's in one mesh.
     //
     // A sphere whose colour changes (formulas of t, Particle.colorAt) has a
@@ -299,7 +299,7 @@ namespace VirtueCore.Events
                 if (item == null) continue;   // never inside its boundary
                 Tagged tagged = TagFor(p, item);
                 if (tagged != null) tags.Add(tagged);
-                if (p.glow)
+                if (p.Glows)
                 {
                     glowing.Add(GlowItem(p, item));
                     continue;
@@ -319,6 +319,7 @@ namespace VirtueCore.Events
             at = new GlowBatch.PlaceAt(item.at),
             colorAt = p.colorAt,
             size = p.size * units,
+            glow = p.glow,
             grows = GrowthOf(p),
             color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f }
         };
@@ -493,7 +494,7 @@ namespace VirtueCore.Events
                         item = MakeItem(p, "event " + eventIndex + ", particle " + j);
                         Tagged g = item != null ? TagFor(p, item) : null;
                         if (g != null) tagged.Add(g);
-                        if (item != null && p.glow) glowing.Add(GlowItem(p, item));
+                        if (item != null && p.Glows) glowing.Add(GlowItem(p, item));
                         else if (item != null) item.look = LookFor(p, item, makeMaterial);
                     }
                     catch (Exception ex)
@@ -501,7 +502,7 @@ namespace VirtueCore.Events
                         failed?.Invoke(ex);
                         yield break;
                     }
-                    if (item != null && !p.glow) made.Add(item);
+                    if (item != null && !p.Glows) made.Add(item);
                 }
                 if (clock.Elapsed.TotalMilliseconds > budgetMs)
                 {

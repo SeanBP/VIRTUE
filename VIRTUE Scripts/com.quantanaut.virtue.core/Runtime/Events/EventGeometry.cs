@@ -54,27 +54,21 @@ namespace VirtueCore.Events
             renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, EventMaterials.IsOpaque(material.color));
         }
 
-        // A solid event object's look: its material, or with "glow": true
-        // soft light (Hidden/VIRTUE/GlowSolid).
+        // A solid event object's look: its material. (Glow is for spheroids
+        // and curves only; FileFormat rejects it on other shapes.)
         private static void SetLook(Renderer renderer, EventObject o, float[] rgba, Func<float[], Material> makeMaterial,
                                     RenderOrder.EventKind kind, int index)
         {
-            if (o != null && o.glow)
-            {
-                renderer.sharedMaterial = EventMaterials.GlowSolid(rgba ?? new float[] { 1f, 1f, 1f, 1f });
-                renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, false);
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                return;
-            }
             SetEventMaterial(renderer, makeMaterial(rgba), kind, index);
         }
 
-        // A glowing hit: a soft round sprite facing the camera, size across.
+        // A glowing hit: a round sprite facing the camera, size across, of
+        // its glow g (Hidden/VIRTUE/EventGlow).
         private static GameObject GlowHit(Hits hit, float totScale, int index)
         {
             float[] rgba = hit.color_rgba ?? new float[] { 1f, 1f, 1f, 1f };
             var go = new GameObject("Event Hit", typeof(MeshFilter), typeof(MeshRenderer));
-            go.GetComponent<MeshFilter>().sharedMesh = VirtueCore.Models.ModelGeometry.GlowQuad(hit.size * totScale, index);
+            go.GetComponent<MeshFilter>().sharedMesh = VirtueCore.Models.ModelGeometry.GlowQuad(hit.size * totScale, index, hit.glow);
             go.transform.position = new Vector3(-hit.position[0] * totScale, hit.position[1] * totScale, hit.position[2] * totScale);
             MeshRenderer renderer = go.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = EventMaterials.GlowSprite(rgba);
@@ -312,7 +306,7 @@ namespace VirtueCore.Events
             {
                 Hits JsonHitObject = hits[j];
                 timeData[j] = JsonHitObject.time_ns;
-                if (JsonHitObject.glow)
+                if (JsonHitObject.Glows)
                 {
                     eventHitObjects[j] = GlowHit(JsonHitObject, totScale, j);
                     continue;
@@ -731,7 +725,7 @@ namespace VirtueCore.Events
                 EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
             }
 
-            segmentGlow = false;
+            segmentGlow = -1f;
             segmentColor = null;
             segmentWidth = null;
             return (eventTracks, eventTrackTimes);
@@ -739,7 +733,7 @@ namespace VirtueCore.Events
 
         // The track whose segments MakeSegment is making: its glow and its
         // changing colour, over its time.
-        private static bool segmentGlow;
+        private static float segmentGlow = -1f;   // (negative: none)
         private static ColorFormula segmentColor;
         private static float segmentStart, segmentEnd;
 
@@ -789,7 +783,7 @@ namespace VirtueCore.Events
             }
             finally
             {
-                segmentGlow = false;
+                segmentGlow = -1f;
                 segmentColor = null;
                 segmentWidth = null;
             }
@@ -805,11 +799,11 @@ namespace VirtueCore.Events
             lineRenderer.SetPosition(1, b);
             lineRenderer.startWidth = lineWidth;
             lineRenderer.endWidth = lineWidth;
-            lineRenderer.sharedMaterial = segmentGlow ? EventMaterials.GlowLine() : EventMaterials.Line(color);
+            lineRenderer.sharedMaterial = segmentGlow >= 0f ? EventMaterials.GlowLine(segmentGlow) : EventMaterials.Line(color);
             lineRenderer.startColor = color;
             lineRenderer.endColor = color;
             // Solid tracks are depth-sorted with the other solid event objects.
-            lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) && !segmentGlow ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
+            lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) && segmentGlow < 0f ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
             segment.GetComponent<Renderer>().enabled = false;
             ChangingColor.Add(segment, segmentColor, segmentStart, segmentEnd);
             if (segmentWidth != null)

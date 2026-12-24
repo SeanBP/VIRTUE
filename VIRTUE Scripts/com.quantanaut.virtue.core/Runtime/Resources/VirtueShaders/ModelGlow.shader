@@ -11,6 +11,15 @@
 // half-axes (turned): the outline of the points x^T S^-1 x <= 1 seen along
 // the view is the ellipse of S's top-left 2 x 2 in view space (exact for
 // a far camera, close for a near one).
+//
+// Each glow's g (0 to 1, the file's "glow"; true is 1) is in TEXCOORD7,
+// and shapes its profile as Hidden/VIRTUE/EventGlow's does: a crisp disc
+// at g = 0, the soft glow at 1.
+//
+// Cut away on one side of the cutaway plane while it is on, as model parts
+// are (VirtueCore.Models.Cutaway; see ModelDiffuse): a fragment is drawn
+// where dot(world position, plane.xyz) + plane.w >= 0, its world position
+// on the quad facing the camera through the glow's middle.
 Shader "Hidden/VIRTUE/ModelGlow"
 {
     Properties
@@ -39,6 +48,8 @@ Shader "Hidden/VIRTUE/ModelGlow"
 
             float4 _Color;
             float _Spread;
+            float _VirtueCutOn;
+            float4 _VirtueCutPlane;
 
             // Half-axes smaller than this many pixels are drawn this size and
             // dimmer by the ratio, so far ones don't flicker as they cross
@@ -53,6 +64,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
                 float4 color : TEXCOORD5;
                 float4 info : TEXCOORD0;     // w: dither offset
                 float2 corner : TEXCOORD4;   // -1 or 1 each way
+                float glow : TEXCOORD7;      // g, 0 to 1
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -60,7 +72,8 @@ Shader "Hidden/VIRTUE/ModelGlow"
             {
                 float4 pos : SV_POSITION;
                 float4 color : COLOR;
-                float3 uv : TEXCOORD0;
+                float4 uv : TEXCOORD0;       // corner, dither offset, g
+                float3 world : TEXCOORD1;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -104,17 +117,29 @@ Shader "Hidden/VIRTUE/ModelGlow"
                     return o;
                 }
 
-                view.xy += v.corner.x * r1 * e1 + v.corner.y * r2 * e2;
+                float2 offset = v.corner.x * r1 * e1 + v.corner.y * r2 * e2;
+                view.xy += offset;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
-                o.uv = float3(v.corner, v.info.w);
+                o.uv = float4(v.corner, v.info.w, saturate(v.glow));
+                // (the view's turn is a rotation: its transpose turns back)
+                o.world = mul(unity_ObjectToWorld, float4(v.vertex.xyz * _Spread, 1)).xyz
+                        + mul(float3(offset, 0), (float3x3)UNITY_MATRIX_V);
                 return o;
             }
 
             float4 frag (v2f i) : SV_Target
             {
-                float f = saturate(1.0 - dot(i.uv.xy, i.uv.xy));
-                float a = i.color.a * f * f;
+                if (_VirtueCutOn > 0.5)
+                    clip(dot(i.world, _VirtueCutPlane.xyz) + _VirtueCutPlane.w);
+                float r2 = dot(i.uv.xy, i.uv.xy);
+                float f = saturate(1.0 - r2);
+                float g = i.uv.w;
+                float r = sqrt(r2);
+                float w = max(0.3 * g, 1.5 * fwidth(r));
+                float sharp = 1.0 - smoothstep(1.0 - w, 1.0, r);
+                // (g = 1 exactly as the glow always was)
+                float a = g >= 1.0 ? i.color.a * f * f : i.color.a * lerp(sharp, f * f, g);
                 clip(a - 0.0002);
                 // Hundreds of very faint glows add up to smooth light only if
                 // each one's fractions of a colour step survive rounding: a

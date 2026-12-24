@@ -341,8 +341,26 @@ namespace VirtueCore.SceneLoading
             if (speedCaption != null) speedCaption.text = VirtueCore.Shared.EventSpeedRow.Caption(speedScale);
         }
 
+        // The Experiment line under the scene title is always empty: the event
+        // information moves up into its place, right under the title, and the
+        // line is hidden (it takes no room).
+        private void CloseInfoGap()
+        {
+            if (EventInfo == null || Experiment == null) return;
+            RectTransform info = EventInfo.rectTransform, line = Experiment.rectTransform;
+            if (info.parent == null) return;
+            var corners = new Vector3[4];
+            line.GetWorldCorners(corners);
+            float lineTop = ((RectTransform)info.parent).InverseTransformPoint(corners[1]).y;
+            info.GetWorldCorners(corners);
+            float infoTop = ((RectTransform)info.parent).InverseTransformPoint(corners[1]).y;
+            if (lineTop > infoTop) info.anchoredPosition += new Vector2(0f, lineTop - infoTop);
+            Experiment.gameObject.SetActive(false);
+        }
+
         protected virtual void Start()
         {
+            CloseInfoGap();
             componentMaker = FindAnyObjectByType<ComponentMakerBase>();
             DropdownReselect.Attach(fileDropdown, ReloadSelected);
             AttachFileBrowser();

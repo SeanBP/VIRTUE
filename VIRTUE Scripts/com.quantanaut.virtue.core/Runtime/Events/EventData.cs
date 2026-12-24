@@ -108,12 +108,15 @@ namespace VirtueCore.Events
     [System.Serializable]
     public class EventObject
     {
-        // Soft light instead of a lit surface: a particle or hit is a round
-        // sprite, brightest in the middle and fading to nothing at its size
-        // across (particles: see GlowBatch); a track or line a band fading
-        // to nothing at its edges; a block, hexahedron, cluster or jet an
-        // unshaded shape adding its light to what is behind it.
-        public bool glow = false;
+        // Light instead of a lit surface, particles, hits, tracks and lines
+        // only: g from 0 (crisp) to 1 (soft; the file's true), or negative
+        // for none (false, or not given; FileFormat.ReadGlow). A particle or
+        // hit is then a round sprite facing the camera, its size across
+        // (particles: see GlowBatch), at g = 1 brightest in the middle and
+        // fading to nothing at its edge; a track or line a band, at g = 1
+        // fading to nothing at its edges.
+        public float glow = -1f;
+        public bool Glows => glow >= 0f;
         // Optional, as on model components: a name tag shown over the object
         // while it shows, following it (see EventNameTags).
         public string name = "";

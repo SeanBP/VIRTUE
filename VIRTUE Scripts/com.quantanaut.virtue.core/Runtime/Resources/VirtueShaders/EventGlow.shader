@@ -8,6 +8,12 @@
 // Each sprite's position, how fast it changes and its colour are given at two
 // times, and the curve between them is worked out here (the colour blended
 // straight), so they only need working out a few times a second.
+//
+// Each sprite's glow g (0 to 1, the file's "glow"; true is 1) is in
+// TEXCOORD7. Its profile across, at r from the middle (1 at the edge):
+//   f(r) = lerp(1 - smoothstep(1 - w, 1, r), (1 - r*r)^2, g),
+//   w = max(0.3 g, 1.5 fwidth(r)),
+// a crisp disc (an edge about a pixel wide) at g = 0, the soft glow at 1.
 Shader "Hidden/VIRTUE/EventGlow"
 {
     Properties
@@ -55,6 +61,7 @@ Shader "Hidden/VIRTUE/EventGlow"
                 float4 c1 : TEXCOORD6;
                 float4 info : TEXCOORD0;     // size, start, end, dither offset
                 float2 corner : TEXCOORD4;   // -1 or 1 each way
+                float glow : TEXCOORD7;      // g, 0 to 1
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -62,7 +69,7 @@ Shader "Hidden/VIRTUE/EventGlow"
             {
                 float4 pos : SV_POSITION;
                 float4 color : COLOR;
-                float3 uv : TEXCOORD0;
+                float4 uv : TEXCOORD0;       // corner, dither offset, g
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -108,14 +115,20 @@ Shader "Hidden/VIRTUE/EventGlow"
                 view.xy += v.corner * size * 0.5;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
-                o.uv = float3(v.corner, v.info.w);
+                o.uv = float4(v.corner, v.info.w, saturate(v.glow));
                 return o;
             }
 
             float4 frag (v2f i) : SV_Target
             {
-                float f = saturate(1.0 - dot(i.uv.xy, i.uv.xy));
-                float a = i.color.a * f * f;
+                float r2 = dot(i.uv.xy, i.uv.xy);
+                float f = saturate(1.0 - r2);
+                float g = i.uv.w;
+                float r = sqrt(r2);
+                float w = max(0.3 * g, 1.5 * fwidth(r));
+                float sharp = 1.0 - smoothstep(1.0 - w, 1.0, r);
+                // (g = 1 exactly as the glow always was)
+                float a = g >= 1.0 ? i.color.a * f * f : i.color.a * lerp(sharp, f * f, g);
                 clip(a - 0.0002);
                 // Hundreds of very faint sprites add up to smooth light only
                 // if each one's fractions of a colour step survive rounding:

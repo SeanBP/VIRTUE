@@ -412,6 +412,17 @@ namespace VirtueCore.Shared
                 Leaf leaf = MakeCore(top, where);
                 if (chain.Count == 1)
                     foreach (string k in NotFields) leaf.fields.Remove(k);
+                // "glow": true, false or a number from 0 to 1, fixed (not a
+                // formula of t), spheroids and curves only (FileFormat.ReadGlow
+                // reads it)
+                if (leaf.fields.TryGetValue("glow", out object glow))
+                {
+                    string type = leaf.type.Trim().ToLowerInvariant();
+                    if (type == "hexahedron" || type == "tube")
+                        throw new FormatException(where + ": " + FileFormat.GlowOnlyMessage);
+                    if (!(glow is bool) && !(glow is double d && d >= 0.0 && d <= 1.0))
+                        throw new FormatException(where + ": \"glow\" must be true, false or a number from 0 to 1 (one value, not a formula)");
+                }
                 return leaf;
             }
 

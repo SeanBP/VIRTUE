@@ -350,6 +350,7 @@ namespace VirtueCore.Shared
                 if (OldObjectFields.Contains(key))
                     Reject(obj, where, key);
 
+            ReadGlow(obj, where, type == "particles" || type == "hits" || type == "tracks" || type == "lines");
             ReadFormulaFields(obj, type, where, rad);
             ReadColor(obj, where, true);
             Angles(obj, "angles", "angle_rad", rad, false, where);
@@ -590,7 +591,9 @@ namespace VirtueCore.Shared
                     Fill(c, tdd);
                 Reject(c, where, "color_rgba", "euler_angles_deg", "index");
 
-                if (c.TryGetValue("type", out object tv3) && tv3 is string t3 && t3.Trim().ToLowerInvariant() == "spheroid")
+                string t3 = c.TryGetValue("type", out object tv3) && tv3 is string ts3 ? ts3.Trim().ToLowerInvariant() : "";
+                ReadGlow(c, where, t3 == "spheroid" || t3 == "line");
+                if (t3 == "spheroid")
                     c["type"] = "sphereoid";   // the geometry code's name for it
                 // (a glow is round: its size can be one number, its diameter)
                 if (c.TryGetValue("size", out object size) && size is double across)
@@ -601,6 +604,23 @@ namespace VirtueCore.Shared
                 Rename(c, "draw_order", "index");
                 if (!c.ContainsKey("index")) c["index"] = (double)i;
             }
+        }
+
+        // "glow": true (1), false (none) or one number from 0 (crisp) to 1
+        // (soft), fixed for the object (not a formula of t), spheroids and
+        // curves only. Written back as the number the classes read, -1 for
+        // none (EventObject.glow, Components.glow).
+        public const string GlowOnlyMessage = "glow is only for spheroids and curves";
+
+        private static void ReadGlow(Dictionary<string, object> obj, string where, bool allowed)
+        {
+            if (!obj.TryGetValue("glow", out object g)) return;
+            double value;
+            if (g is bool b) value = b ? 1.0 : -1.0;
+            else if (g is double d && d >= 0.0 && d <= 1.0) value = d;
+            else throw new FormatException(where + ": \"glow\" must be true, false or a number from 0 to 1 (one value, not a formula)");
+            if (!allowed) throw new FormatException(where + ": " + GlowOnlyMessage);
+            obj["glow"] = value;
         }
 
         private static void NoShapeOrType(Dictionary<string, object> d, string where, bool noType)

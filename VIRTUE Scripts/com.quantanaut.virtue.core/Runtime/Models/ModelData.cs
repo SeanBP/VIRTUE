@@ -85,14 +85,16 @@ namespace VirtueCore.Models
         public float[] end;
         public float thickness = -1f;
 
-        // Soft light instead of a lit surface (as "glow" in events). A
-        // spheroid is then a round sprite that always faces the camera,
-        // brightest in the middle and fading to nothing at the largest of
-        // its sizes across (its rotation ignored; it can't be clicked); a
-        // line a band fading to nothing at its edges; a block, toroid or
-        // hexahedron an unshaded shape adding its light to what is behind it
-        // (Hidden/VIRTUE/GlowSolid).
-        public bool glow = false;
+        // Light instead of a lit surface (as "glow" in events), spheroids
+        // and lines only: g from 0 (crisp) to 1 (soft; the file's true), or
+        // negative for none (false, or not given; FileFormat.ReadGlow). A
+        // spheroid is then a sprite that always faces the camera, the
+        // outline of its spheroid on screen (it can't be clicked), at g = 1
+        // brightest in the middle and fading to nothing at its edge; a line
+        // a band, at g = 1 fading to nothing at its edges. See
+        // Hidden/VIRTUE/ModelGlow and GlowLine.
+        public float glow = -1f;
+        public bool Glows => glow >= 0f;
 
         // Hexahedron only: 8 corners [x, y, z] in the component's local frame
         // (before position/euler_angles_deg are applied) -- 4 front-face

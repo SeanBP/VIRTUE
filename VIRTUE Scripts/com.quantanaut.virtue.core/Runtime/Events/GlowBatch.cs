@@ -8,7 +8,7 @@ using VirtueCore.Shared;
 
 namespace VirtueCore.Events
 {
-    // Draws one event's glow particles ("glow": true) in a single mesh of
+    // Draws one event's glow particles ("glow": a number from 0 to 1, or true) in a single mesh of
     // camera-facing sprites (Hidden/VIRTUE/EventGlow), so tens of thousands
     // can show and move at once: a galaxy's stars, gas and dust.
     //
@@ -42,6 +42,7 @@ namespace VirtueCore.Events
             public float[] color;               // rgba
             public Func<double, double>[] colorAt;   // per channel, null = color's; null = none change
             public Func<double, double> grows;  // size as a multiple of `size`; null = it doesn't change
+            public float glow = 1f;             // g, 0 (crisp) to 1 (soft): Hidden/VIRTUE/EventGlow's profile
         }
 
         // Real time between worked-out positions, in seconds.
@@ -131,8 +132,9 @@ namespace VirtueCore.Events
             if (first < 1e20) loopStart = first;
 
             // (stream 0 never changes; 1 and 2 hold the two times, the same
-            // way: place, its change, colour)
-            const int Floats = 6;
+            // way: place, its change, colour; stream 0: size, start, end,
+            // dither offset, corner, glow)
+            const int Floats = 7;
             var still = new float[4 * n * Floats];
             var triangles = new int[6 * n];
             for (int i = 0; i < n; i++)
@@ -147,6 +149,7 @@ namespace VirtueCore.Events
                     still[o + 3] = (i * 37) % 1009;
                     still[o + 4] = k == 1 || k == 2 ? 1f : -1f;
                     still[o + 5] = k >= 2 ? 1f : -1f;
+                    still[o + 6] = Mathf.Clamp01(item.glow);
                 }
                 int v = 4 * i, q = 6 * i;
                 triangles[q] = v; triangles[q + 1] = v + 2; triangles[q + 2] = v + 1;
@@ -163,7 +166,8 @@ namespace VirtueCore.Events
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4, 2),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float32, 2, 0),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float16, 4, 1),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2));
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord7, VertexAttributeFormat.Float32, 1, 0));
                 // (not marked dynamic: written a slice at a time, a dynamic
                 // buffer can lose the rest)
                 mesh.SetVertexBufferData(still, 0, 0, still.Length, 0, Quiet);

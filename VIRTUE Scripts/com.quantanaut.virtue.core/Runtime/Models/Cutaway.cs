@@ -13,8 +13,10 @@ namespace VirtueCore.Models
     // For Front and Side the half on the camera's side (when pressed) goes;
     // the cut stays with the model as the camera moves round.
     // Model parts and lines are drawn with Hidden/VIRTUE/ModelDiffuse and
-    // ModelLine, which drop whatever is on the far side of the plane in the
-    // globals set here; events, grids and glowing parts aren't cut. While
+    // ModelLine, glowing spheroids with ModelGlow and glowing lines with
+    // GlowLine (_Cut on), which drop whatever is on the far side of the
+    // plane in the globals set here (a sky's stars too); events and grids
+    // aren't cut. While
     // cut, the back faces of the parts the plane goes through are drawn too,
     // so an opened part shows its inside (the rest look as when whole). A
     // model loaded anew starts whole (Clear).
