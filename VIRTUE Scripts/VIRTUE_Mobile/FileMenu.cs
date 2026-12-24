@@ -285,10 +285,11 @@ public class FileMenu : MonoBehaviour
         return k >= 0 && events.BrowserSource.dropdown.value == k;
     }
 
-    // As from the list's own browser: the selected file again reloads it
-    // (models and events); another is selected, and models and events load.
-    // A scene file with events goes to the event list (which loads its
-    // model too), any other to the model list.
+    // As from the list's own browser: the selected file again reloads it;
+    // another is selected, and it loads. One scene at a time: a scene file
+    // with events goes to the event list (which loads its still objects as
+    // the model); any other to the model list, after the previous scene's
+    // events are cleared (its moving objects, if any, then load as its events).
     private void Pick(int i)
     {
         if (i < 0 || i >= entries.Count) return;
@@ -301,6 +302,7 @@ public class FileMenu : MonoBehaviour
             string full = models.FullPathOf(j);
             int k = full != null && SceneFiles.HasEvents(full) ? EventIndexOf(j) : -1;
             if (k >= 0) { l = lists[1]; j = k; }
+            else events.ClearEventFile();
         }
         FileBrowser.Source s = l.source();
         if (s.dropdown.value == j) s.reselected?.Invoke(j);
@@ -340,7 +342,7 @@ public class FileMenu : MonoBehaviour
                 : FileKinds.Folder(path);
             switch (kind)
             {
-                case "Models": lastFolder = ""; models.AddPickedFile(path); break;
+                case "Models": lastFolder = ""; events.ClearEventFile(); models.AddPickedFile(path); break;
                 case "Events": lastFolder = ""; events.AddPickedFile(path); break;
                 case "Tours": lastFolder = ""; tours.AddPickedFile(path); break;
                 default:

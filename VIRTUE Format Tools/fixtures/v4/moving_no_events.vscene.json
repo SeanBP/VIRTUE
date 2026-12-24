@@ -1,0 +1,6 @@
+{"header":{"version":"4.0.0","title":"Moving, no events","units":{"length":"m","time":"ns","angle":"deg"}},
+"library":{"defaults":[{"type":"events","time_before":0,"time_after":63,"speed":10}]},
+"objects":[
+ {"type":"spheroid","size":1,"position":[0,0,0]},
+ {"type":"spheroid","size":0.5,"color":[1,0,0],"position":["cos(t/10)*3","0","sin(t/10)*3"]}
+]}

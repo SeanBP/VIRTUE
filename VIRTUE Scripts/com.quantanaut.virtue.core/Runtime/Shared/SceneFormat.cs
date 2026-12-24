@@ -773,6 +773,7 @@ namespace VirtueCore.Shared
         public delegate string IncludeReader(string from, string file, out string full);
 
         public const int MaxIncludeDepth = 8;
+        private const string Moving = "_moving";   // (an included file's header: it has moving objects)
         public const int MaxParts = 2000000;
 
         public static Dictionary<string, object> ToOldModel(Dictionary<string, object> root) =>
@@ -789,9 +790,21 @@ namespace VirtueCore.Shared
         {
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the file has no \"header\"");
-            Dictionary<string, object> old = ToOldModelOwn(root, header);
+            Dictionary<string, object> old = ToOldModelOwn(root, header, out bool moving);
+            var oldHeader = (Dictionary<string, object>)old["header"];
+            // Moving objects (its own or its includes') are the event menu's:
+            // header.scene_moving asks the loader to read the scene's event
+            // side too, even with no events (one unnamed event plays them).
+            void Done()
+            {
+                oldHeader.Remove(Moving);
+                if (moving) oldHeader[chainOfFiles.Count == 0 ? "scene_moving" : Moving] = true;
+            }
             if (!(header.TryGetValue("include", out object iv) && iv is List<object> includes) || includes.Count == 0)
+            {
+                Done();
                 return old;
+            }
             if (read == null || path == null) throw new FormatException("header.include: this build can't read included files yet");
             var components = (List<object>)old["components"];
             double rad = AngleRad(header), metres = MetresPer(header);
@@ -819,6 +832,7 @@ namespace VirtueCore.Shared
                 Dictionary<string, object> incOld;
                 try { incOld = ToOldModel(incRoot, full, read, chain2); }
                 catch (FormatException e) { throw new FormatException("\"" + file + "\": " + e.Message, e); }
+                if (incOld["header"] is Dictionary<string, object> ih && ih.ContainsKey(Moving)) moving = true;
                 var incHeader = (Dictionary<string, object>)incRoot["header"];
                 double incRad = AngleRad(incHeader);
                 double s = 1.0;
@@ -855,6 +869,7 @@ namespace VirtueCore.Shared
                     components.Add(c);
                 }
             }
+            Done();
             return old;
         }
 
@@ -1200,8 +1215,10 @@ namespace VirtueCore.Shared
             return i;
         }
 
-        private static Dictionary<string, object> ToOldModelOwn(Dictionary<string, object> root, Dictionary<string, object> header)
+        // moving: whether any top-level object depends on time (left out here).
+        private static Dictionary<string, object> ToOldModelOwn(Dictionary<string, object> root, Dictionary<string, object> header, out bool moving)
         {
+            bool anyMoving = false;
             var lib = new Library(root);
             double rad = AngleRad(header);
             var cx = new Context { lib = lib, fn = lib.functions, c = 0.0, rad = rad };
@@ -1209,7 +1226,15 @@ namespace VirtueCore.Shared
 
             var oldHeader = new Dictionary<string, object>();
             foreach (var kv in header)
-                if (kv.Key != "include") oldHeader[kv.Key] = kv.Value;
+                if (kv.Key == "units" && kv.Value is Dictionary<string, object> units)
+                {
+                    // (the model side's units: length and angle; time and energy are the events')
+                    var own = new Dictionary<string, object>();
+                    foreach (string k in new[] { "length", "angle" })
+                        if (units.TryGetValue(k, out object uv)) own[k] = uv;
+                    oldHeader["units"] = own;
+                }
+                else if (kv.Key != "include") oldHeader[kv.Key] = kv.Value;
 
             var components = new List<object>();
             timedText = null;
@@ -1222,7 +1247,7 @@ namespace VirtueCore.Shared
                     int top = i;
                     resolver.Leaves(o, top, where,
                         // (one that changes is an event object: shown with the events)
-                        leaf => { if (!Timed(leaf, cx)) components.Add(ModelLeaf(leaf, cx, where)); },
+                        leaf => { if (!Timed(leaf, cx)) components.Add(ModelLeaf(leaf, cx, where)); else anyMoving = true; },
                         miss =>
                         {
                             // kept in place (tours number parts by position); the loader skips it
@@ -1238,6 +1263,7 @@ namespace VirtueCore.Shared
                 }
             }
             timedText = null;
+            moving = anyMoving;
             return new Dictionary<string, object> { { "header", oldHeader }, { "components", components }, { Translated, true } };
         }
 
@@ -1533,14 +1559,18 @@ namespace VirtueCore.Shared
 
         // ------------------------------------------------------------ events
 
-        // modelName: the loader's name for an included file (header.model_file);
-        // selfPath: the loader's name for this file (its model, when it has
-        // still top-level objects).
-        public static Dictionary<string, object> ToOldEvents(Dictionary<string, object> root, Func<string, string> modelName = null,
-                                                             string selfPath = null)
+        // A scene's event side: its events, plus the moving objects of its
+        // top level and of its includes (read with `read`, relative to
+        // `path`), which show in every event. Still objects are the model
+        // side's (ToOldModel), except an event's own, which come with it.
+        public static Dictionary<string, object> ToOldEvents(Dictionary<string, object> root, string path = null, IncludeReader read = null) =>
+            ToOldEvents(root, path, read, new List<string>());
+
+        private static Dictionary<string, object> ToOldEvents(Dictionary<string, object> root, string path, IncludeReader read, List<string> chainOfFiles)
         {
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the file has no \"header\"");
+            var included = IncludedEventKinds(header, path, read, chainOfFiles);
             var lib = new Library(root);
             double rad = AngleRad(header);
             var cx = new Context { lib = lib, fn = lib.functions, rad = rad, c = SpeedOfLight(header) };
@@ -1550,13 +1580,7 @@ namespace VirtueCore.Shared
             var oldHeader = new Dictionary<string, object>();
             foreach (var kv in header)
             {
-                if (kv.Key == "include")
-                {
-                    if (kv.Value is List<object> inc && inc.Count > 0 && inc[0] is Dictionary<string, object> first &&
-                        first.TryGetValue("file", out object fv) && fv is string file)
-                        oldHeader["model_file"] = modelName != null ? modelName(file) : DefaultModelName(file);
-                    continue;
-                }
+                if (kv.Key == "include") continue;
                 oldHeader[kv.Key] = kv.Value;
             }
             Dictionary<string, object> ev = lib.eventsEntry;
@@ -1580,13 +1604,16 @@ namespace VirtueCore.Shared
                     }
                 if (playback.Count > 0) oldHeader["playback"] = playback;
             }
-            // Top-level objects show with every event: moving ones as event
-            // objects of each; still ones are the file's model, so the file
-            // itself is then the model (it brings its includes with it).
+            // Moving top-level objects (and includes') show with every event;
+            // still ones are the model side's.
             bool anyEvents = root.TryGetValue("events", out object ev0) && ev0 is List<object> l0 && l0.Count > 0;
-            if (root.TryGetValue("objects", out object tv) && tv is List<object> tops &&
-                Kinds(tops, resolver, cx, "objects", oldHeader, false) && selfPath != null)
-                oldHeader["model_file"] = selfPath;
+            if (root.TryGetValue("objects", out object tv) && tv is List<object> tops)
+                Kinds(tops, resolver, cx, "objects", oldHeader, false);
+            foreach (var kv in included)
+            {
+                if (!(oldHeader.TryGetValue(kv.Key, out object have) && have is List<object> hl)) oldHeader[kv.Key] = hl = new List<object>();
+                hl.AddRange(kv.Value);
+            }
 
             var events = new List<object>();
             if (root.TryGetValue("events", out object evv) && evv is List<object> list)
@@ -1627,6 +1654,59 @@ namespace VirtueCore.Shared
             if (!anyEvents && events.Count == 0 && HasEventKinds(oldHeader)) events.Add(new Dictionary<string, object>());
             paths = null; changing = null; timedText = null;
             return new Dictionary<string, object> { { "header", oldHeader }, { "events", events }, { Translated, true } };
+        }
+
+        // The moving objects of a header's includes (and theirs), by kind.
+        // They can't be moved, turned or rescaled yet (formulas and
+        // keyframes would have to be rewritten), so such an include of a
+        // file with moving objects is an error.
+        private static Dictionary<string, List<object>> IncludedEventKinds(Dictionary<string, object> header, string path, IncludeReader read,
+                                                                          List<string> chainOfFiles)
+        {
+            var kinds = new Dictionary<string, List<object>>();
+            if (!(header.TryGetValue("include", out object iv) && iv is List<object> includes) || includes.Count == 0 ||
+                read == null || path == null)
+                return kinds;   // (the model side reports includes it can't read)
+            for (int n = 0; n < includes.Count; n++)
+            {
+                string where = "header.include " + n;
+                if (!(includes[n] is Dictionary<string, object> inc) || !(inc.TryGetValue("file", out object fv) && fv is string file)) continue;
+                if (chainOfFiles.Count + 1 >= MaxIncludeDepth)
+                    throw new FormatException(where + ": includes nested more than " + MaxIncludeDepth + " deep");
+                string text = read(path, file, out string full);
+                foreach (string p in chainOfFiles)
+                    if (string.Equals(p, full, StringComparison.OrdinalIgnoreCase))
+                        throw new FormatException(where + ": \"" + file + "\" includes itself");
+                if (string.Equals(path, full, StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException(where + ": \"" + file + "\" includes itself");
+                if (!(MiniJson.Parse(text) is Dictionary<string, object> incRoot) || !IsScene(incRoot))
+                    throw new FormatException(where + ": \"" + file + "\" isn't a scene file");
+                Dictionary<string, object> incOld;
+                try { incOld = ToOldEvents(incRoot, full, read, new List<string>(chainOfFiles) { path }); }
+                catch (FormatException e) { throw new FormatException("\"" + file + "\": " + e.Message, e); }
+                var incHeader = (Dictionary<string, object>)incOld["header"];
+                if (!HasEventKinds(incHeader)) continue;
+                bool placed = inc.ContainsKey("position") || inc.ContainsKey("rotation") ||
+                              (inc.TryGetValue("scale", out object sv) && !(sv is double sd && sd == 1.0));
+                var own = (Dictionary<string, object>)incRoot["header"];
+                if (placed || MetresPer(own) != MetresPer(header) || TimeNs(own) != TimeNs(header))
+                    throw new FormatException(where + ": \"" + file + "\" has moving objects, which can't yet be moved, turned, " +
+                                              "rescaled or given other units by an include");
+                foreach (var kv in incHeader)
+                    if (kv.Value is List<object> l && EventKinds.Contains(kv.Key))
+                    {
+                        if (!kinds.TryGetValue(kv.Key, out List<object> have)) kinds[kv.Key] = have = new List<object>();
+                        have.AddRange(l);
+                    }
+            }
+            return kinds;
+        }
+
+        private static double TimeNs(Dictionary<string, object> header)
+        {
+            string time = header.TryGetValue("units", out object u) && u is Dictionary<string, object> units &&
+                          units.TryGetValue("time", out object t) && t is string ts ? ts : "ns";
+            return EventHeaderMath.TryTimeUnitToNs(time, out double n) ? n : 1.0;
         }
 
         public static string DefaultModelName(string file)
@@ -1671,12 +1751,13 @@ namespace VirtueCore.Shared
         // Model parts of an event (or, in the header, of every event).
         public const string ModelParts = "model_components";
 
+        private static readonly HashSet<string> EventKinds = new HashSet<string>(StringComparer.Ordinal)
+            { "particles", "hits", "hexahedrons", "blocks", "clusters", "jets", "tracks", "lines" };
+
         private static bool HasEventKinds(Dictionary<string, object> owner)
         {
             foreach (var kv in owner)
-                if (kv.Value is List<object> l && l.Count > 0 && kv.Key != ModelParts &&
-                    (kv.Key == "particles" || kv.Key == "hits" || kv.Key == "hexahedrons" || kv.Key == "blocks" ||
-                     kv.Key == "clusters" || kv.Key == "jets" || kv.Key == "tracks" || kv.Key == "lines"))
+                if (kv.Value is List<object> l && l.Count > 0 && EventKinds.Contains(kv.Key))
                     return true;
             return false;
         }

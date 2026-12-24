@@ -25,7 +25,8 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private const string DefaultModel = "Particle Physics/BNL/EIC/ePIC Model.vscene.json";
+    // (the same scene as EventLoader's default: one scene at a time)
+    private const string DefaultModel = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
     private string filename = DefaultModel;
     private string lastFilename = null;
     private StreamReader source;
@@ -909,7 +910,8 @@ public class ComponentMaker : MonoBehaviour
                     // gives neither, the event file's).
                     VirtueCore.Models.ModelScale.FromModel(scale, componentListWrapper.header.length_unit, componentListWrapper.header.units_given);
 
-                    string companion = componentListWrapper.header.event_file;
+                    // (a scene with moving objects: its own event side)
+                    string companion = componentListWrapper.header.scene_moving ? filename : componentListWrapper.header.event_file;
                     if ((chaseCompanion || restoringSettings) && !string.IsNullOrEmpty(companion) && eventLoader != null)
                     {
                         // A level (a model with tokens): its event file is the

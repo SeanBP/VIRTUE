@@ -92,6 +92,7 @@ public class FileMenu : MonoBehaviour
             pick = Pick,
         };
         this.models = models;
+        this.events = events;
 
         if (!BuildSettings(pause, start)) yield break;
         ShowNames();
@@ -278,6 +279,7 @@ public class FileMenu : MonoBehaviour
     // Each file once: the scene files (the model list holds them all; the
     // event list holds the same ones) and the tours.
     private ComponentMaker models;
+    private EventLoader events;
 
     private void OpenBrowser()
     {
@@ -327,8 +329,10 @@ public class FileMenu : MonoBehaviour
     }
 
     // As from the list's own browser: the selected file again reloads it;
-    // another is selected, and it loads. A scene file with events goes to
-    // the event list (which loads its model too), any other to the model list.
+    // another is selected, and it loads. One scene at a time: a scene file
+    // with events goes to the event list (which loads its still objects as
+    // the model); any other to the model list, after the previous scene's
+    // events are cleared (its moving objects, if any, then load as its events).
     private void Pick(int i)
     {
         if (i < 0 || i >= entries.Count) return;
@@ -341,6 +345,7 @@ public class FileMenu : MonoBehaviour
             string full = models.FullPathOf(j);
             int k = full != null && SceneFiles.HasEvents(full) ? EventIndexOf(j) : -1;
             if (k >= 0) { l = lists[1]; j = k; }
+            else events?.ClearEventFile();
         }
         TMP_Dropdown d = l.source.dropdown;
         if (d.value == j) l.source.reselected?.Invoke(j);

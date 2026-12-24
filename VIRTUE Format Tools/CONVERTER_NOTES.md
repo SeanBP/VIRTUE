@@ -44,9 +44,18 @@ what it leaves open, and how each old construct maps exactly.
 - A still object inside an event (or in `{"type":"events","objects"}`) is a model part
   shown while that event is selected (core `EventModel`): it stays after Clear Event, and
   Hide Model, Wireframe, Expand, name tags and the cut act on it. It isn't faded by tours yet.
-- A moving top-level object is shown with every event. Still top-level objects in a file
-  with events make the file its own model. A file with moving top-level objects and no
-  events gets one unnamed event.
+- A moving top-level object (its own file's or an included file's) is shown with every
+  event. A file with moving top-level objects and no events gets one unnamed event, which
+  plays on open (give it `{"type":"events"}` playback: the app's default loop length
+  suits detectors).
+- One scene at a time (Lite, Mobile): the File menu opens a file and its includes,
+  replacing what was open. There is no model_file/event_file link: the app's two loaders
+  read the same file, one for its static objects (ToOldModel; header.scene_moving asks
+  for the other) and one for its animated objects (ToOldEvents). One title: the file's
+  header title.
+- Not yet: moving objects in an include that is moved, turned, rescaled or in other
+  units stop the load with a message (Sean 2026-12-24: later, by placing their evaluated
+  results, not by rewriting formulas).
 
 ## Precedence (new loader, matches old)
 For each field: own (an instance's fields beat its members') > collection member >

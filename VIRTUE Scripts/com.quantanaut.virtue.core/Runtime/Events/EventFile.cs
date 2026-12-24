@@ -95,19 +95,13 @@ namespace VirtueCore.Events
             bool scene = SceneFormat.IsScene(root);
             if (scene)
             {
-                Func<string, string> modelName = null;
-                // (a model that can't be found: the events still load, and the
-                // model is reported missing as before)
-                if (path != null)
-                    modelName = file =>
-                    {
-                        try { return SceneFiles.Resolve(path, file); }
-                        catch (FormatException e) { Debug.LogWarning(e.Message); return file; }
-                    };
 #if VIRTUE_DEV
-                if (DevSceneFiles.SourceOf(json) != null) modelName = DevSceneFiles.ModelName;
+                // (a converted copy: its includes are read from its own folder tree)
+                string source = DevSceneFiles.SourceOf(json);
+                if (source != null) root = SceneFormat.ToOldEvents(root, source, DevSceneFiles.ReadInclude);
+                else
 #endif
-                root = SceneFormat.ToOldEvents(root, modelName, path);
+                root = SceneFormat.ToOldEvents(root, path, path != null ? SceneFiles.ReadInclude : (SceneFormat.IncludeReader)null);
             }
 #if VIRTUE_DEV
             string translate = scene ? Lap() : "-";

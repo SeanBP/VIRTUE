@@ -760,7 +760,9 @@ public class EventLoader : MonoBehaviour
         }
 
         // Otherwise, normal HUD update
-        Experiment.text = headerExperiment;
+        // One title per scene, the model menu's (ComponentMaker's detector
+        // text): the event side's line stays empty.
+        Experiment.text = "";
         ShowInfo(infoTexts[iEvt]);
         if (color_bar.Contains("log"))
         {
@@ -904,6 +906,13 @@ public class EventLoader : MonoBehaviour
     public void LoadEventFile(string newFilename)
     {
         int index = FileSelection.FindIndex(fileNames, newFilename);
+        // (a scene just added through the model list: listed here too once
+        // the list is read again)
+        if (index < 0 && Path.IsPathRooted(newFilename ?? "") && FileSelection.FindIndex(hiddenFileNames, newFilename) < 0)
+        {
+            RefreshFileList();
+            index = FileSelection.FindIndex(fileNames, newFilename);
+        }
         if (index >= 0)
         {
             filename = fileNames[index];
@@ -915,9 +924,7 @@ public class EventLoader : MonoBehaviour
             if (hiddenIndex < 0)
             {
                 UnityEngine.Debug.LogWarning($"Event file \"{newFilename}\" not found -- leaving the event empty.");
-                CancelAndClearCurrentLoad();
-                ShowEmptyEvent();
-                FileSelection.ShowSelection(fileDropdown, -1);
+                ClearEventFile();
                 return;
             }
             filename = hiddenFileNames[hiddenIndex];
@@ -929,6 +936,15 @@ public class EventLoader : MonoBehaviour
         else
             FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         LoadFile(chaseCompanion: false);
+    }
+
+    // No events (the File menu opening a scene without any): the previous
+    // scene's are cleared.
+    public void ClearEventFile()
+    {
+        CancelAndClearCurrentLoad();
+        ShowEmptyEvent();
+        FileSelection.ShowSelection(fileDropdown, -1);
     }
 
     // Puts the loader into a "no event loaded" state: one blank event slot
@@ -1349,6 +1365,12 @@ public class EventLoader : MonoBehaviour
             if (!string.IsNullOrEmpty(eventDataWrapper.header.model_file) && componentMaker != null)
             {
                 componentMaker.LoadModelFile(eventDataWrapper.header.model_file);
+            }
+            // A scene is one file: its still objects (and its includes') are
+            // the model side of the same file.
+            else if (componentMaker != null && filename.EndsWith(".vscene.json", StringComparison.OrdinalIgnoreCase))
+            {
+                componentMaker.LoadModelFile(filename);
             }
         }
 

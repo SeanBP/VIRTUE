@@ -588,7 +588,9 @@ public class EventLoader : MonoBehaviour
         }
 
         // Otherwise, normal HUD update
-        Experiment.text = headerExperiment;
+        // One title per scene, the model menu's (ComponentMaker's detector
+        // text): the event side's line stays empty.
+        Experiment.text = "";
         EventInfo.text = ShownInfo(iEvt);
         if (color_bar.Contains("log"))
         {
@@ -738,6 +740,15 @@ public class EventLoader : MonoBehaviour
 
         ShowCurrentSelection();
         LoadFile(chaseCompanion: false);
+    }
+
+    // No events (the File menu opening a scene without any): the previous
+    // scene's are cleared.
+    public void ClearEventFile()
+    {
+        CancelAndClearCurrentLoad();
+        ShowEmptyEvent();
+        FileSelection.ShowSelection(fileDropdown, -1);
     }
 
     // Shows the current event file in the dropdown: its entry if listed,
@@ -1021,6 +1032,12 @@ public class EventLoader : MonoBehaviour
             if (!string.IsNullOrEmpty(eventDataWrapper.header.model_file) && componentMaker != null)
             {
                 componentMaker.LoadModelFile(eventDataWrapper.header.model_file);
+            }
+            // A scene is one file: its still objects (and its includes') are
+            // the model side of the same file.
+            else if (componentMaker != null && filename.EndsWith(".vscene.json", StringComparison.OrdinalIgnoreCase))
+            {
+                componentMaker.LoadModelFile(filename);
             }
         }
 

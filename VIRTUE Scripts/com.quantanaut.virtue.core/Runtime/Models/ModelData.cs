@@ -28,6 +28,9 @@ namespace VirtueCore.Models
         // this back, so the event file the user actually selected always
         // takes precedence and the two headers can't loop off each other.
         public string event_file = "";
+        // A scene file with moving objects (its own or its includes'): its
+        // event side is loaded with it (set by SceneFormat, not written in files).
+        public bool scene_moving = false;
         // Optional: true leaves this file out of the model dropdown; it can
         // still be loaded by an event file's header.model_file or a tour.
         // Read by FileHeaderFlags when the list is built.
