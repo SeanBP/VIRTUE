@@ -37,6 +37,7 @@ namespace VirtueCore.Shared
 #if VIRTUE_DEV
             if (DevSceneFiles.TryRedirect(path, out string converted)) return converted;
 #endif
+            if (AppFiles.TryRead(path, out string inApp)) return inApp;
             if (File.Exists(path) || files.Count == 0) return File.ReadAllText(path);
             if (TryGet(path, out byte[] data))
             {

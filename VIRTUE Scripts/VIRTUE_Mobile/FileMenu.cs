@@ -20,9 +20,9 @@ using VirtueCore.Shared;
 // and the navigation menu, one button shorter, as tall as they are.
 //
 // Select File is the only way in: one file browser (VirtueCore.Shared.
-// FileBrowser) over every model, event and tour, in the folders Models,
-// Events and Tours (so files of the same name don't meet), built-in and
-// added files together. A picked file is used as from its own list: a model
+// FileBrowser) over every scene file and tour, in their subject folders (the
+// one-tree layout, SceneFiles), each with its kind, built-in and added files
+// together. A picked file is used as from its own list: a model
 // or event loads, a tour is only selected (Start Tour starts it). Add File
 // finds what kind of file was picked (FileKinds) and adds it to that list;
 // Remove takes an added file off its list.
@@ -220,7 +220,8 @@ public class FileMenu : MonoBehaviour
             count = () => { ListEntries(); return entries.Count; },
             path = Path,
             isUser = i => From(i, (s, j) => s.isUser != null && s.isUser(j)),
-            isSelected = i => From(i, (s, j) => s.dropdown != null && s.dropdown.value == j),
+            isSelected = IsSelected,
+            kind = i => i >= 0 && i < entries.Count ? (entries[i].list == lists[2] ? "tour" : "scene") : null,
             pick = Pick,
             addFile = AddFile,
             removeUser = i => { if (i >= 0 && i < entries.Count) entries[i].list.source().removeUser?.Invoke(entries[i].index); },
@@ -233,12 +234,15 @@ public class FileMenu : MonoBehaviour
         if (browser != null) FileBrowser.Open(browser, lastFolder ?? "");
     }
 
-    // Every list's entries, afresh (files are added and removed).
+    // Every list's entries, afresh (files are added and removed). The event
+    // list is left out: it has the same scene files as the model list (the
+    // one-tree layout, SceneFiles), and Pick sends those with events there.
     private void ListEntries()
     {
         entries.Clear();
         foreach (FileList l in lists)
         {
+            if (l == lists[1]) continue;
             FileBrowser.Source s = l.source();
             int n = s != null && s.dropdown != null ? s.dropdown.options.Count : 0;
             for (int i = 0; i < n; i++) entries.Add((l, i));
@@ -248,7 +252,7 @@ public class FileMenu : MonoBehaviour
     private T From<T>(int i, System.Func<FileBrowser.Source, int, T> ask) =>
         i >= 0 && i < entries.Count ? ask(entries[i].list.source(), entries[i].index) : default;
 
-    // "Events/Particle Physics/BNL/EIC/ePIC Events"
+    // "Particle Physics/BNL/EIC/ePIC Events"
     private string Path(int i)
     {
         if (i < 0 || i >= entries.Count) return "";
@@ -256,11 +260,35 @@ public class FileMenu : MonoBehaviour
         FileBrowser.Source s = l.source();
         string p = s.path != null ? s.path(j) : null;
         if (string.IsNullOrEmpty(p)) p = s.dropdown.options[j].text ?? "";
-        return l.folder + "/" + p;
+        return p;
+    }
+
+    // The event list's entry for the same file as model list entry j, or -1.
+    private int EventIndexOf(int j)
+    {
+        string full = models.FullPathOf(j);
+        TMP_Dropdown e = events.BrowserSource?.dropdown;
+        if (full == null || e == null) return -1;
+        for (int k = 0; k < e.options.Count; k++)
+            if (string.Equals(events.FullPathOf(k), full, System.StringComparison.OrdinalIgnoreCase)) return k;
+        return -1;
+    }
+
+    private bool IsSelected(int i)
+    {
+        if (i < 0 || i >= entries.Count) return false;
+        var (l, j) = entries[i];
+        FileBrowser.Source s = l.source();
+        if (s.dropdown != null && s.dropdown.value == j) return true;
+        if (l != lists[0]) return false;
+        int k = EventIndexOf(j);
+        return k >= 0 && events.BrowserSource.dropdown.value == k;
     }
 
     // As from the list's own browser: the selected file again reloads it
     // (models and events); another is selected, and models and events load.
+    // A scene file with events goes to the event list (which loads its
+    // model too), any other to the model list.
     private void Pick(int i)
     {
         if (i < 0 || i >= entries.Count) return;
@@ -268,11 +296,36 @@ public class FileMenu : MonoBehaviour
         string p = Path(i);
         int slash = p.LastIndexOf('/');
         lastFolder = slash > 0 ? p.Substring(0, slash) : "";
+        if (l == lists[0])
+        {
+            string full = models.FullPathOf(j);
+            int k = full != null && SceneFiles.HasEvents(full) ? EventIndexOf(j) : -1;
+            if (k >= 0) { l = lists[1]; j = k; }
+        }
         FileBrowser.Source s = l.source();
         if (s.dropdown.value == j) s.reselected?.Invoke(j);
         else s.dropdown.value = j;
         ShowNames();
     }
+
+#if VIRTUE_DEV
+    // For checks (DevClicks "FileMenu.PickNamed=x|Rose Galaxy"): picks the
+    // first file of that name, as the browser would ("Tours|..." a tour,
+    // any other folder text a scene file).
+    public void PickNamed(string spec)
+    {
+        int bar = spec.IndexOf('|');
+        if (bar < 0 || browser == null) return;
+        string folder = spec.Substring(0, bar), name = spec.Substring(bar + 1);
+        ListEntries();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            string p = Path(i);
+            if ((entries[i].list == lists[2]) == (folder == "Tours") && p.Substring(p.LastIndexOf('/') + 1) == name) { Pick(i); return; }
+        }
+        Debug.LogWarning("FileMenu: no " + spec);
+    }
+#endif
 
     // Add File: the picked file goes to the list of its kind (FileKinds).
     private void AddFile()
@@ -280,11 +333,16 @@ public class FileMenu : MonoBehaviour
         NativeFilePicker.PickFile(path =>
         {
             if (path == null) return;
-            switch (FileKinds.Folder(path))
+            // One-tree files by their extension; a scene with events to the
+            // event list. Anything else by its contents (FileKinds).
+            string kind = SceneFiles.IsTourPath(path) ? "Tours"
+                : SceneFiles.IsScenePath(path) ? (SceneFiles.HasEvents(path) ? "Events" : "Models")
+                : FileKinds.Folder(path);
+            switch (kind)
             {
-                case "Models": lastFolder = "Models"; models.AddPickedFile(path); break;
-                case "Events": lastFolder = "Events"; events.AddPickedFile(path); break;
-                case "Tours": lastFolder = "Tours"; tours.AddPickedFile(path); break;
+                case "Models": lastFolder = ""; models.AddPickedFile(path); break;
+                case "Events": lastFolder = ""; events.AddPickedFile(path); break;
+                case "Tours": lastFolder = ""; tours.AddPickedFile(path); break;
                 default:
                     if (models.errorText != null)
                         models.errorText.text = "Not a VIRTUE model, event or tour file";

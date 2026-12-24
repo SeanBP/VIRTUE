@@ -39,6 +39,7 @@ namespace VirtueCore.Shared
         {
             try
             {
+                if (AppFiles.TryRead(path, MaxHeaderBytes, out string inApp)) return IsHiddenJson(inApp);
                 FileInfo info = new FileInfo(path);
                 if (!info.Exists) return false;
 

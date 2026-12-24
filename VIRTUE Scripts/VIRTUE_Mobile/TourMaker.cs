@@ -130,6 +130,7 @@ public class TourMaker : MonoBehaviour
     // (AddedFiles) and listed after the built-in ones until removed. Picking
     // a tour only selects it; Start Tour starts it.
     private readonly List<string> tourPaths = new List<string>();     // added tours' files (null: built in)
+    private readonly List<string> tourFullPaths = new List<string>(); // every tour's file, for its include
     private readonly List<string> browserPaths = new List<string>();  // "LHC/ATLAS Tour"
     private VirtueCore.Shared.FileBrowser.Source browserSource;
     // Also listed by the File menu (FileMenu), with the other files.
@@ -211,20 +212,22 @@ public class TourMaker : MonoBehaviour
 
     private void LoadTourFilesIntoDropdown()
     {
-        TextAsset[] files = Resources.LoadAll<TextAsset>("Tours");
+        // Every tour in the tree (TreeFiles), by its path there.
+        List<string> files = TreeFiles.List(SceneFiles.IsTourPath);
 
-        if (files == null || files.Length == 0)
+        if (files.Count == 0)
         {
             if (errorText != null)
-                errorText.text = "No tour files found in Resources/Tours";
+                errorText.text = "No tour files found";
 
-            Debug.LogError("No tour files found in Resources/Tours");
+            Debug.LogError("No tour files found");
             return;
         }
 
         tourDropdown.ClearOptions();
         tourFiles.Clear();
         tourPaths.Clear();
+        tourFullPaths.Clear();
         browserPaths.Clear();
 
         List<string> displayNames = new List<string>();
@@ -234,13 +237,19 @@ public class TourMaker : MonoBehaviour
         // the same as hidden model and event files. The rest are labelled
         // with their name only and ordered by any subfolder like the desktop
         // editions list them.
-        List<(TextAsset file, string key)> listed = new List<(TextAsset, string)>();
-        foreach (TextAsset file in files)
+        // (Each kept as a TextAsset named by its bare name, its full path in
+        // tourPaths for its include.)
+        List<(TextAsset file, string key, string path)> listed = new List<(TextAsset, string, string)>();
+        foreach (string rel in files)
         {
-            if (FileHeaderFlags.IsHiddenJson(file.text))
+            string text;
+            try { text = TreeFiles.Read(rel); }
+            catch (System.Exception ex) { Debug.LogWarning("Couldn't read " + rel + ": " + ex.Message); continue; }
+            if (FileHeaderFlags.IsHiddenJson(text))
                 continue;
 
-            listed.Add((file, ResourceFolders.SortKey("Tours", file.name)));
+            var asset = new TextAsset(text) { name = TreeFiles.Bare(rel) };
+            listed.Add((asset, TreeFiles.Key(rel), TreeFiles.Full(rel)));
         }
         listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
@@ -250,23 +259,25 @@ public class TourMaker : MonoBehaviour
 
         // Then the tours the user added (AddedFiles), by name; marked if a
         // built-in tour has the same name.
-        var all = new List<(TextAsset file, string key, string path)>();
-        foreach (var (file, key) in listed) all.Add((file, key, null));
+        var all = new List<(TextAsset file, string key, string path, bool user)>();
+        foreach (var (file, key, path) in listed) all.Add((file, key, path, false));
         foreach (string path in AddedFiles.List("Tours", ".json"))
         {
             TextAsset added;
             try { added = new TextAsset(File.ReadAllText(path)); }
             catch (System.Exception ex) { Debug.LogWarning("Couldn't read " + path + ": " + ex.Message); continue; }
-            added.name = Path.GetFileNameWithoutExtension(path);
-            all.Add((added, added.name, path));
+            added.name = TreeFiles.Bare(path);
+            all.Add((added, added.name, path, true));
         }
 
-        foreach (var (file, key, path) in all)
+        foreach (var (file, key, path, user) in all)
         {
-            string label = path == null ? ResourceFolders.DisplayName("Tours", file.name) : file.name;
-            if (path != null && displayNames.Contains(label)) label += " (user)";
+            string label = user ? file.name : TreeFiles.Label(key);
+            if (user && displayNames.Contains(label)) label += " (user)";
             tourFiles.Add(file);
-            tourPaths.Add(path);
+            // (an added tour's path: AddedFiles; tourFullPaths has every one)
+            tourPaths.Add(user ? path : null);
+            tourFullPaths.Add(path);
             browserPaths.Add(key);
             displayNames.Add(label);
 
@@ -275,7 +286,7 @@ public class TourMaker : MonoBehaviour
                 defaultIndex = displayNames.Count - 1;
                 savedFound = true;
             }
-            else if (!savedFound && path == null && string.Equals(file.name, DefaultTour,
+            else if (!savedFound && !user && string.Equals(file.name, DefaultTour,
                               System.StringComparison.OrdinalIgnoreCase))
             {
                 defaultIndex = displayNames.Count - 1;
@@ -311,7 +322,7 @@ public class TourMaker : MonoBehaviour
         // The tour is read and checked here, before any menu is hidden. This
         // used to happen after the normal menu was already hidden, so an
         // unreadable or wrong-version tour left the user with no menu at all.
-        TourFile tour = ReadTour(tourFiles[index]);
+        TourFile tour = ReadTour(tourFiles[index], index < tourFullPaths.Count ? tourFullPaths[index] : null);
         if (tour == null)
             return;
 
@@ -344,12 +355,12 @@ public class TourMaker : MonoBehaviour
 
     // Parses and validates a tour. Shows an error and returns null if it
     // can't be used.
-    private TourFile ReadTour(TextAsset jsonAsset)
+    private TourFile ReadTour(TextAsset jsonAsset, string path)
     {
         TourFile tour;
         try
         {
-            tour = TourFile.FromJson(jsonAsset.text);
+            tour = TourFile.FromJson(jsonAsset.text, path);
         }
         catch (System.Exception e)
         {

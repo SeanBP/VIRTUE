@@ -20,6 +20,7 @@ namespace VirtueCore.Shared
         // macOS "._" files) are skipped, as are folders that can't be read.
         public static List<string> ListFiles(string root, Func<string, bool> accept)
         {
+            if (AppFiles.IsRoot(root)) return AppFiles.List(accept);
             List<string> result = new List<string>();
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
                 return result;

@@ -25,7 +25,9 @@ public class ComponentMaker : MonoBehaviour
     private bool menagerieActive = false;
     public UnityEngine.UI.Text errorText;
 
-    private string filename = "ePIC";
+    // (by path in the one-tree layout: TreeFiles)
+    private const string DefaultModel = "Particle Physics/BNL/EIC/ePIC Model.vscene.json";
+    private string filename = DefaultModel;
     private string lastFilename = null;
     private StreamReader source;
     private string fileContents;
@@ -96,6 +98,11 @@ public class ComponentMaker : MonoBehaviour
     private readonly List<string> browserPaths = new List<string>();
     // Also listed by the File menu (FileMenu), with the other files.
     public VirtueCore.Shared.FileBrowser.Source BrowserSource => browserSource;
+
+    // A list entry's full path (null for the scene's own models), for
+    // FileMenu: a scene file with events is opened as events.
+    public string FullPathOf(int i) =>
+        i >= 0 && i < fileNames.Count && !objectIndexes.Contains(i) ? TreeFiles.Full(fileNames[i]) : null;
 
     private void AttachFileBrowser()
     {
@@ -224,8 +231,7 @@ public class ComponentMaker : MonoBehaviour
         if (listed >= 0)
             FileSelection.ShowSelection(fileDropdown, listed);
         else if (!string.IsNullOrEmpty(filename))
-            FileSelection.ShowUnlisted(fileDropdown, Path.IsPathRooted(filename)
-                ? Path.GetFileNameWithoutExtension(filename) : ResourceFolders.DisplayName("Models", filename));
+            FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         else
             FileSelection.ShowSelection(fileDropdown, -1);
     }
@@ -269,15 +275,13 @@ public class ComponentMaker : MonoBehaviour
         if (RestoreSavedModel())
             return;
 
-        int initialIndex = fileNames.IndexOf("ePIC");
-        if (initialIndex != -1)
-        {
-            filename = fileNames[initialIndex];
-        }
-        else
-        {
-            filename = fileNames[0];
-        }
+        // The default ePIC (a hidden file: the ePIC events include it); no
+        // other file in its place.
+        int initialIndex = FileSelection.FindIndex(fileNames, DefaultModel);
+        int hiddenDefault = initialIndex < 0 ? FileSelection.FindIndex(hiddenFileNames, DefaultModel) : -1;
+        if (initialIndex >= 0) filename = fileNames[initialIndex];
+        else if (hiddenDefault >= 0) filename = hiddenFileNames[hiddenDefault];
+        else { ClearModel(); return; }
         // Shown without notifying the dropdown, which would build the model a
         // second time.
         ShowCurrentSelection();
@@ -632,13 +636,8 @@ public class ComponentMaker : MonoBehaviour
     {
         if (File.Exists(path))
         {
-            // Read the file contents directly
-            string fileContents = File.ReadAllText(path);
-            TextAsset jsonFile = new TextAsset(fileContents);
-
-            // Now load the JSON data
             ResetModelState();
-            LoadJsonFile(jsonFile); // Your method to handle the loaded JSON file
+            LoadJsonFile(File.ReadAllText(path), path);
         }
         else
         {
@@ -906,7 +905,7 @@ public class ComponentMaker : MonoBehaviour
     {
         int index = FileSelection.FindExact(fileNames, filename);
         if (index < 0 && FileSelection.FindExact(hiddenFileNames, filename) >= 0)
-            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Models", filename));
+            FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         else
             FileSelection.ShowSelection(fileDropdown, index);
     }
@@ -1084,32 +1083,18 @@ public class ComponentMaker : MonoBehaviour
             }
             else
             {
-                TextAsset jsonFile = new TextAsset(File.ReadAllText(current));
-                jsonFile.name = Path.GetFileNameWithoutExtension(current);
-                LoadJsonFile(jsonFile, chaseCompanion);
+                LoadJsonFile(File.ReadAllText(current), current, chaseCompanion);
             }
         }
-        else if (hiddenModel != null)
+        // A built-in file (hidden, or listed), by its path in the tree.
+        else if (hiddenModel != null || jsonFileIndexes.Contains(selectedIndex))
         {
-            TextAsset jsonFile = Resources.LoadAll<TextAsset>("Models").FirstOrDefault(f => f.name == hiddenModel);
-            if (jsonFile != null)
-            {
-                LoadJsonFile(jsonFile, chaseCompanion);
-            }
-        }
-        // Check if the selected index matches a JSON file or a 3D model
-        else if (jsonFileIndexes.Contains(selectedIndex))
-        {
-            // Load JSON file
-            TextAsset[] files = Resources.LoadAll<TextAsset>("Models");
             // fileNames, not displayNames: labels can include a folder.
-            string filename = fileNames[selectedIndex];
-
-            TextAsset jsonFile = files.FirstOrDefault(f => f.name == filename);
-            if (jsonFile != null)
-            {
-                LoadJsonFile(jsonFile, chaseCompanion);
-            }
+            string name = hiddenModel ?? fileNames[selectedIndex];
+            string text = null;
+            try { text = TreeFiles.Read(name); }
+            catch (Exception ex) { errorText.text = "Model file not found: " + TreeFiles.Bare(name) + " (" + ex.Message + ")"; }
+            if (text != null) LoadJsonFile(text, TreeFiles.Full(name), chaseCompanion);
         }
         else if (objectIndexes.Contains(selectedIndex))
         {
@@ -1144,14 +1129,15 @@ public class ComponentMaker : MonoBehaviour
         loadingModel = false;
     }
 
-    void LoadJsonFile(TextAsset jsonFile, bool chaseCompanion = true)
+    // (path: the file's full path, for its includes)
+    void LoadJsonFile(string text, string path, bool chaseCompanion = true)
     {
         try
         {
-            fileContents = jsonFile.text;
+            fileContents = text;
 
             // Parse JSON file to EventDataWrapper class
-            ComponentListWrapper componentListWrapper = ModelFile.FromJson(fileContents);
+            ComponentListWrapper componentListWrapper = ModelFile.FromJson(fileContents, path);
 
             string version = componentListWrapper.header.version;
 
@@ -1259,12 +1245,13 @@ public class ComponentMaker : MonoBehaviour
 
     void LoadFilesIntoDropdown()
     {
-        // Load all JSON files from the Resources/Models folder
-        TextAsset[] files = Resources.LoadAll<TextAsset>("Models");
+        // Every scene file in the tree (SceneFiles: which ones have events is
+        // only known on opening them; FileMenu sends those to the events).
+        List<string> files = TreeFiles.List(SceneFiles.IsScenePath);
 
-        if (files.Length == 0)
+        if (files.Count == 0)
         {
-            errorText.text = "No files found in Resources/Models.";
+            errorText.text = "No scene files found.";
             return;
         }
 
@@ -1298,17 +1285,15 @@ public class ComponentMaker : MonoBehaviour
             UnityEngine.Debug.LogWarning("Models GameObject not found in the scene.");
         }
 
-        foreach (TextAsset file in files)
+        foreach (string fileName in files)
         {
-            string fileName = file.name;
-
-            if (FileHeaderFlags.IsHiddenJson(file.text))
+            if (TreeFiles.IsHidden(fileName))
             {
                 hiddenFileNames.Add(fileName);
                 continue;
             }
 
-            listed.Add((fileName, ResourceFolders.SortKey("Models", fileName), false));
+            listed.Add((fileName, TreeFiles.Key(fileName), false));
         }
         listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
@@ -1316,7 +1301,7 @@ public class ComponentMaker : MonoBehaviour
         foreach (var (name, key, sceneModel) in listed)
         {
             fileNames.Add(name);
-            displayNames.Add(ResourceFolders.DisplayName("Models", name));
+            displayNames.Add(sceneModel ? name : TreeFiles.Label(name));
             browserPaths.Add(key);
             // Track which entries are scene models and which JSON files
             if (sceneModel) objectIndexes.Add(displayNames.Count - 1);
@@ -1327,7 +1312,7 @@ public class ComponentMaker : MonoBehaviour
         // from there), marked if a built-in model has the same label.
         foreach (string path in AddedFiles.List("Models", ".json", ".fbx"))
         {
-            string label = Path.GetFileNameWithoutExtension(path);
+            string label = TreeFiles.Bare(path);
             fileNames.Add(path);
             displayNames.Add(displayNames.Contains(label) ? label + " (user)" : label);
             browserPaths.Add(label);

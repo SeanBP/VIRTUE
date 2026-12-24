@@ -35,7 +35,8 @@ namespace VirtueCore.Shared
 
         public static void CacheRoots()
         {
-            appRoot = Application.streamingAssetsPath;
+            AppFiles.Init();
+            appRoot = AppFiles.InArchive ? AppFiles.VirtualRoot : Application.streamingAssetsPath;
             userRoot = UserDataFolder.Folder;
         }
 
@@ -46,6 +47,7 @@ namespace VirtueCore.Shared
             UserDataFolder.Changed += CacheRoots;
         }
 
+        // (on Android, AppFiles.VirtualRoot: the files are in the APK)
         public static string AppRoot => appRoot ?? Application.streamingAssetsPath;
         public static string UserRoot => userRoot ?? UserDataFolder.Folder;
 
@@ -156,7 +158,11 @@ namespace VirtueCore.Shared
             return full;
         }
 
-        private static bool Exists(string full) => File.Exists(full) || MemoryFiles.TryGet(full, out _);
+        private static bool Exists(string full) => File.Exists(full) || AppFiles.Exists(full) || MemoryFiles.TryGet(full, out _);
+
+        // Whether a listed file can be read: on disk, in the APK (AppFiles)
+        // or in memory (MemoryFiles).
+        public static bool FileExists(string path) => !string.IsNullOrEmpty(path) && Exists(path);
 
         // ---- What a scene file is ----
 

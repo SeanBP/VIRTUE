@@ -115,7 +115,8 @@ public class EventLoader : MonoBehaviour
     private Vector3 bFieldDirection = Vector3.forward;
     private float[] trackerGeometry;
 
-    private string filename = "ePIC Events";
+    // (by path in the one-tree layout: TreeFiles)
+    private string filename = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
     private string lastFilename = null;
     private string targetVersion = VirtueCore.Shared.FileFormat.Version;
     // Only format FileFormat.Version is read: no older versions.
@@ -358,8 +359,20 @@ public class EventLoader : MonoBehaviour
     }
 
     // A file's label: an added file by its name, a built-in one by its folder.
-    private static string ListLabel(string name) =>
-        Path.IsPathRooted(name) ? Path.GetFileNameWithoutExtension(name) : ResourceFolders.DisplayName("Events", name);
+    private static string ListLabel(string name) => TreeFiles.Label(name);
+
+    // The list entry (listed or hidden) a reference names -- a tree path, a
+    // full path, or a name with or without folders -- else the reference.
+    private string ListedName(string reference)
+    {
+        int i = FileSelection.FindIndex(fileNames, reference);
+        if (i >= 0) return fileNames[i];
+        i = FileSelection.FindIndex(hiddenFileNames, reference);
+        return i >= 0 ? hiddenFileNames[i] : reference;
+    }
+
+    // A list entry's full path, for FileMenu.
+    public string FullPathOf(int i) => i >= 0 && i < fileNames.Count ? TreeFiles.Full(fileNames[i]) : null;
 
     // Previous and Next with the tour arrows' solid triangles beside their
     // words (VirtueCore.Shared.TourArrowButtons), in place of thin arrows.
@@ -437,14 +450,12 @@ public class EventLoader : MonoBehaviour
         if (RestoreSavedEvent())
             return;
 
-        int initialIndex = fileNames.IndexOf(filename);
+        // (the list holds every scene file, models too: no other file is
+        // opened in the default's place)
+        int initialIndex = FileSelection.FindIndex(fileNames, filename);
         if (initialIndex != -1)
         {
             filename = fileNames[initialIndex];
-        }
-        else if (fileNames.Count > 0)
-        {
-            filename = fileNames[0];
         }
         else
         {
@@ -508,7 +519,7 @@ public class EventLoader : MonoBehaviour
         if (listed >= 0)
             FileSelection.ShowSelection(fileDropdown, listed);
         else
-            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
+            FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         // Replaces a load the model may have started as its companion.
         CancelAndClearCurrentLoad();
         restoringSettings = true;
@@ -584,7 +595,7 @@ public class EventLoader : MonoBehaviour
         if (listed >= 0)
             FileSelection.ShowSelection(fileDropdown, listed);
         else
-            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
+            FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         LoadFile(chaseCompanion: false);
     }
 
@@ -678,8 +689,7 @@ public class EventLoader : MonoBehaviour
         yield return new WaitUntil(() => loadingEvent == false);
         autoAnimate = false;
         lastFilename = filename;
-        filename = newFilename;
-        filename = Path.GetFileNameWithoutExtension(newFilename);
+        filename = ListedName(newFilename);
         LoadFile();
         yield return new WaitUntil(() => loadingEvent == false);
         loadingTour = false;
@@ -716,16 +726,11 @@ public class EventLoader : MonoBehaviour
     {
         if (File.Exists(path))
         {
-            // Read the file contents directly
-            string fileContents = File.ReadAllText(path);
-            TextAsset jsonFile = new TextAsset(fileContents);
-
-            // Now load the JSON data
             lastFilename = "";
 
             CancelAndClearCurrentLoad();
 
-            activeLoadCoroutine = StartCoroutine(LoadJSONFile(jsonFile));
+            activeLoadCoroutine = StartCoroutine(LoadJSONFile(File.ReadAllText(path), path));
         }
         else
         {
@@ -921,7 +926,7 @@ public class EventLoader : MonoBehaviour
         if (listed >= 0)
             FileSelection.ShowSelection(fileDropdown, listed);
         else
-            FileSelection.ShowUnlisted(fileDropdown, ResourceFolders.DisplayName("Events", filename));
+            FileSelection.ShowUnlisted(fileDropdown, TreeFiles.Label(filename));
         LoadFile(chaseCompanion: false);
     }
 
@@ -969,7 +974,8 @@ public class EventLoader : MonoBehaviour
         return material;
     }
 
-    public IEnumerator LoadJSONFile(TextAsset jsonFile, bool chaseCompanion = true)
+    // (path: the file's full path, for its includes)
+    public IEnumerator LoadJSONFile(string fileText, string path, bool chaseCompanion = true)
     {
 
         loadingEvent = true;
@@ -985,11 +991,11 @@ public class EventLoader : MonoBehaviour
         Exception readProblem = null;
         try
         {
-            text = jsonFile.text;
+            text = fileText;
 
         }
         catch (Exception ex) { readProblem = ex; }
-        var parsing = System.Threading.Tasks.Task.Run(() => readProblem == null ? EventFile.FromJson(text) : null);
+        var parsing = System.Threading.Tasks.Task.Run(() => readProblem == null ? EventFile.FromJson(text, path) : null);
         while (!parsing.IsCompleted)
         {
             yield return null;
@@ -1141,17 +1147,9 @@ public class EventLoader : MonoBehaviour
     {
         loadingEvent = true;
 
-        // An added file (AddedFiles) by its path; a built-in one from Resources.
-        bool added = Path.IsPathRooted(filename ?? "");
-        TextAsset[] files = added ? null : Resources.LoadAll<TextAsset>("Events");
-        int fileIndex = 0;
-        for (int i = 0; files != null && i < files.Length; i++)
-        {
-            if (String.Equals(files[i].name, filename))
-            {
-                fileIndex = i;
-            }
-        }
+        // An added file (AddedFiles) by its path; a built-in one by its path
+        // in the tree (TreeFiles).
+        string fullPath = TreeFiles.Full(filename);
 
 
         EventDataWrapper eventDataWrapper = null;
@@ -1167,11 +1165,11 @@ public class EventLoader : MonoBehaviour
         try
         {
 
-            text = added ? File.ReadAllText(filename) : files[fileIndex].text;
+            text = MemoryFiles.ReadAllText(fullPath);
 
         }
         catch (Exception ex) { readProblem = ex; }
-        var parsing = System.Threading.Tasks.Task.Run(() => readProblem == null ? EventFile.FromJson(text) : null);
+        var parsing = System.Threading.Tasks.Task.Run(() => readProblem == null ? EventFile.FromJson(text, fullPath) : null);
         while (!parsing.IsCompleted)
         {
             yield return null;
@@ -1700,12 +1698,13 @@ public class EventLoader : MonoBehaviour
 
     void LoadFilesIntoDropdown()
     {
-        // Load all JSON files from the Resources/Events folder
-        TextAsset[] files = Resources.LoadAll<TextAsset>("Events");
+        // Every scene file in the tree (TreeFiles; which ones have events is
+        // only known on opening them: FileMenu).
+        List<string> files = TreeFiles.List(SceneFiles.IsScenePath);
 
-        if (files.Length == 0)
+        if (files.Count == 0)
         {
-            errorText.text = "No files found in Resources/Events.";
+            errorText.text = "No scene files found.";
             return;
         }
 
@@ -1718,17 +1717,15 @@ public class EventLoader : MonoBehaviour
         // Events") like the desktop editions list them. fileNames keep the
         // bare Resources names, which everything else looks files up by.
         List<(string name, string key)> listed = new List<(string, string)>();
-        foreach (TextAsset file in files)
+        foreach (string fileName in files)
         {
-            string fileName = file.name; // Name without extension
-
-            if (FileHeaderFlags.IsHiddenJson(file.text))
+            if (TreeFiles.IsHidden(fileName))
             {
                 hiddenFileNames.Add(fileName);
                 continue;
             }
 
-            listed.Add((fileName, ResourceFolders.SortKey("Events", fileName)));
+            listed.Add((fileName, TreeFiles.Key(fileName)));
         }
         listed.Sort((a, b) => ResourceFolders.CompareDisplayNames(a.key, b.key));
 
@@ -1736,7 +1733,7 @@ public class EventLoader : MonoBehaviour
         foreach (var (name, key) in listed)
         {
             fileNames.Add(name);
-            displayNames.Add(ResourceFolders.DisplayName("Events", name));
+            displayNames.Add(TreeFiles.Label(name));
             browserPaths.Add(key);
         }
 
@@ -1744,7 +1741,7 @@ public class EventLoader : MonoBehaviour
         // for built-in ones), marked if a built-in file has the same label.
         foreach (string path in AddedFiles.List("Events", ".json"))
         {
-            string label = Path.GetFileNameWithoutExtension(path);
+            string label = TreeFiles.Bare(path);
             fileNames.Add(path);
             displayNames.Add(displayNames.Contains(label) ? label + " (user)" : label);
             browserPaths.Add(label);

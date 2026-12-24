@@ -12,10 +12,15 @@ namespace VirtueCore.Shared
     // after the built-in files.
     public static class AddedFiles
     {
-        public static string Folder(string kind) => Path.Combine(Application.persistentDataPath, kind);
+        // In the one-tree layout (SceneFiles.TreeLayout) every kind goes to
+        // the user's root, "user:/", where includes look: scene files are
+        // told apart from tours by their extension, not their folder.
+        public static string Folder(string kind) =>
+            SceneFiles.TreeLayout ? SceneFiles.UserRoot : Path.Combine(Application.persistentDataPath, kind);
 
         // The added files of a kind with one of the extensions (".json"),
-        // by name.
+        // by name. (One-tree layout: scene files for "Models" and "Events",
+        // tours for "Tours", and any other extension given, such as ".fbx".)
         public static List<string> List(string kind, params string[] extensions)
         {
             var found = new List<string>();
@@ -25,6 +30,18 @@ namespace VirtueCore.Shared
             {
                 foreach (string file in Directory.GetFiles(folder))
                 {
+                    if (Path.GetFileName(file).StartsWith(".")) continue;
+                    if (SceneFiles.TreeLayout)
+                    {
+                        bool tour = SceneFiles.IsTourPath(file), scene = SceneFiles.IsScenePath(file);
+                        if (tour || scene)
+                        {
+                            if (tour == (kind == "Tours")) found.Add(file);
+                            continue;
+                        }
+                        if (Array.Exists(extensions, e => string.Equals(e, ".json", StringComparison.OrdinalIgnoreCase)))
+                            extensions = Array.FindAll(extensions, e => !string.Equals(e, ".json", StringComparison.OrdinalIgnoreCase));
+                    }
                     string ext = Path.GetExtension(file);
                     foreach (string e in extensions)
                     {
@@ -44,8 +61,10 @@ namespace VirtueCore.Shared
         public static bool IsAdded(string path)
         {
             if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return false;
-            string root = Path.GetFullPath(Application.persistentDataPath);
-            return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+            string full = Path.GetFullPath(path);
+            if (full.StartsWith(Path.GetFullPath(Application.persistentDataPath), StringComparison.OrdinalIgnoreCase)) return true;
+            return SceneFiles.TreeLayout && !string.IsNullOrEmpty(SceneFiles.UserRoot)
+                && full.StartsWith(Path.GetFullPath(SceneFiles.UserRoot).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
 
         // Copies a picked file in. A file of the same name already added is
