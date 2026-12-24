@@ -29,6 +29,12 @@ namespace VirtueCore.Models
 #endif
                 root = path != null ? SceneFormat.ToOldModel(root, path, SceneFiles.ReadInclude) : SceneFormat.ToOldModel(root);
             }
+            return FromRoot(root);
+        }
+
+        // A model layout (the old one, or SceneFormat's translation) read.
+        public static ComponentListWrapper FromRoot(Dictionary<string, object> root)
+        {
             FileFormat.NormalizeModel(root);
 
             ComponentListWrapper wrapper = JsonUtility.FromJson<ComponentListWrapper>(MiniJson.Serialize(root));

@@ -823,13 +823,16 @@ public class ComponentMaker : MonoBehaviour
             figureText.text = "Hide Figures";
         }
     }
+    // Hide Model: the model, and the still objects of the events
+    // (VirtueCore.Models.EventModel).
     public void ToggleMenagerie()
     {
-        if (activeModel == null)
+        if (activeModel == null && !VirtueCore.Models.EventModel.Any)
             return;
 
-        bool newState = !activeModel.activeSelf;
-        activeModel.SetActive(newState);
+        bool newState = activeModel != null ? !activeModel.activeSelf : VirtueCore.Models.EventModel.Hidden;
+        if (activeModel != null) activeModel.SetActive(newState);
+        VirtueCore.Models.EventModel.SetHidden(!newState);
 
         menagerieActive = !newState;
         modelText.text = newState ? "Hide Model" : "Show Model";
@@ -976,6 +979,9 @@ public class ComponentMaker : MonoBehaviour
         collidersOn = false;
         modelText.text = "Hide Model";
         menagerieActive = false;
+        // (the events' still objects follow the buttons, shown and unwired)
+        VirtueCore.Models.EventModel.SetHidden(false);
+        VirtueCore.Models.EventModel.SetWire(false);
 
         // Deactivate all models under the "Models" parent
         GameObject modelsParent = GameObject.Find("Models");
@@ -1358,6 +1364,7 @@ public class ComponentMaker : MonoBehaviour
             wireText.text = "Hide Wireframe";
             wireOn = true;
         }
+        VirtueCore.Models.EventModel.SetWire(wireOn);
     }
 
     // The model menu's name tag button: the switch for all name tags, model
@@ -1398,5 +1405,6 @@ public class ComponentMaker : MonoBehaviour
 
         }
         lastSliderValue = newValue;
+        VirtueCore.Models.EventModel.Expand(newValue);
     }
 }

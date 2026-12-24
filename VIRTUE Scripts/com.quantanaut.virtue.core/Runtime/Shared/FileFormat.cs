@@ -547,9 +547,11 @@ namespace VirtueCore.Shared
                         // kept in the list (tours number parts by position), not drawn
                         object label = c0.TryGetValue("name", out object nv) && nv is string s && s != "" ? "\"" + s + "\"" : where;
                         c0.TryGetValue("group", out object keepGroup);
+                        c0.TryGetValue("tags", out object keepTags);
                         c0.Clear();
                         if (nv is string) c0["name"] = nv;
                         if (keepGroup is string) c0["group"] = keepGroup;
+                        if (keepTags is List<object>) c0["tags"] = keepTags;
                         c0["skip_reason"] = "Skipped " + label + ": no collection named \"" + name + "\" in header.collections.";
                         c0["type"] = "";
                         c0["index"] = (double)i;

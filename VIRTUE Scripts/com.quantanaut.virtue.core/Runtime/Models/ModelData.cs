@@ -51,6 +51,9 @@ namespace VirtueCore.Models
         // Optional label a tour can use to show or outline every part that
         // carries it, instead of listing the parts by number. Never shown.
         public string group = "";
+        // A scene file's "tags": every label the part carries (group is the
+        // first). Null for older model files, which have group only.
+        public string[] tags;
         // A part brought in by an include: "alias/<object>" (its object's
         // position in the included file; nested includes "a/b/<object>"),
         // what a tour's "alias/12" names. Empty for the file's own parts.
@@ -127,12 +130,20 @@ namespace VirtueCore.Models
                         byRef[c.include_ref] = refs = new System.Collections.Generic.List<int>();
                     refs.Add(part);
                 }
-                string label = c.group == null ? "" : c.group.Trim();
-                if (label.Length == 0) continue;
-                if (!byGroup.TryGetValue(label, out var parts))
-                    byGroup[label] = parts = new System.Collections.Generic.List<int>();
-                parts.Add(part);
+                if (c.tags != null && c.tags.Length > 0)
+                    foreach (string t in c.tags) Label(t, part);
+                else
+                    Label(c.group, part);
             }
+        }
+
+        private void Label(string label, int part)
+        {
+            label = label == null ? "" : label.Trim();
+            if (label.Length == 0) return;
+            if (!byGroup.TryGetValue(label, out var parts))
+                byGroup[label] = parts = new System.Collections.Generic.List<int>();
+            parts.Add(part);
         }
 
         // Included parts by "alias/<object>" (see Components.include_ref).

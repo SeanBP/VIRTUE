@@ -107,11 +107,13 @@ namespace VirtueCore.Events
 #if VIRTUE_DEV
                 if (DevSceneFiles.SourceOf(json) != null) modelName = DevSceneFiles.ModelName;
 #endif
-                root = SceneFormat.ToOldEvents(root, modelName);
+                root = SceneFormat.ToOldEvents(root, modelName, path);
             }
 #if VIRTUE_DEV
             string translate = scene ? Lap() : "-";
 #endif
+            // (still objects: model parts, read as a model is; taken out first)
+            var models = scene ? TakeModelParts(root) : null;
             FileFormat.NormalizeEvents(root);
 #if VIRTUE_DEV
             string normalize = Lap();
@@ -130,6 +132,13 @@ namespace VirtueCore.Events
             UseTimeNames(wrapper);
             ReadSecondPass(json, wrapper, root, scene);
             SpreadHeaderObjects(wrapper);
+            if (models != null)
+            {
+                if (models.TryGetValue(-1, out var common)) wrapper.model = common;
+                if (wrapper.events != null)
+                    for (int i = 0; i < wrapper.events.Count; i++)
+                        if (wrapper.events[i] != null && models.TryGetValue(i, out var own)) wrapper.events[i].model = own;
+            }
 #if VIRTUE_DEV
             UnityEngine.Debug.Log("[LoadLog] event file: parse " + parse + ", scene " + translate + ", normalize " + normalize + ", objects " + tree +
                 ", formulas " + Lap() + "; managed memory " + (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
@@ -137,6 +146,37 @@ namespace VirtueCore.Events
 #endif
             return wrapper;
         }
+        // A translated scene's model parts (SceneFormat.ModelParts), taken
+        // out of the header (-1) and each event (its index) and read as
+        // models in the file's units.
+        private static Dictionary<int, Models.ComponentListWrapper> TakeModelParts(Dictionary<string, object> root)
+        {
+            var found = new Dictionary<int, Models.ComponentListWrapper>();
+            var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
+            if (header == null) return found;
+            Models.ComponentListWrapper Read(Dictionary<string, object> owner)
+            {
+                if (!owner.TryGetValue(SceneFormat.ModelParts, out object v)) return null;
+                owner.Remove(SceneFormat.ModelParts);
+                if (!(v is List<object> parts) || parts.Count == 0) return null;
+                var mh = new Dictionary<string, object> { { "version", header.TryGetValue("version", out object ver) ? ver : FileFormat.Version } };
+                // (a model's units: length and angle only)
+                if (header.TryGetValue("units", out object u) && u is Dictionary<string, object> units)
+                {
+                    var mu = new Dictionary<string, object>();
+                    foreach (string k in new[] { "length", "angle" }) if (units.TryGetValue(k, out object x)) mu[k] = x;
+                    mh["units"] = mu;
+                }
+                return Models.ModelFile.FromRoot(new Dictionary<string, object> { { "header", mh }, { "components", parts }, { SceneFormat.Translated, true } });
+            }
+            var common = Read(header);
+            if (common != null) found[-1] = common;
+            if (root.TryGetValue("events", out object ev) && ev is List<object> events)
+                for (int i = 0; i < events.Count; i++)
+                    if (events[i] is Dictionary<string, object> e && Read(e) is Models.ComponentListWrapper own) found[i] = own;
+            return found;
+        }
+
         private static void ReadSecondPass(string json, EventDataWrapper wrapper, Dictionary<string, object> root, bool scene)
         {
             // (a scene file's text doesn't name the kinds: they are all looked for)

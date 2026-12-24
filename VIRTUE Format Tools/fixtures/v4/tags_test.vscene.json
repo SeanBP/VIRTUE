@@ -1,0 +1,18 @@
+{"header":{"version":"4.0.0","title":"Tags test","units":{"length":"m","time":"ns","angle":"deg"},
+ "include":[{"file":"tags_part.vscene.json","as":"ring"}]},
+"library":{"defaults":[
+ {"type":"spheroid","color":[1,1,1]},
+ {"tags":"dipole","color":[0,0,1]},
+ {"type":"spheroid","tags":"magnet","color":[1,0,0]},
+ {"tags":"quad","size":3}
+]},
+"objects":[
+ {"type":"spheroid","tags":["dipole","magnet"],"position":[0,0,0]},
+ {"type":"spheroid","tags":["quad","dipole"],"position":[1,0,0]},
+ {"type":"spheroid","tags":"magnet","position":[2,0,0]},
+ {"type":"spheroid","position":["sin(t)",0,0]}
+],
+"events":[{"name":"E","objects":[
+ {"type":"spheroid","tags":["quad"],"position":[5,0,0]},
+ {"type":"spheroid","time":1,"position":[6,0,0]}
+]}]}

@@ -29,9 +29,29 @@ what it leaves open, and how each old construct maps exactly.
 - Precedence is unchanged (power binds tighter than unary minus, right side unary), so the new parser keeps the old grammar.
 - `C` is the speed of light in the object's file length per time unit (old `c`).
 
+## Tags (was group)
+- Objects carry `"tags"`: one label or a list (an object can have several). The old
+  `group` becomes a one-tag `tags`. Tours pick parts by any of their tags ("alias/tag").
+- A defaults entry's `"tags"` is one tag; it applies to objects that carry it.
+- convert_v4, compact_v4 and tour_includes still work in `group`; `tags_v4.py` renames
+  it as the last step (only the key's text changes; each file is checked before it's written).
+- A file that still says `group` fails to load with "\"group\" is now \"tags\"".
+
+## Model objects and event objects (new loader)
+- Anything that depends on time (a `time` field, keyframes, or `t` / `time[..]` in a
+  formula after functions are written out) is an event object, wherever it is written;
+  anything else is a model object.
+- A still object inside an event (or in `{"type":"events","objects"}`) is a model part
+  shown while that event is selected (core `EventModel`): it stays after Clear Event, and
+  Hide Model, Wireframe, Expand, name tags and the cut act on it. It isn't faded by tours yet.
+- A moving top-level object is shown with every event. Still top-level objects in a file
+  with events make the file its own model. A file with moving top-level objects and no
+  events gets one unnamed event.
+
 ## Precedence (new loader, matches old)
 For each field: own (an instance's fields beat its members') > collection member >
-type+group > group > type defaults. Params merge name by name at every level.
+type+tag > tag > type defaults (among equals, the object's first listed tag first).
+Params merge name by name at every level.
 Old: instance > member > group (models only) > type > built-in.
 Old built-ins are written into the converted type defaults, so the new built-ins never apply to converted files.
 Where two old kinds share a new type in one file (hits+particles -> spheroid; blocks, clusters
@@ -126,3 +146,6 @@ with a hostile fixture that must fail with a message (no hang, no crash):
 - Helix tracks end at their end time. The old loop could draw up to one more piece past it.
 - Trail piece ends can shift slightly, where the old sampled length differs.
 - Lighting and normals (unlit shader), per spec.
+- Still objects inside events (Solar System orbits, Mysterium edges, Sarcomere, Cross-bridge,
+  the first object of most Example Events events) are model parts: they stay after Clear
+  Event and go with Hide Model.

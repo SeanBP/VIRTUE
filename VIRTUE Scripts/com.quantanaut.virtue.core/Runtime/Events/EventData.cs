@@ -292,6 +292,10 @@ namespace VirtueCore.Events
         public List<Blocks> blocks;
         public List<Hexahedrons> hexahedrons;
         public List<Lines> lines;
+        // A scene file's still objects in this event: model parts shown while
+        // it is the selected event (see VirtueCore.Models.EventModel). Null
+        // if none.
+        [System.NonSerialized] public VirtueCore.Models.ComponentListWrapper model;
     }
 
     [System.Serializable]
@@ -299,5 +303,7 @@ namespace VirtueCore.Events
     {
         public Header header;
         public List<EventData> events;
+        // Still objects in every event of a scene file (as EventData.model).
+        [System.NonSerialized] public VirtueCore.Models.ComponentListWrapper model;
     }
 }

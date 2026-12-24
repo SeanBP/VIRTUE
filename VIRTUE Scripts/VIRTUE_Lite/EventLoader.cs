@@ -675,6 +675,7 @@ public class EventLoader : MonoBehaviour
         }
         adoptedEvents = 0;
         particles.DestroyAll();
+        VirtueCore.Models.EventModel.Use(null, 1f);
         playback.Clear();
         LoadingBar.For(errorText)?.Hide();
 
@@ -950,6 +951,8 @@ public class EventLoader : MonoBehaviour
 
                 bar?.Show("Loading files", (float)(i + 1) / numEvents);
             }
+            // The events' still objects, as model parts (see EventModel).
+            VirtueCore.Models.EventModel.Use(eventDataWrapper, totScale);
         }
         else
         {
@@ -1139,6 +1142,8 @@ public class EventLoader : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        // The selected event's still objects (model parts) shown.
+        VirtueCore.Models.EventModel.Select(iEvt);
         if (loadingEvent == false)
         {
             // Another file loaded since the platformer's: no longer quiet.
