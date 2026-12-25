@@ -560,11 +560,12 @@ namespace VirtueCore.Models
             return t != "token" && t != "line" && !t.Contains("hex") && !t.Contains("t") && !t.Contains("b") && t.Contains("s");
         }
 
-        // Glowing spheroids that share a group and a draw order, as one part:
-        // one mesh of glows (as MakeGlow's), so tens of thousands can show
-        // at once -- the stars of a sky, the galaxies of a survey, its gas.
-        // Tours show, hide and fade them together, by their group (the part
-        // carries the first one's place in the file).
+        // Glowing spheroids that share a draw order (tags play no part), as
+        // one part: one mesh of glows (as MakeGlow's), so tens of thousands
+        // can show at once -- the stars of a sky, the galaxies of a survey,
+        // its gas. Tours show, hide and fade each piece on its own
+        // (PieceStates); the part takes its first member's place in the
+        // drawing order, and its pieces are drawn back to front (DepthSorter).
         public static PieceResult MakeGlowField(List<Components> members, float scale, int renderQueue, int number, List<string> warnings)
         {
             var shown = members.FindAll(c => GlowSize(c, warnings) > 0f);

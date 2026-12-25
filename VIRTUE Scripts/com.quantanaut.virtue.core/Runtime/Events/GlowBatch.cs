@@ -20,7 +20,9 @@ namespace VirtueCore.Events
     // fraction of a second of real time, whatever the playback speed, and
     // shorter when the particles curve too much within it. A colour that
     // changes (formulas of t) is worked out at the same times and blended
-    // straight between them.
+    // straight between them; the step is shorter, too, when that blend is
+    // too far off the formula, and never longer than a sixth of the short
+    // showings of particles whose color or size changes.
     //
     // Neither the work nor its data may hold a frame up: the work runs on
     // part of the processor's cores, at low priority, and the data for the
@@ -123,6 +125,30 @@ namespace VirtueCore.Events
         private double realStep = 0.05;
         private double lastT = double.NaN, lastRate, rate;
 
+        // The longest step, in event time, that colors and sizes changing
+        // within a short showing can take: a sixth of the shortest showings
+        // (the tenth shortest in a hundred) of the particles whose color or
+        // size changes. Blended straight between keys two or three to a
+        // showing, every particle would brighten towards the same key times
+        // and fade after them, all together. Only the time a key takes to
+        // work out may make the step longer.
+        private readonly double spanCeiling;
+        private const int StepsPerShowing = 6;
+
+        private static double SpanCeiling(Item[] items)
+        {
+            var lengths = new List<double>();
+            foreach (Item item in items)
+            {
+                if (item.colorAt == null && item.grows == null) continue;
+                double length = item.end - item.start;
+                if (length > 0.0 && length < 1e20) lengths.Add(length);
+            }
+            if (lengths.Count == 0) return double.PositiveInfinity;
+            lengths.Sort();
+            return lengths[(lengths.Count - 1) / 10] / StepsPerShowing;
+        }
+
         private static Shader shader;
 
         public GlowBatch(List<Item> list, float scale)
@@ -134,6 +160,7 @@ namespace VirtueCore.Events
             foreach (Item item in items)
                 if (item.start < first && Math.Abs(item.start) < 1e20) first = item.start;
             if (first < 1e20) loopStart = first;
+            spanCeiling = SpanCeiling(items);
 
             // (stream 0 never changes; 1 and 2 hold the two times, the same
             // way: place, its change, colour; stream 0: size, start, end,
@@ -341,7 +368,13 @@ namespace VirtueCore.Events
             // (at least a frame or so long, however much the paths bend; but
             // not the long frames of loading, which the smoothed time still
             // remembers just after)
-            double step = rate * Math.Max(realStep, 1.5 * Math.Min(Time.smoothDeltaTime, 0.05f));
+            double frame = 1.5 * Math.Min(Time.smoothDeltaTime, 0.05f);
+            double step = rate * Math.Max(realStep, frame);
+            // (no longer than the showings allow, whatever the step grew to,
+            // a jump's included; unless a key takes longer than that to work
+            // out, or than a frame)
+            if (step > spanCeiling)
+                step = Math.Max(spanCeiling, rate * Math.Max(frame, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds)));
 
             // A few particles are simply worked out every frame, as spheres
             // are: keys can't be closer than a frame or so, and a glow round
@@ -708,8 +741,8 @@ namespace VirtueCore.Events
                 // (never shorter than the work, with room to spare)
                 realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
 #if VIRTUE_DEV
-                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3}",
-                    keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart));
+                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3} ceiling={8:F4}",
+                    keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart, spanCeiling));
 #endif
             }
             catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
@@ -991,14 +1024,27 @@ namespace VirtueCore.Events
                 {
                     into[i] = float.NaN;
                     Item item = items[i];
-                    if (item.start > a.time || item.end < d.time || !(item.size > 0f)) continue;
+                    // (the place curves between b and c with a and d either
+                    // side; a color is blended straight from b to c)
+                    bool curves = item.start <= a.time && item.end >= d.time;
+                    bool blends = item.colorAt != null && item.start <= b.time && item.end >= c.time;
+                    if (!(item.size > 0f) || !(curves || blends)) continue;
                     shown++;
                     if (i % every != 0) continue;
+                    float error = float.NaN;
                     Vector4 pb = b.places[i], pc = c.places[i];
-                    if (pb.x > 1e20f || pc.x > 1e20f || !item.at(middle, out Vector3 w)) continue;
-                    Vector4 curve = 0.5f * (pb + pc) + length / 8f * (Velocity(a, b, c, i) - Velocity(b, c, d, i));
-                    Vector3 off = w * scale - new Vector3(curve.x, curve.y, curve.z);
-                    into[i] = off.magnitude / (item.size * Math.Max(pb.w, 1e-3f) * scale);
+                    if (curves && pb.x < 1e20f && pc.x < 1e20f && item.at(middle, out Vector3 w))
+                    {
+                        Vector4 curve = 0.5f * (pb + pc) + length / 8f * (Velocity(a, b, c, i) - Velocity(b, c, d, i));
+                        Vector3 off = w * scale - new Vector3(curve.x, curve.y, curve.z);
+                        error = off.magnitude / (item.size * Math.Max(pb.w, 1e-3f) * scale);
+                    }
+                    if (blends)
+                    {
+                        float blend = BlendError(item.colorAt, b.time, middle, c.time);
+                        if (!(error >= blend)) error = blend;
+                    }
+                    into[i] = error;
                 }
                 System.Threading.Interlocked.Add(ref showing, shown);
             });
@@ -1009,6 +1055,22 @@ namespace VirtueCore.Events
             // (none to measure -- every particle starting or ending within the
             // keys, as at the end of a loop -- says nothing about the step)
             return errors.Count > 0 ? errors[(errors.Count - 1) * 199 / 200] : double.NaN;
+        }
+
+        // How far a color blended straight from b to c is off its formula
+        // halfway, in the units of the places' error: a channel off by 0.1
+        // (of 0 to 1) counts as a sprite off by a fifth of its size.
+        private static float BlendError(Func<double, double>[] at, double tb, double middle, double tc)
+        {
+            static double Clamped(double v) => !(v > 0.0) ? 0.0 : v >= 1.0 ? 1.0 : v;
+            double worst = 0.0;
+            foreach (Func<double, double> f in at)
+            {
+                if (f == null) continue;
+                double off = Math.Abs(Clamped(f(middle)) - 0.5 * (Clamped(f(tb)) + Clamped(f(tc))));
+                if (off > worst) worst = off;
+            }
+            return (float)(2.0 * worst);
         }
     }
 }
