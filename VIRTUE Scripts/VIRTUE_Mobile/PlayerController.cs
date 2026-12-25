@@ -33,6 +33,11 @@ public class PlayerController : MonoBehaviour
     private float initialDistance;
     private float theta = Mathf.PI / 2f;
     private bool isPinching = false;
+    // The point the camera orbits and looks at. A two-finger drag moves it
+    // (with the camera), so the scene follows the fingers; Reset puts it
+    // back at the center.
+    private Vector3 pivot = Vector3.zero;
+    private Vector2 lastPinchMid;
     private Vector3 focusPosition;
     private bool inTour = false;
     public float targetMoveDuration = 1.0f;
@@ -62,6 +67,7 @@ public class PlayerController : MonoBehaviour
     private const string AngleKey = "camera.angle";
     private const string PanKey = "camera.pan";
     private const string FlippedKey = "camera.viewFlipped";
+    private const string PivotKey = "camera.pivot";
 
     // Until the saved camera is back, so the default isn't recorded over it.
     private bool restoringSettings = true;
@@ -77,6 +83,7 @@ public class PlayerController : MonoBehaviour
         SavedSettings.SetFloat(AngleKey, currentAngle);
         SavedSettings.SetVector3(PanKey, mainCamera.transform.localPosition);
         SavedSettings.SetBool(FlippedKey, viewFlipped);
+        SavedSettings.SetVector3(PivotKey, pivot);
     }
 
     private IEnumerator RestoreSettings()
@@ -104,6 +111,7 @@ public class PlayerController : MonoBehaviour
         distance = Mathf.Max(SavedSettings.GetFloat(DistanceKey, distance), 0.2f);
         theta = Mathf.Clamp(SavedSettings.GetFloat(ThetaKey, theta), 0.001f, Mathf.PI - 0.001f);
         currentAngle = SavedSettings.GetFloat(AngleKey, currentAngle);
+        if (SavedSettings.TryGetVector3(PivotKey, out Vector3 savedPivot)) pivot = savedPivot;
 
         // An ortho view's pan is the camera's offset from the player.
         if (orthoView && SavedSettings.TryGetVector3(PanKey, out Vector3 pan))
@@ -346,25 +354,28 @@ public class PlayerController : MonoBehaviour
 
             // Touches in an open file browser are its own (scrolling its list).
             if (!VirtueCore.Shared.FileBrowser.IsOpen)
+            {
                 HandleTouchInput();
+                DetectTwoFingerDoubleTap();
+            }
 
             // Flipped: from the other side (Back, Other Side, Bottom).
             float side = viewFlipped ? -1f : 1f;
             if (viewNum == 1)  // Front view
             {
-                player.transform.position = new Vector3(side * distance, 0f, 0f);
+                player.transform.position = pivot + new Vector3(side * distance, 0f, 0f);
             }
             else if (viewNum == 2)  // Side view (from +Z, as Desktop's)
             {
-                player.transform.position = new Vector3(0f, 0f, side * distance);
+                player.transform.position = pivot + new Vector3(0f, 0f, side * distance);
             }
             else if (viewNum == 3)  // Top view
             {
-                player.transform.position = new Vector3(0f, side * distance, 0f);
+                player.transform.position = pivot + new Vector3(0f, side * distance, 0f);
             }
             else
             {
-                player.transform.position = new Vector3(
+                player.transform.position = pivot + new Vector3(
                         distance * Mathf.Cos(currentAngle) * Mathf.Sin(theta), // Calculate new X
                         distance * Mathf.Cos(theta), // Calculate new Y (height based on polar angle)
                         distance * Mathf.Sin(currentAngle) * Mathf.Sin(theta) // Calculate new Z
@@ -379,7 +390,7 @@ public class PlayerController : MonoBehaviour
 
             // Looking straight down or up, screen-up is +Z (as Desktop's top
             // view); the world's up would leave the turn undefined.
-            player.transform.LookAt(Vector3.zero, viewNum == 3 ? Vector3.forward : Vector3.up);
+            player.transform.LookAt(pivot, viewNum == 3 ? Vector3.forward : Vector3.up);
         }
     }
 
@@ -398,15 +409,25 @@ public class PlayerController : MonoBehaviour
             Touch touch2 = Input.GetTouch(1);
 
             if (IsTouchOverUIElement(touch1) || IsTouchOverUIElement(touch2))
+            {
+                isPinching = false;
                 return; // Ignore input if touching UI elements
+            }
 
             if (!isPinching)
             {
                 initialTouchPos1 = touch1.position;
                 initialTouchPos2 = touch2.position;
                 initialDistance = Vector2.Distance(initialTouchPos1, initialTouchPos2);
+                lastPinchMid = (touch1.position + touch2.position) * 0.5f;
                 isPinching = true;
             }
+
+            // Both fingers moving together drag the scene (it follows the
+            // fingers' midpoint); spreading or closing them zooms.
+            Vector2 mid = (touch1.position + touch2.position) * 0.5f;
+            Pan(mid - lastPinchMid);
+            lastPinchMid = mid;
 
             float currentDistance = Vector2.Distance(touch1.position, touch2.position);
             float pinchDelta = Mathf.Clamp(currentDistance - initialDistance, -100f, 100f);
@@ -484,6 +505,65 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    // ---- Two-finger double tap: reset the view ----
+    // A tap is two fingers down and up again quickly without moving much;
+    // two taps close together reset the view, as the camera menu's Reset.
+    private const float TapMaxSeconds = 0.35f;
+    private const float DoubleTapGapSeconds = 0.45f;
+    private bool tapTracking, tapSpoiled;
+    private float tapStart, lastTapEnd = -10f;
+    private Vector2 tapStart1, tapStart2;
+
+    private void DetectTwoFingerDoubleTap()
+    {
+        int count = Input.touchCount;
+        if (count == 0)
+        {
+            if (tapTracking && !tapSpoiled && Time.unscaledTime - tapStart <= TapMaxSeconds)
+            {
+                if (Time.unscaledTime - lastTapEnd <= DoubleTapGapSeconds)
+                {
+                    lastTapEnd = -10f;
+                    StopLooping();
+                }
+                else lastTapEnd = Time.unscaledTime;
+            }
+            tapTracking = false;
+            return;
+        }
+
+        if (count > 2 || VirtueCore.Shared.CreditsView.IsOpen) { tapSpoiled = true; return; }
+        if (count != 2) return;
+
+        Touch t1 = Input.GetTouch(0), t2 = Input.GetTouch(1);
+        if (!tapTracking)
+        {
+            // Only a fresh pair (from no fingers down, or one just placed).
+            tapTracking = true;
+            tapSpoiled = IsTouchOverUIElement(t1) || IsTouchOverUIElement(t2);
+            tapStart = Time.unscaledTime;
+            tapStart1 = t1.position;
+            tapStart2 = t2.position;
+            return;
+        }
+
+        float slop = Mathf.Max(30f, (Screen.dpi > 0f ? Screen.dpi : 400f) * 0.12f);
+        if ((t1.position - tapStart1).magnitude > slop || (t2.position - tapStart2).magnitude > slop)
+            tapSpoiled = true;
+    }
+
+    // Moves the pivot (and so the camera) so the scene follows a drag of
+    // `pixels` on screen, at the pivot's depth (as Desktop's pan).
+    private void Pan(Vector2 pixels)
+    {
+        if (pixels.sqrMagnitude <= 0f) return;
+        float perPixel = mainCamera.orthographic
+            ? 2f * mainCamera.orthographicSize / Mathf.Max(1, Screen.height)
+            : 2f * distance * Mathf.Tan(mainCamera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
+        Transform cam = mainCamera.transform;
+        pivot -= (cam.right * pixels.x + cam.up * pixels.y) * perPixel;
+    }
+
     // Touches that began on a menu or in an open window. They stay the UI's
     // until lifted: a swipe up from the Menu label leaves the label on its
     // way, and used to swing the camera down (below a hall's floor) from
@@ -512,7 +592,7 @@ public class PlayerController : MonoBehaviour
     public void KeepAbove(float height)
     {
         if (inTour || (viewNum != 0 && viewNum != 4) || distance <= 0f) return;
-        float lowest = Mathf.Acos(Mathf.Clamp(height / distance, -1f, 1f));
+        float lowest = Mathf.Acos(Mathf.Clamp((height - pivot.y) / distance, -1f, 1f));
         if (theta > lowest) theta = Mathf.Max(lowest, 0.001f);
     }
 
@@ -548,6 +628,7 @@ public class PlayerController : MonoBehaviour
         theta = Mathf.PI / 2f;
         currentAngle = 0f;
         distance = 14f;
+        pivot = Vector3.zero;
         player.transform.position = new Vector3(distance, 0f, 0f);
         mainCamera.transform.position = new Vector3(distance, 0f, 0f);
     }
@@ -561,6 +642,7 @@ public class PlayerController : MonoBehaviour
         theta = Mathf.PI / 2f;
         currentAngle = 0f;
         distance = 14f;
+        pivot = Vector3.zero;
         player.transform.position = new Vector3(distance, 0f, 0f);
         mainCamera.transform.position = new Vector3(distance, 0f, 0f);
     }
@@ -637,7 +719,7 @@ public class PlayerController : MonoBehaviour
         }
         else
         {
-            Vector3 p = player.transform.position;
+            Vector3 p = player.transform.position - pivot;
             float d = Mathf.Max(p.magnitude, 1e-4f);
             theta = Mathf.Clamp(Mathf.Acos(Mathf.Clamp(p.y / d, -1f, 1f)), 0.05f, Mathf.PI - 0.05f);
             currentAngle = Mathf.Atan2(p.z, p.x);

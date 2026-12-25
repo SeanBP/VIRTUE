@@ -342,6 +342,16 @@ class ModelConverter:
                 continue
             new[k] = copy.deepcopy(v)
         new["type"] = MODEL_TYPES[t]
+        # A type default's group was only a fallback in 3.x (instance > member
+        # > type default): written onto each object of the type with no group
+        # of its own or from an enclosing instance, since a defaults entry's
+        # tag only selects in 4.0.0 (the type entry itself drops it, see build).
+        tg = (self.types.get(t) or {}).get("group")
+        if isinstance(tg, str) and tg.strip() and "group" not in merged:
+            new["group"] = tg
+            if tg.strip() in self.groups:
+                self.warn.append("%s: %s: type default group \"%s\" also has group defaults, which 3.x didn't apply to it"
+                                 % (self.rel, where, tg.strip()))
         if t == "block":
             size = r["size"] if isinstance(r["size"], list) else [r["size"]] * 3
             new = {k: v for k, v in new.items() if k != "type"}
@@ -465,7 +475,8 @@ class ModelConverter:
             walk([d] if isinstance(d, dict) else d)
         ent = {}
         for t in count:
-            e = {k: v for k, v in (self.types.get(t) or {}).items() if not (t == "block" and k == "size")}
+            # (a type default's group goes onto the objects: see leaf)
+            e = {k: v for k, v in (self.types.get(t) or {}).items() if not (t == "block" and k == "size") and k != "group"}
             ent[t] = e
         self.hex_bake = {}
         present = [t for t in count if count[t]]
@@ -531,7 +542,8 @@ class ModelConverter:
                 raise ConvertError("defaults for unknown type \"%s\"" % t)
             if nt == "hexahedron":
                 continue
-            dd = {k: v for k, v in d.items() if k not in TOROID_ONLY}
+            # (its group is on the objects: see leaf; nothing else, no entry)
+            dd = {k: v for k, v in d.items() if k not in TOROID_ONLY and k != "group"}
             if t == "toroid":
                 dd.pop("rotation", None)
             if dd:

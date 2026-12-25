@@ -917,9 +917,10 @@ namespace VirtueCore.SceneLoading
                 // ================= JSON MODEL =================
                 if (fileExtension == ".json")
                 {
-                    // From disk, or from memory for a locked file that's open but not
-                    // written out (MemoryFiles, the platformer's level).
-                    BuildJsonModel(MemoryFiles.ReadAllText(filePath), filePath, chaseCompanion);
+                    // Read and parsed on another thread, under the loading bar
+                    // (a large file used to stall the app with no sign of it).
+                    StartCoroutine(LoadJsonModel(filePath, chaseCompanion, myToken));
+                    startedAsyncLoad = true;
                 }
 
                 // ================= SCENE MODEL =================
@@ -981,14 +982,61 @@ namespace VirtueCore.SceneLoading
             ModelChanged?.Invoke();
         }
 
+        // A JSON model's file read and parsed off the main thread (plain C#:
+        // the file, MiniJson, the scene translation, JsonUtility, as the event
+        // loader does), then built here. A newer load (token) supersedes it.
+        private IEnumerator LoadJsonModel(string filePath, bool chaseCompanion, int token)
+        {
+            // (in a tour, TourMaker's bar covers the whole load)
+            LoadingBar bar = PreparingTour ? null : LoadingBar.For(errorText);
+            bar?.Show("Loading files", -1f);
+
+            // From disk, or from memory for a locked file that's open but not
+            // written out (MemoryFiles, the platformer's level).
+            var reading = System.Threading.Tasks.Task.Run(() =>
+            {
+                string text = MemoryFiles.ReadAllText(filePath);
+                return (text, ModelFile.FromJson(text, filePath));
+            });
+            // (the event side may have its own load under the same bar)
+            bool EventsLoading() => eventLoader != null && eventLoader.loadingEvent;
+            while (!reading.IsCompleted)
+            {
+                yield return null;
+                // Replaced: the bar is the newer load's now, unless nothing replaced
+                // it (the model cleared).
+                if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }
+            }
+            // (one frame with the bar full-width before the build's own frame)
+            bar?.Show("Loading files", 1f);
+            yield return null;
+            if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }
+
+            try
+            {
+                if (reading.IsFaulted)
+                    throw reading.Exception.InnerException ?? reading.Exception;
+                BuildJsonModel(reading.Result.text, reading.Result.Item2, chaseCompanion);
+            }
+            catch (Exception ex)
+            {
+                errorText.text = "Error loading scene file: " + ex.Message;
+                UnityEngine.Debug.LogError(errorText.text);
+            }
+            if (bar != null && !EventsLoading()) bar.Hide();
+            loadingModel = false;
+            ModelChanged?.Invoke();
+        }
+
         // Builds a JSON model from its text (path: the file's full path, for
         // its includes). Throws on a file it can't read.
-        protected void BuildJsonModel(string text, string filePath, bool chaseCompanion)
+        protected void BuildJsonModel(string text, string filePath, bool chaseCompanion) =>
+            BuildJsonModel(text, ModelFile.FromJson(text, filePath), chaseCompanion);
+
+        // Builds a JSON model already parsed (componentListWrapper) from text.
+        protected void BuildJsonModel(string text, ComponentListWrapper componentListWrapper, bool chaseCompanion)
         {
             fileContents = text;
-
-            ComponentListWrapper componentListWrapper =
-                ModelFile.FromJson(fileContents, filePath);
 
             string version = componentListWrapper.header.version;
 
