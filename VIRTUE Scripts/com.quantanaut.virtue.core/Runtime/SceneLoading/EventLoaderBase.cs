@@ -46,6 +46,7 @@ namespace VirtueCore.SceneLoading
         // those whose time has just come, not every object every frame (see
         // VirtueCore.Events.EventPlayback).
         private readonly VirtueCore.Events.EventPlayback playback = new VirtueCore.Events.EventPlayback();
+        private static readonly int EventNowId = Shader.PropertyToID("_VirtueEventNow");
 
         private void SyncPlayback(int i)
         {
@@ -1323,6 +1324,8 @@ namespace VirtueCore.SceneLoading
                         {
                             SyncPlayback(iEvt);
                             playback.Advance(iEvt, LoopClock(elapsedTime) - timeBeforeCollision);
+                            // (merged event lines show each piece by this clock: LineField)
+                            Shader.SetGlobalFloat(EventNowId, LoopClock(elapsedTime) - timeBeforeCollision);
 
                             particles.Animate(iEvt, LoopClock(elapsedTime) - timeBeforeCollision);
                         }
@@ -1416,6 +1419,7 @@ namespace VirtueCore.SceneLoading
             while (!playback.HideSome(iEvt, ref next, int.MaxValue)) { }
             playback.Restart(iEvt);
             playback.Advance(iEvt, t);
+            Shader.SetGlobalFloat(EventNowId, t);
             particles.Animate(iEvt, t);
             UnityEngine.Debug.Log("DevAt " + arg + " event " + iEvt);
         }

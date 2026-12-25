@@ -50,6 +50,11 @@ namespace VirtueCore.Models
         // Render order only ("draw_order" in the file) (lower draws later, i.e. on top). Parts may share
         // a value. Tours don't use it: see listPosition and group.
         public int index = -1;
+        // The file gave no draw_order: index is the shared default, 0, which
+        // batches; separate parts draw by default_order, the object's place in
+        // its own file, as when that was the default (see ModelGeometry.OrderKey).
+        public bool draw_order_default;
+        public int default_order = -1;
         public string name = "";
         // Optional label a tour can use to show or outline every part that
         // carries it, instead of listing the parts by number. Never shown.
@@ -105,27 +110,43 @@ namespace VirtueCore.Models
         [System.NonSerialized] public float[][] vertices;
     }
 
-    // Turns a tour scene's part references into built parts (indices into the
-    // ComponentMaker's detectorParts). A number is the part's position in
-    // the model file's "components" list, from 0; a string is a group label
-    // and stands for every part carrying it (case-insensitive). Tours older
-    // than 3.3.0 (legacyNumbering) meant the part's place after sorting by
-    // render index, which is simply its detectorParts index.
+    // Turns a tour scene's part references into built pieces (indices into
+    // ModelGeometry's ComponentsBuildResult.Pieces: one per file object, each
+    // a part of its own or one of many in a field part's mesh). A number is
+    // the object's position in the model file's "components" list, from 0; a
+    // string is a group label and stands for every object carrying it
+    // (case-insensitive). Tours older than 3.3.0 (legacyNumbering) meant the
+    // part's place after sorting by render index, which is simply its
+    // detectorParts index: every piece of that part.
     public sealed class PartLookup
     {
         private readonly System.Collections.Generic.List<int>[] byListPosition;
         private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>> byGroup =
             new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>>(System.StringComparer.OrdinalIgnoreCase);
         private readonly int partCount;
+        private readonly System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>> byPart =
+            new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
 
-        public PartLookup(System.Collections.Generic.IList<Components> builtSources, int componentCount)
+        // The built pieces: each one's part and its place in that part's mesh
+        // (-1: the whole part).
+        public readonly int[] PieceParts, PieceSlots;
+        public int PieceCount => partCount;
+
+        public PartLookup(System.Collections.Generic.IList<BuiltPiece> pieces, int componentCount)
         {
-            partCount = builtSources.Count;
+            partCount = pieces.Count;
             byListPosition = new System.Collections.Generic.List<int>[System.Math.Max(componentCount, 0)];
+            PieceParts = new int[pieces.Count];
+            PieceSlots = new int[pieces.Count];
 
-            for (int part = 0; part < builtSources.Count; part++)
+            for (int part = 0; part < pieces.Count; part++)
             {
-                Components c = builtSources[part];
+                PieceParts[part] = pieces[part].Part;
+                PieceSlots[part] = pieces[part].Slot;
+                if (!byPart.TryGetValue(pieces[part].Part, out var ofPart))
+                    byPart[pieces[part].Part] = ofPart = new System.Collections.Generic.List<int>();
+                ofPart.Add(part);
+                Components c = pieces[part].Source;
                 if (c == null) continue;
                 if (c.listPosition >= 0 && c.listPosition < byListPosition.Length)
                     (byListPosition[c.listPosition] ??= new System.Collections.Generic.List<int>()).Add(part);
@@ -181,8 +202,12 @@ namespace VirtueCore.Models
             {
                 foreach (int n in numbers)
                 {
-                    if (lookup == null || legacyNumbering)
+                    if (lookup == null)
                         into.Add(n);
+                    else if (legacyNumbering)
+                    {
+                        if (lookup.byPart.TryGetValue(n, out var ofPart)) into.UnionWith(ofPart);
+                    }
                     else if (n >= 0 && n < lookup.byListPosition.Length && lookup.byListPosition[n] != null)
                         into.UnionWith(lookup.byListPosition[n]);
                 }

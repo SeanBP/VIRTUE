@@ -494,16 +494,52 @@ namespace VirtueCore.SceneLoading
             if (unknownGroups.Count > 0)
                 UnityEngine.Debug.LogWarning("Tour scene names groups the model doesn't have: " + string.Join(", ", unknownGroups));
 
-            // Where each part (and its lines) should end up.
+            // The resolved numbers are pieces (file objects): a part is shown if
+            // any of its pieces is; a field part's pieces each fade on their
+            // own inside it (PieceStates), at the same time as the parts.
             int count = detectorParts.Count;
+            var partSelected = new bool[count];
+            var partLines = new bool[count];
+            Dictionary<int, float[]> pieceTargets = null;
+            if (partLookup != null)
+            {
+                var slots = new Dictionary<int, int>();   // field part: how many pieces its mesh holds
+                for (int p = 0; p < partLookup.PieceCount; p++)
+                    if (partLookup.PieceSlots[p] >= 0)
+                        slots[partLookup.PieceParts[p]] = Math.Max(slots.TryGetValue(partLookup.PieceParts[p], out int s) ? s : 0, partLookup.PieceSlots[p] + 1);
+                for (int p = 0; p < partLookup.PieceCount; p++)
+                {
+                    int part = partLookup.PieceParts[p], slot = partLookup.PieceSlots[p];
+                    if (part < 0 || part >= count) continue;
+                    bool on = activateAll || (selected != null && selected.Contains(p));
+                    if (on) partSelected[part] = true;
+                    if (on && lineActiveSet.Contains(p)) partLines[part] = true;
+                    if (slot < 0) continue;
+                    pieceTargets ??= new Dictionary<int, float[]>();
+                    if (!pieceTargets.TryGetValue(part, out float[] targets))
+                        pieceTargets[part] = targets = new float[slots[part]];
+                    if (slot < targets.Length) targets[slot] = on ? 1f : 0f;
+                }
+            }
+            else
+                for (int i = 0; i < count; i++)
+                {
+                    partSelected[i] = activateAll || (selected != null && selected.Contains(i));
+                    partLines[i] = partSelected[i] && lineActiveSet.Contains(i);
+                }
+
+            // Where each part (and its lines) should end up.
             float[] meshTargets = new float[count];
             float[] lineTargets = new float[count];
             for (int i = 0; i < count; i++)
             {
-                bool isSelected = activateAll || (selected != null && selected.Contains(i));
-                meshTargets[i] = isSelected && i < detectorPartAlphas.Count ? detectorPartAlphas[i] : 0f;
-                lineTargets[i] = isSelected && lineActiveSet.Contains(i) ? 1f : 0f;
+                meshTargets[i] = partSelected[i] && i < detectorPartAlphas.Count ? detectorPartAlphas[i] : 0f;
+                lineTargets[i] = partLines[i] ? 1f : 0f;
             }
+            if (pieceTargets != null)
+                foreach (var kv in pieceTargets)
+                    if (detectorParts[kv.Key] != null)
+                        VirtueCore.Models.PieceStates.For(detectorParts[kv.Key], kv.Value.Length).FadeTo(kv.Value, 0.5f);
 
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
@@ -1082,7 +1118,7 @@ namespace VirtueCore.SceneLoading
                     .ToList();
 
                 ComponentsBuildResult buildResult = ModelGeometry.BuildComponents(sortedComponents, scale, lineThickness, collidersOn);
-                partLookup = new PartLookup(buildResult.Sources, componentListWrapper.components.Length);
+                partLookup = new PartLookup(buildResult.Pieces, componentListWrapper.components.Length);
                 // Components the file described but that couldn't be built (e.g. a
                 // hexahedron without 8 valid vertices) -- shown so the file's author
                 // sees them; Escape or a click clears the message.
@@ -1313,6 +1349,8 @@ namespace VirtueCore.SceneLoading
         {
             foreach (var obj in GameObject.FindGameObjectsWithTag("Detector"))
             {
+                // (a line field's rods: built now, dropped when off)
+                VirtueCore.Models.ModelGeometry.SetFieldColliders(obj, on);
                 Collider collider = obj.GetComponent<Collider>();
                 if (collider != null)
                     collider.enabled = on;
@@ -1325,6 +1363,7 @@ namespace VirtueCore.SceneLoading
             GameObject[] components = GameObject.FindGameObjectsWithTag("Detector");
             foreach (var obj in components)
             {
+                VirtueCore.Models.ModelGeometry.SetFieldColliders(obj, false);
                 Collider collider = obj.GetComponent<Collider>();
                 if (collider != null)
                 {

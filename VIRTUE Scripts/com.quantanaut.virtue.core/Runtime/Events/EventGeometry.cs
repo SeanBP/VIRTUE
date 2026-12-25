@@ -681,6 +681,7 @@ namespace VirtueCore.Events
                 segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
                 segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
                 segmentWidth = WidthOf(track, "width", track.width, units, scale);
+                segmentNamed = !string.IsNullOrEmpty(track.name);
                 int firstSegment = eventTracks.Count;
 
                 if (track.path != null)
@@ -719,8 +720,7 @@ namespace VirtueCore.Events
                     if (!bound.Contains(endPosition))
                         break;
 
-                    eventTrackTimes.Add(t + seg + startTime);
-                    eventTracks.Add(MakeSegment(startPosition * scale, endPosition * scale, lineWidth, color, order, "Event Track"));
+                    AddSegment(eventTracks, eventTrackTimes, startPosition * scale, endPosition * scale, lineWidth, color, order, t + seg + startTime);
                 }
                 EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
             }
@@ -728,6 +728,7 @@ namespace VirtueCore.Events
             segmentGlow = -1f;
             segmentColor = null;
             segmentWidth = null;
+            segmentNamed = false;
             return (eventTracks, eventTrackTimes);
         }
 
@@ -743,14 +744,35 @@ namespace VirtueCore.Events
         // Lines with a path for an end move; EventParticles draws those.
         public static (List<GameObject>, List<float>) CreateTrackObjects(EventData evt, float units, float scale, float[] trackerGeometry, float trackSegmentLength, float headerBField, Vector3 bFieldDirection, double eScale, double nsPerTimeUnit = 1.0)
         {
+            // Pieces that need nothing of their own (no colour or width that
+            // changes, no name tag) are gathered and drawn as one line field
+            // per kind (MergeSegments): a LineRenderer apiece makes the frame
+            // wait once there are thousands.
+            merging = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+            try
+            {
             (List<GameObject> objects, List<float> times) = CreateTrackObjects(evt?.tracks, units, scale, trackerGeometry,
                 trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit);
-            if (evt?.lines == null) return (objects, times);
 
-            for (int j = 0; j < evt.lines.Count; j++)
+            for (int j = 0; evt?.lines != null && j < evt.lines.Count; j++)
             {
                 Lines line = evt.lines[j];
                 if (line == null || line.startPath != null) continue;
+                if (line.colorAt == null && string.IsNullOrEmpty(line.name) && WidthOf(line, "thickness", line.thickness, units, scale) == null)
+                {
+                    float[] c = line.color_rgba;
+                    merging.Add(new VirtueCore.Models.ModelGeometry.LineSpec
+                    {
+                        A = new Vector3(-line.start[0], line.start[1], line.start[2]) * (units * scale),
+                        B = new Vector3(-line.end[0], line.end[1], line.end[2]) * (units * scale),
+                        Width = line.thickness >= 0f ? line.thickness * units * scale : DefaultTrackWidth,
+                        Color = new Color(c[0], c[1], c[2], c[3]),
+                        Glow = line.glow,
+                        Start = line.time_ns,
+                        End = float.IsNaN(line.time_end) ? float.PositiveInfinity : line.time_end
+                    });
+                    continue;
+                }
                 GameObject segment = MakeLine(line, units, scale, (evt.tracks?.Count ?? 0) + j);
                 LineRenderer renderer = segment.GetComponent<LineRenderer>();
                 renderer.SetPosition(0, new Vector3(-line.start[0], line.start[1], line.start[2]) * (units * scale));
@@ -760,7 +782,76 @@ namespace VirtueCore.Events
                 objects.Add(segment);
                 times.Add(line.time_ns);
             }
+            MergeSegments(merging, objects, times);
             return (objects, times);
+            }
+            finally { merging = null; }
+        }
+
+        // Pieces gathered for a line field while an event's tracks and lines
+        // are made (null: not gathering).
+        private static List<VirtueCore.Models.ModelGeometry.LineSpec> merging;
+        private static bool segmentNamed;
+
+        // A track's piece: gathered if it needs nothing of its own, else an
+        // object of its own, shown from showAt.
+        private static void AddSegment(List<GameObject> objects, List<float> times, Vector3 a, Vector3 b,
+            float lineWidth, Color color, int sortingOrder, float showAt)
+        {
+            if (merging != null && segmentColor == null && segmentWidth == null && !segmentNamed)
+            {
+                merging.Add(new VirtueCore.Models.ModelGeometry.LineSpec
+                {
+                    A = a, B = b, Width = lineWidth, Color = color, Glow = segmentGlow,
+                    Start = showAt, End = float.PositiveInfinity
+                });
+                return;
+            }
+            times.Add(showAt);
+            objects.Add(MakeSegment(a, b, lineWidth, color, sortingOrder, "Event Track"));
+        }
+
+        // The gathered pieces as line fields (Hidden/VIRTUE/LineField, each
+        // piece shown from its start to its end by the event's clock): solid
+        // ones, which write depth as solid tracks do, and see-through and
+        // glowing ones, drawn back to front (DepthSorter). Each is one object
+        // of the event, shown from its first piece's time; never cut away.
+        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<GameObject> objects, List<float> times)
+        {
+            if (pieces == null || pieces.Count == 0) return;
+            var solid = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+            var through = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+            foreach (var p in pieces)
+                (p.Glow < 0f && EventMaterials.IsOpaque(p.Color) ? solid : through).Add(p);
+            Shader shader = VirtueCore.Models.ModelGeometry.LineFieldShader;
+            if (shader == null) { Debug.LogWarning("[EventGeometry] LineField shader not found; merged event lines won't show."); return; }
+            EventMaterials.PrepareDepth();
+            foreach (var group in new[] { solid, through })
+            {
+                if (group.Count == 0) continue;
+                bool opaque = group == solid;
+                var go = new GameObject(opaque ? "Event Lines (solid)" : "Event Lines", typeof(MeshFilter), typeof(MeshRenderer));
+                go.GetComponent<MeshFilter>().sharedMesh = VirtueCore.Models.ModelGeometry.LineMesh(group);
+                var material = new Material(shader)
+                {
+                    name = go.name,
+                    renderQueue = opaque ? RenderOrder.EventOpaqueQueue : RenderOrder.EventQueue
+                };
+                material.SetFloat("_Timed", 1f);
+                material.SetFloat("_Cut", 0f);
+                material.SetFloat("_ZWrite", opaque ? 1f : 0f);
+                MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.sortingOrder = opaque ? RenderOrder.EventOpaqueSortingOrder : RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, 0);
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                renderer.enabled = false;
+                if (!opaque) VirtueCore.Models.DepthSorter.Attach(go, true);
+                float first = float.PositiveInfinity;
+                foreach (var p in group) first = Mathf.Min(first, p.Start);
+                objects.Add(go);
+                times.Add(first);
+            }
         }
 
         // An event line's object, hidden; the caller places its two ends.
@@ -945,8 +1036,7 @@ namespace VirtueCore.Events
                 }
                 if (havePrev)
                 {
-                    eventTrackTimes.Add((float)t);
-                    eventTracks.Add(MakeSegment(prev * scale, world * scale, lineWidth, color, sortingOrder, "Event Track"));
+                    AddSegment(eventTracks, eventTrackTimes, prev * scale, world * scale, lineWidth, color, sortingOrder, (float)t);
                 }
                 prev = world;
                 prevTime = t;

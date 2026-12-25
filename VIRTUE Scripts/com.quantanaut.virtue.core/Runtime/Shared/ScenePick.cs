@@ -26,10 +26,17 @@ namespace VirtueCore.Shared
             foreach (MeshRenderer r in Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
             {
                 if (!Wanted(r, ignore)) continue;
-                if (!r.bounds.IntersectRay(ray, out float enter) || enter >= best) continue;
                 MeshFilter f = r.GetComponent<MeshFilter>();
                 Mesh mesh = f != null ? f.sharedMesh : null;
                 if (mesh == null) continue;
+                // Many lines in one mesh (Models.ModelGeometry.MakeLineField):
+                // each tested as a line, as a LineRenderer is below.
+                if (mesh.name == LineFieldMesh)
+                {
+                    if (NearLineField(cam, ray, screen, r, mesh, linePixels, near, ref best, ref point)) found = true;
+                    continue;
+                }
+                if (!r.bounds.IntersectRay(ray, out float enter) || enter >= best) continue;
                 if (!mesh.isReadable)
                 {
                     // Its triangles can't be read: where the ray meets its box.
@@ -110,6 +117,48 @@ namespace VirtueCore.Shared
             if (w < 0f || u + w > 1f) return false;
             d = Vector3.Dot(e2, q) * inv;
             return d > 0f;
+        }
+
+        private const string LineFieldMesh = "Line Field";   // (ModelGeometry.LineFieldMesh)
+
+        // A line field's lines (quad i: corners 4i, 4i+1 on one end, 4i+2,
+        // 4i+3 on the other), spread as its material spreads them
+        // (_Spread), only those showing now if it is timed (_Timed, the event clock).
+        private static bool NearLineField(Camera cam, Ray ray, Vector2 screen, Renderer r, Mesh mesh, float pixels, float near,
+                                          ref float best, ref Vector3 point)
+        {
+            if (!mesh.isReadable) return false;
+            Material m = r.sharedMaterial;
+            float spread = m != null && m.HasProperty("_Spread") ? m.GetFloat("_Spread") : 1f;
+            bool timed = m != null && m.HasProperty("_Timed") && m.GetFloat("_Timed") > 0.5f;
+            float now = timed ? Shader.GetGlobalFloat("_VirtueEventNow") : 0f;
+            Vector3[] v = mesh.vertices;
+            var times = new System.Collections.Generic.List<Vector4>();
+            if (timed) mesh.GetUVs(1, times);
+            Transform t = r.transform;
+            float limit = pixels * pixels;
+            bool any = false;
+            for (int i = 0; 4 * i + 2 < v.Length; i++)
+            {
+                if (timed && 4 * i < times.Count && (now < times[4 * i].z || now > times[4 * i].w)) continue;
+                Vector3 a = v[4 * i], b = v[4 * i + 2], shift = 0.5f * (a + b) * (spread - 1f);
+                Vector3 wa = t.TransformPoint(a + shift), wb = t.TransformPoint(b + shift);
+                Vector3 sa = cam.WorldToScreenPoint(wa), sb = cam.WorldToScreenPoint(wb);
+                if (sa.z <= near || sb.z <= near) continue;
+                Vector2 pa = sa, ab = (Vector2)sb - pa;
+                float len2 = ab.sqrMagnitude;
+                float u = len2 > 1e-9f ? Mathf.Clamp01(Vector2.Dot(screen - pa, ab) / len2) : 0f;
+                if ((pa + ab * u - screen).sqrMagnitude > limit) continue;
+                Vector3 p = Vector3.Lerp(wa, wb, u);
+                float depth = Vector3.Dot(p - ray.origin, ray.direction);
+                if (depth > near && depth < best)
+                {
+                    best = depth;
+                    point = p;
+                    any = true;
+                }
+            }
+            return any;
         }
 
         // The line's nearest segment to the point on screen, if within

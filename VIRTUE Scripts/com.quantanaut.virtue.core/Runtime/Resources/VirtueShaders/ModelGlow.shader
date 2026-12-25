@@ -26,6 +26,8 @@ Shader "Hidden/VIRTUE/ModelGlow"
     {
         _Color ("Tint (tours fade its alpha)", Color) = (1, 1, 1, 1)
         _Spread ("Places times (the explode slider)", Float) = 1
+        _PieceState ("Each glow's alpha, from (r) and to (g)", 2D) = "white" {}
+        _PieceFade ("From 0 (r) to 1 (g)", Float) = 1
     }
 
     SubShader
@@ -48,6 +50,12 @@ Shader "Hidden/VIRTUE/ModelGlow"
 
             float4 _Color;
             float _Spread;
+            // Each glow's own alpha in a field (tours show, hide and fade them
+            // one by one; VirtueCore.Models.PieceStates): glow i's texel,
+            // from r to g as _PieceFade goes from 0 to 1. White without one.
+            sampler2D _PieceState;
+            float4 _PieceState_TexelSize;
+            float _PieceFade;
             float _VirtueCutOn;
             float4 _VirtueCutPlane;
 
@@ -64,7 +72,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
                 float4 color : TEXCOORD5;
                 float4 info : TEXCOORD0;     // w: dither offset
                 float2 corner : TEXCOORD4;   // -1 or 1 each way
-                float glow : TEXCOORD7;      // g, 0 to 1
+                float2 glow : TEXCOORD7;     // x: g, 0 to 1; y: its place in the field
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -102,6 +110,10 @@ Shader "Hidden/VIRTUE/ModelGlow"
 
                 float4 color = v.color * _Color;
                 float alpha = saturate(color.a);
+                float width = max(_PieceState_TexelSize.z, 1.0);
+                float2 texel = float2(fmod(v.glow.y, width) + 0.5, floor(v.glow.y / width) + 0.5) * _PieceState_TexelSize.xy;
+                float2 state = tex2Dlod(_PieceState, float4(texel, 0, 0)).rg;
+                alpha *= lerp(state.r, state.g, saturate(_PieceFade));
                 // Pixels per unit, at its distance.
                 float perUnit = abs(UNITY_MATRIX_P._m11) * 0.5 * _ScreenParams.y / max(w, 1e-5);
                 float p1 = r1 * perUnit, p2 = r2 * perUnit;
@@ -121,7 +133,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
                 view.xy += offset;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
-                o.uv = float4(v.corner, v.info.w, saturate(v.glow));
+                o.uv = float4(v.corner, v.info.w, saturate(v.glow.x));
                 // (the view's turn is a rotation: its transpose turns back)
                 o.world = mul(unity_ObjectToWorld, float4(v.vertex.xyz * _Spread, 1)).xyz
                         + mul(float3(offset, 0), (float3x3)UNITY_MATRIX_V);

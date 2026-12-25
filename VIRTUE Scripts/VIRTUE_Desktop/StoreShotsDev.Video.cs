@@ -477,7 +477,10 @@ public partial class StoreShotsDev
         var parts = new HashSet<int>();
         VirtueCore.Models.PartLookup.ResolveInto(lookup, positions, null, false, parts);
         var list = new List<Renderer>();
-        foreach (int i in parts)
+        // (the lookup gives pieces, one per file object: their parts)
+        var whole = new HashSet<int>();
+        foreach (int p in parts) whole.Add(lookup != null && p >= 0 && p < lookup.PieceCount ? lookup.PieceParts[p] : p);
+        foreach (int i in whole)
         {
             if (i < 0 || i >= models.detectorParts.Count || models.detectorParts[i] == null) continue;
             foreach (Renderer r in models.detectorParts[i].GetComponentsInChildren<Renderer>(true))

@@ -17,6 +17,8 @@ namespace VirtueCore.Models
         public GameObject Piece;
         public List<GameObject> Lines;
         public NameTagResult? NameTag;
+        // A field part's name tags, one per named piece (null: none).
+        public List<NameTagResult> MoreTags;
     }
 
     public struct ComponentsBuildResult
@@ -34,6 +36,18 @@ namespace VirtueCore.Models
         // "token" entries, in file order: where each is, in Unity space
         // (scaled, x mirrored like every other position). Not parts.
         public List<Vector3> Tokens;
+        // One per file object that was built: its part, and its place in
+        // the part's mesh when the part holds many (a glow or line field;
+        // -1 for a part of its own). What tours name (PartLookup), so they
+        // show and fade objects one by one however they're batched.
+        public List<BuiltPiece> Pieces;
+    }
+
+    public struct BuiltPiece
+    {
+        public int Part;
+        public int Slot;
+        public Components Source;
     }
 
     // Pure geometry generation for model/detector components: every method
@@ -296,6 +310,47 @@ namespace VirtueCore.Models
 
         private const int LineSides = 12;
 
+        // A line's thin rod (radius r, along z from -half to half, its middle
+        // at 0): what collisions meet and where its name tag goes. Never drawn.
+        private static Mesh RodMesh(float half, float r)
+        {
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            AddRod(vertices, triangles, new Vector3(0f, 0f, -half), new Vector3(0f, 0f, half), r);
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            return mesh;
+        }
+
+        // The same rod from a to b, added to a mesh's lists (many lines' rods
+        // in one collider: a line field's, ModelGeometry.SetFieldColliders).
+        private static void AddRod(List<Vector3> vertices, List<int> triangles, Vector3 a, Vector3 b, float r)
+        {
+            const int n = LineSides;
+            Quaternion turn = Quaternion.LookRotation(b - a);
+            Vector3 middle = 0.5f * (a + b);
+            float half = 0.5f * (b - a).magnitude;
+            int first = vertices.Count;
+            for (int i = 0; i < n; i++)
+            {
+                float t = 2f * Mathf.PI * i / n;
+                vertices.Add(middle + turn * new Vector3(r * Mathf.Cos(t), r * Mathf.Sin(t), -half));
+            }
+            for (int i = 0; i < n; i++)
+            {
+                float t = 2f * Mathf.PI * i / n;
+                vertices.Add(middle + turn * new Vector3(r * Mathf.Cos(t), r * Mathf.Sin(t), half));
+            }
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                triangles.AddRange(new[] { first + i, first + j, first + n + j, first + i, first + n + j, first + n + i });
+            }
+            for (int i = 1; i < n - 1; i++)   // the two ends
+                triangles.AddRange(new[] { first, first + i + 1, first + i, first + n, first + n + i, first + n + i + 1 });
+        }
+
         // A line: drawn as event tracks are (a LineRenderer facing the
         // camera, in its plain colour), from one point to another. Its own z
         // axis runs along it and its position is its middle, so it fades and
@@ -310,22 +365,7 @@ namespace VirtueCore.Models
             rod.tag = "Detector";
 
             float half = 0.5f * (end - start).magnitude, r = 0.5f * thickness;
-            const int n = LineSides;
-            var vertices = new Vector3[2 * n];
-            var triangles = new List<int>();
-            for (int i = 0; i < n; i++)
-            {
-                float a = 2f * Mathf.PI * i / n;
-                vertices[i] = new Vector3(r * Mathf.Cos(a), r * Mathf.Sin(a), -half);
-                vertices[n + i] = new Vector3(r * Mathf.Cos(a), r * Mathf.Sin(a), half);
-                int j = (i + 1) % n;
-                triangles.AddRange(new[] { i, j, n + j, i, n + j, n + i });
-            }
-            for (int i = 1; i < n - 1; i++)   // the two ends
-                triangles.AddRange(new[] { 0, i + 1, i, n, n + i, n + i + 1 });
-            var mesh = new Mesh { vertices = vertices };
-            mesh.SetTriangles(triangles, 0);
-            rod.GetComponent<MeshFilter>().mesh = mesh;
+            rod.GetComponent<MeshFilter>().mesh = RodMesh(half, r);
 
             MeshCollider meshCollider = rod.AddComponent<MeshCollider>();
             meshCollider.enabled = collidersOn;
@@ -492,7 +532,7 @@ namespace VirtueCore.Models
                     s1[v] = m1;
                     corners[v] = new Vector2(k == 1 || k == 2 ? 1f : -1f, k >= 2 ? 1f : -1f);
                     color[v] = col;
-                    glow[v] = new Vector2(Mathf.Clamp01(c.glow), 0f);
+                    glow[v] = new Vector2(Mathf.Clamp01(c.glow), i);   // (y: its place, for PieceStates)
                 }
                 int t = 6 * i, b0 = 4 * i;
                 triangles[t] = b0; triangles[t + 1] = b0 + 2; triangles[t + 2] = b0 + 1;
@@ -536,8 +576,197 @@ namespace VirtueCore.Models
             renderer.sharedMaterial = GlowMaterial(Color.white, renderQueue, "Glow Field");
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+            DepthSorter.Attach(go, false);   // (near ones over far ones)
             return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null };
         }
+        // What parts of one kind are batched by: their draw order, and
+        // nothing else. Tags and names never change how anything is drawn
+        // (they only name parts, for tours and name tags).
+        public static string BatchKey(Components c) => c.index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        // A line that can go into a LineField: two different ends.
+        private static bool LineFieldMember(Components c, float scale)
+        {
+            if ((c.type ?? "").Trim().ToLowerInvariant() != "line") return false;
+            if (c.start == null || c.start.Length != 3 || c.end == null || c.end.Length != 3) return false;
+            Vector3 from = new Vector3(-c.start[0], c.start[1], c.start[2]) * scale;
+            Vector3 to = new Vector3(-c.end[0], c.end[1], c.end[2]) * scale;
+            return (to - from).magnitude > 0f;
+        }
+
+        // Lines that share their draw order, as one part: one
+        // mesh, a quad per line with its corners on its ends, turned to face
+        // the camera and given its width by Hidden/VIRTUE/LineField (a
+        // LineRenderer apiece makes the frame wait once there are thousands).
+        // They look as MakeLine's do: their own colour, the material's alpha
+        // for tours to fade, cut away with the model, spread by the explode
+        // slider. Orbit Mouse's pick (ScenePick) finds each one. Tours show,
+        // hide and fade them one by one (PieceStates). A named line has an
+        // anchor of its own in the part (its rod, never drawn, where its name
+        // tag goes, moved by the explode slider: FieldAnchor). Collisions get
+        // the lines' rods only while they're on (SetFieldColliders).
+        public static PieceResult MakeLineField(List<Components> members, float scale, int renderQueue, float lineThickness = 0.01f)
+        {
+            int n = members.Count;
+            var specs = new LineSpec[n];
+            for (int i = 0; i < n; i++)
+            {
+                Components c = members[i];
+                float[] rgba = c.color_rgba;
+                specs[i] = new LineSpec
+                {
+                    A = new Vector3(-c.start[0], c.start[1], c.start[2]) * scale,
+                    B = new Vector3(-c.end[0], c.end[1], c.end[2]) * scale,
+                    Width = c.thickness >= 0f ? c.thickness * scale : VirtueCore.Events.EventGeometry.DefaultTrackWidth,
+                    Color = new Color(rgba[0], rgba[1], rgba[2], rgba.Length > 3 ? rgba[3] : 1f),
+                    Glow = c.Glows ? c.glow : -1f,
+                    Start = float.NegativeInfinity,
+                    End = float.PositiveInfinity
+                };
+            }
+            Mesh mesh = LineMesh(specs);
+
+            var go = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
+            go.tag = "Detector";
+            go.GetComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+            var material = new Material(LineFieldShader != null ? LineFieldShader : Cutaway.LineShader) { name = "Line Field" };
+            material.color = Color.white;   // (each line's colour is its own; tours fade this alpha)
+            material.SetFloat("_Cut", 1f);
+            material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            DepthSorter.Attach(go, true);   // (near ones over far ones)
+            List<NameTagResult> tags = null;
+            for (int i = 0; i < n; i++)
+            {
+                Components c = members[i];
+                if (string.IsNullOrEmpty(c.name)) continue;
+                Vector3 a = specs[i].A, b = specs[i].B;
+                float width = specs[i].Width;
+                var anchor = new GameObject("Line Anchor", typeof(MeshFilter));
+                anchor.transform.SetParent(go.transform, false);
+                anchor.transform.localPosition = 0.5f * (a + b);
+                anchor.transform.localRotation = Quaternion.LookRotation(b - a);
+                anchor.GetComponent<MeshFilter>().mesh = RodMesh(0.5f * (b - a).magnitude, 0.5f * width);
+                anchor.AddComponent<FieldAnchor>().home = anchor.transform.localPosition;
+                if (tagSides != null && tagSides.TryGetValue(c, out int side)) tagSide = side;   // (each member's own)
+                (tags ??= new List<NameTagResult>()).Add(CreateNameTag(anchor, c.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness));
+            }
+            return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null, MoreTags = tags };
+        }
+
+        public const string LineFieldMesh = "Line Field";
+
+        // One line of a line field: its ends (the part's space), width, colour,
+        // glow (g 0 to 1, or -1 for a plain line) and, for event lines, when it
+        // shows (from Start to End, by the event's clock; LineField's _Timed).
+        public struct LineSpec
+        {
+            public Vector3 A, B;
+            public float Width;
+            public Color Color;
+            public float Glow;
+            public float Start, End;
+        }
+
+        // A line field's mesh (Hidden/VIRTUE/LineField): a quad per line, its
+        // corners on the line's ends, in the given order.
+        public static Mesh LineMesh(IList<LineSpec> lines)
+        {
+            int n = lines.Count;
+            var vertices = new Vector3[4 * n];
+            var other = new Vector4[4 * n];
+            var info = new Vector4[4 * n];
+            var colors = new Color[4 * n];
+            var glows = new Vector2[4 * n];   // x: g, 0 to 1, or -1 for a plain line; y: its place
+            var triangles = new int[6 * n];
+            Bounds bounds = default;
+            for (int i = 0; i < n; i++)
+            {
+                LineSpec s = lines[i];
+                Vector3 a = s.A, b = s.B;
+                float width = s.Width;
+                int v = 4 * i;
+                // corners: a left, a right, b right, b left
+                vertices[v] = a; vertices[v + 1] = a; vertices[v + 2] = b; vertices[v + 3] = b;
+                // (b's sides are mirrored: its "other" points back along the line)
+                other[v] = new Vector4(b.x, b.y, b.z, -1f); other[v + 1] = new Vector4(b.x, b.y, b.z, 1f);
+                other[v + 2] = new Vector4(a.x, a.y, a.z, -1f); other[v + 3] = new Vector4(a.x, a.y, a.z, 1f);
+                info[v] = new Vector4(width, 0f, s.Start, s.End);
+                info[v + 1] = new Vector4(width, 1f, s.Start, s.End);
+                info[v + 2] = new Vector4(width, 1f, s.Start, s.End);
+                info[v + 3] = new Vector4(width, 0f, s.Start, s.End);
+                var g = new Vector2(s.Glow >= 0f ? Mathf.Clamp01(s.Glow) : -1f, i);   // (y: its place, for PieceStates)
+                for (int k = 0; k < 4; k++) { colors[v + k] = s.Color; glows[v + k] = g; }
+                int q = 6 * i;
+                triangles[q] = v; triangles[q + 1] = v + 1; triangles[q + 2] = v + 2;
+                triangles[q + 3] = v; triangles[q + 4] = v + 2; triangles[q + 5] = v + 3;
+                var box = new Bounds(0.5f * (a + b), new Vector3(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y), Mathf.Abs(a.z - b.z)) + Vector3.one * width);
+                if (i == 0) bounds = box; else bounds.Encapsulate(box);
+            }
+            var mesh = new Mesh { name = LineFieldMesh, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.vertices = vertices;
+            mesh.SetUVs(0, other);
+            mesh.SetUVs(1, info);
+            mesh.colors = colors;
+            mesh.SetUVs(2, glows);
+            mesh.SetTriangles(triangles, 0);
+            mesh.bounds = bounds;
+            return mesh;
+        }
+
+        public static Shader LineFieldShader
+        {
+            get
+            {
+                if (lineFieldShader == null) lineFieldShader = Resources.Load<Shader>("VirtueShaders/LineField");
+                return lineFieldShader;
+            }
+        }
+
+        // Collisions with a line field's lines (gravity, walking): one
+        // collider of all their rods, as separate lines each had one; built
+        // when collisions go on and dropped when they go off, so viewing never
+        // pays for it. Other parts are left.
+        public static void SetFieldColliders(GameObject part, bool on)
+        {
+            if (part == null) return;
+            MeshFilter filter = part.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null || filter.sharedMesh.name != LineFieldMesh) return;
+            MeshCollider collider = part.GetComponent<MeshCollider>();
+            if (!on)
+            {
+                if (collider != null)
+                {
+                    Mesh rods = collider.sharedMesh;
+                    UnityEngine.Object.Destroy(collider);
+                    if (rods != null) UnityEngine.Object.Destroy(rods);
+                }
+                return;
+            }
+            if (collider != null) { collider.enabled = true; return; }
+            Mesh lines = filter.sharedMesh;
+            Vector3[] v = lines.vertices;
+            var widths = new List<Vector4>();
+            lines.GetUVs(1, widths);
+            Material m = part.GetComponent<Renderer>()?.sharedMaterial;
+            float spread = m != null && m.HasProperty("_Spread") ? m.GetFloat("_Spread") : 1f;
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            for (int i = 0; 4 * i + 2 < v.Length; i++)
+            {
+                Vector3 a = v[4 * i], b = v[4 * i + 2], shift = 0.5f * (a + b) * (spread - 1f);
+                AddRod(vertices, triangles, a + shift, b + shift, 0.5f * widths[4 * i].x);
+            }
+            var mesh = new Mesh { name = "Line Field Rods", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            part.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+        private static Shader lineFieldShader;
+
         // The explode slider for a glow field: its glows' places are in its
         // mesh (the part itself stays at the middle, so moving it does
         // nothing), so the shader multiplies them by `spread`, as the slider
@@ -550,8 +779,13 @@ namespace VirtueCore.Models
             if (renderer == null || filter == null || filter.sharedMesh == null) return;
             Material material = renderer.sharedMaterial;
             // (by its mesh: its material may have been copied, renamed "... (Instance)")
-            if (material == null || filter.sharedMesh.name != "Glow Field" || !material.HasProperty("_Spread")) return;
+            // (a line field the same way: each line's middle spreads, Hidden/VIRTUE/LineField)
+            string mesh = filter.sharedMesh.name;
+            if (material == null || (mesh != "Glow Field" && mesh != LineFieldMesh) || !material.HasProperty("_Spread")) return;
             material.SetFloat("_Spread", spread);
+            // (a line field's named lines' anchors, with their name tags)
+            foreach (FieldAnchor anchor in part.GetComponentsInChildren<FieldAnchor>(true))
+                anchor.transform.localPosition = anchor.home * spread;
             // Culled by its bounds, which spread too (the glows' sizes don't).
             Bounds b = filter.sharedMesh.bounds;
             renderer.localBounds = new Bounds(b.center * spread, b.size * Mathf.Max(spread, 1f));
@@ -889,8 +1123,20 @@ namespace VirtueCore.Models
             return new PieceResult { Piece = gameObject, Lines = lineObjects, NameTag = nameTag };
         }
 
+        // Which side of its object a name tag goes (its parity alternates
+        // neighbours' tags, above and below): from the object's place in the
+        // file when it has no draw_order, as when that place was its draw
+        // order, else from its draw_order (TagSideOf, set while
+        // BuildComponents builds each object; null: renderQueue decides).
+        private static int? tagSide;
+        private static Dictionary<Components, int> tagSides;
+
+        private static int TagSideOf(Components c, int place, int count)
+            => count - (c.index == -1 ? place : DrawPlace(c));
+
         public static NameTagResult CreateNameTag(GameObject gameObject, string name, float[] rot, int renderQueue, float lineThickness)
         {
+            renderQueue = tagSide ?? renderQueue;   // (only its parity is used here)
             Vector3[] vertices = gameObject.GetComponent<MeshFilter>().mesh.vertices;
             // Create a new GameObject for the text
             GameObject textObject = new GameObject("NameTagText");
@@ -1021,28 +1267,43 @@ namespace VirtueCore.Models
                 Pivots = new List<GameObject>(),
                 Warnings = new List<string>(),
                 Sources = new List<Components>(),
-                Tokens = new List<Vector3>()
+                Tokens = new List<Vector3>(),
+                Pieces = new List<BuiltPiece>()
             };
 
             int detCount = 0;
-            // Glowing spheroids sharing a group and a draw order: built as one
-            // part (GlowField), when the first of them comes up.
+            // Glowing spheroids with the same draw order: built as one part (GlowField), when the
+            // first of them comes up. Lines the same way (LineField), plain
+            // and glowing together; a named line stays a part of its own (its
+            // name tag goes with it).
             var glowFields = new Dictionary<string, List<Components>>();
+            var lineFields = new Dictionary<string, List<Components>>();
             foreach (var c in sortedComponents)
-                if (c != null && c.Glows && string.IsNullOrEmpty(c.skip_reason) && !string.IsNullOrWhiteSpace(c.group) &&
-                    (c.type ?? "").ToLowerInvariant().Contains("s") && IsSpheroidType(c.type))
+            {
+                if (c == null || !string.IsNullOrEmpty(c.skip_reason)) continue;
+                string key = BatchKey(c);
+                Dictionary<string, List<Components>> fields = null;
+                if (c.Glows && (c.type ?? "").ToLowerInvariant().Contains("s") && IsSpheroidType(c.type))
+                    fields = glowFields;
+                else if (LineFieldMember(c, scale))
                 {
-                    string key = c.group.Trim().ToLowerInvariant() + "|" + c.index;
-                    if (!glowFields.TryGetValue(key, out var members)) glowFields[key] = members = new List<Components>();
-                    members.Add(c);
+                    fields = lineFields;
                 }
-            // Each part's requested queue (count - draw_order) before it is
+                if (fields == null) continue;
+                if (!fields.TryGetValue(key, out var members)) fields[key] = members = new List<Components>();
+                members.Add(c);
+            }
+            // Each part's requested queue (count - DrawPlace) before it is
             // clamped into the detector band, so ranking keeps every
-            // distinct draw_order apart (see MoveToTransparentBand).
-            var rawOrder = new List<int>();
+            // distinct draw order apart (see MoveToTransparentBand).
+            var rawOrder = new List<long>();
+            tagSides = new Dictionary<Components, int>();
+            for (int i = 0; i < sortedComponents.Count; i++)
+                if (sortedComponents[i] != null) tagSides[sortedComponents[i]] = TagSideOf(sortedComponents[i], i, sortedComponents.Count);
 
             foreach (var data in sortedComponents)
             {
+                tagSide = data != null && tagSides.TryGetValue(data, out int side) ? side : (int?)null;
                 string name = data.name;
                 int index = (data.index == -1) ? detCount : data.index;
 
@@ -1083,6 +1344,18 @@ namespace VirtueCore.Models
                         continue;
                     }
 
+                    if (lineFields.TryGetValue(BatchKey(data), out var lineField) &&
+                        lineField.Count > 1 && LineFieldMember(data, scale))
+                    {
+                        if (lineField[0] != data) continue;   // (built with the first)
+                        PieceResult field = MakeLineField(lineField, scale, sortedComponents.Count - index, lineThickness);
+                        if (collidersOn) SetFieldColliders(field.Piece, true);
+                        AppendPiece(result, field, data, lineField);
+                        rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                        detCount++;
+                        continue;
+                    }
+
                     PieceResult piece = MakeLine(
                         name, from, to,
                         data.thickness >= 0f ? data.thickness * scale : VirtueCore.Events.EventGeometry.DefaultTrackWidth,
@@ -1091,7 +1364,7 @@ namespace VirtueCore.Models
                         lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("hex"))
@@ -1116,7 +1389,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("t"))
@@ -1152,7 +1425,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("b"))
@@ -1168,16 +1441,17 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
-                else if (typeLower.Contains("s") && data.Glows && !string.IsNullOrWhiteSpace(data.group) &&
-                         glowFields.TryGetValue(data.group.Trim().ToLowerInvariant() + "|" + data.index, out var field) && field.Count > 1)
+                else if (typeLower.Contains("s") && data.Glows &&
+                         glowFields.TryGetValue(BatchKey(data), out var field) && field.Count > 1)
                 {
                     if (field[0] != data) continue;   // (built with the first)
                     PieceResult piece = MakeGlowField(field, scale, sortedComponents.Count - index, detCount, result.Warnings);
-                    AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    // (its mesh holds those with a size, in order: MakeGlowField)
+                    AppendPiece(result, piece, data, field.FindAll(c => c.size != null && c.size.Length > 0 && Mathf.Max(c.size) > 0f));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("s") && data.Glows)
@@ -1185,7 +1459,7 @@ namespace VirtueCore.Models
                     if (!(GlowSize(data, result.Warnings) > 0f)) continue;
                     PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount);
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("s"))
@@ -1200,27 +1474,39 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - index);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
                     detCount++;
                 }
             }
 
             glowing = -1f;
+            tagSide = null;
+            tagSides = null;
             MoveToTransparentBand(result.DetectorParts, rawOrder);
             return result;
         }
 
-        // See RenderOrder: re-ranks the parts' requested queues (count -
-        // draw_order, rawOrder[i] for parts[i]) into the transparent band,
+        // A separate part's draw order: its draw_order, or, without one, its
+        // place in its own file -- the default before draw orders were shared
+        // (0, which only decides batching now), so separate parts draw as they
+        // did: nested see-through shells in file order, and parts that tie
+        // (equal draw_orders, or the same place in two included files) sorted
+        // by distance. Pieces inside a batch are sorted back to front
+        // (DepthSorter); a batch takes its first member's place.
+        private static int DrawPlace(Components c)
+            => c.draw_order_default && c.default_order >= 0 ? c.default_order : c.index;
+
+        // See RenderOrder: re-ranks the parts' places in the drawing order
+        // (count - DrawPlace, rawOrder[i] for parts[i]) into the transparent band,
         // same order, so parts that share a draw_order sort back to front by
         // distance. The unclamped values are ranked: the materials' queues
         // were clamped into DetectorQueueMin..Max, which merged draw orders
         // past either end (a large model, or values above the part count --
         // e.g. the LHC tour model's 9244 and 9245 both clamped to 1).
-        private static void MoveToTransparentBand(List<GameObject> parts, List<int> rawOrder)
+        private static void MoveToTransparentBand(List<GameObject> parts, List<long> rawOrder)
         {
-            var renderers = new List<(Renderer renderer, int raw)>();
-            var distinct = new SortedSet<int>();
+            var renderers = new List<(Renderer renderer, long raw)>();
+            var distinct = new SortedSet<long>();
             for (int i = 0; i < parts.Count; i++)
             {
                 GameObject part = parts[i];
@@ -1235,16 +1521,16 @@ namespace VirtueCore.Models
                     // Each part has its own material.
                     Material m = r.sharedMaterial;
                     if (m == null) continue;
-                    int raw = i < rawOrder.Count ? rawOrder[i] : m.renderQueue;
+                    long raw = i < rawOrder.Count ? rawOrder[i] : m.renderQueue;
                     renderers.Add((r, raw));
                     distinct.Add(raw);
                 }
             }
             if (distinct.Count == 0) return;
 
-            var rankOf = new Dictionary<int, int>();
+            var rankOf = new Dictionary<long, int>();
             int rank = 0;
-            foreach (int q in distinct) rankOf[q] = rank++;
+            foreach (long q in distinct) rankOf[q] = rank++;
             foreach (var (r, raw) in renderers)
             {
                 r.sharedMaterial.renderQueue = RenderOrder.DetectorTransparentQueue;
@@ -1252,11 +1538,23 @@ namespace VirtueCore.Models
             }
         }
 
-        private static void AppendPiece(ComponentsBuildResult result, PieceResult piece, Components source)
+        // members: the objects a field part's mesh holds, in its order (null:
+        // a part of its own, built from source).
+        private static void AppendPiece(ComponentsBuildResult result, PieceResult piece, Components source, List<Components> members = null)
         {
+            int part = result.DetectorParts.Count;
+            if (members == null) result.Pieces.Add(new BuiltPiece { Part = part, Slot = -1, Source = source });
+            else for (int i = 0; i < members.Count; i++) result.Pieces.Add(new BuiltPiece { Part = part, Slot = i, Source = members[i] });
             result.DetectorParts.Add(piece.Piece);
             result.Sources.Add(source);
             result.LineObjects.AddRange(piece.Lines);
+            if (piece.MoreTags != null)
+                foreach (NameTagResult tag in piece.MoreTags)
+                {
+                    result.NameTagObjects.Add(tag.Text);
+                    result.NameTagObjects.Add(tag.Line);
+                    result.Pivots.Add(tag.Pivot);
+                }
             if (piece.NameTag.HasValue)
             {
                 result.NameTagObjects.Add(piece.NameTag.Value.Text);

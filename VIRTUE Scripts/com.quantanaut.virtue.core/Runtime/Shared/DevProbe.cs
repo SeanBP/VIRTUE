@@ -130,6 +130,9 @@ namespace VirtueCore.Shared
                     w.WriteLine(Line(r));
                     n++;
                 }
+                // (where the camera is: e.g. where walking with gravity came to rest)
+                Camera cam = Camera.main;
+                if (cam != null) w.WriteLine("{\"camera\":" + V(cam.transform.position) + "}");
             }
             Debug.Log("DevProbe: dumped " + n + " renderers to " + path);
         }
@@ -142,6 +145,11 @@ namespace VirtueCore.Shared
             sb.Append(",\"kind\":").Append(Q(r is LineRenderer ? "line" : r is MeshRenderer ? "mesh" : r.GetType().Name));
             sb.Append(",\"shown\":").Append(shown ? "true" : "false");
             sb.Append(",\"order\":").Append(r.sortingOrder.ToString(CultureInfo.InvariantCulture));
+            // (a collider on the same object: enabled, and its mesh's triangles)
+            MeshCollider mc = r.GetComponent<MeshCollider>();
+            if (mc != null)
+                sb.Append(",\"collider\":").Append(mc.enabled ? "true" : "false")
+                  .Append(",\"colliderTris\":").Append(mc.sharedMesh != null ? (mc.sharedMesh.triangles.Length / 3).ToString(CultureInfo.InvariantCulture) : "0");
             Material m = r.sharedMaterial;
             if (m != null)
             {

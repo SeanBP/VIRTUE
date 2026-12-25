@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
+using VirtueCore.Models;
 using VirtueCore.Shared;
 
 namespace VirtueCore.Events
@@ -29,7 +30,10 @@ namespace VirtueCore.Events
     // start of the event, where the loop goes back to, is worked out ahead,
     // so the loop carries straight on.
     //
-    // They draw in file order, the first furthest back.
+    // They draw back to front, the furthest from the camera first (near ones
+    // cover far ones), sorted at the latest key's places: on a background
+    // thread for a large batch, the order then sent a slice a frame into the
+    // half of each mesh's index buffer not being drawn (SortStep).
     public sealed class GlowBatch
     {
         public delegate bool PlaceAt(double t, out Vector3 world);
@@ -171,8 +175,10 @@ namespace VirtueCore.Events
                 // (not marked dynamic: written a slice at a time, a dynamic
                 // buffer can lose the rest)
                 mesh.SetVertexBufferData(still, 0, 0, still.Length, 0, Quiet);
-                mesh.SetIndexBufferParams(triangles.Length, IndexFormat.UInt32);
+                // (two halves: the drawn order and the next, SortStep)
+                mesh.SetIndexBufferParams(2 * triangles.Length, IndexFormat.UInt32);
                 mesh.SetIndexBufferData(triangles, 0, 0, triangles.Length, Quiet);
+                mesh.SetIndexBufferData(triangles, 0, triangles.Length, triangles.Length, Quiet);
                 mesh.SetSubMesh(0, new SubMeshDescriptor(0, triangles.Length), Quiet);
                 mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e8f);   // never culled
             }
@@ -206,6 +212,121 @@ namespace VirtueCore.Events
             next = new Key { places = new Vector4[n], colors = new Half4[n] };
             ready = new Corner[4 * n];
             shown = new Corner[4 * n];
+        }
+
+        // ---- Back to front ----
+        // Small batches are sorted on the spot; larger ones on a background
+        // thread, at most one at a time, from the camera's latest place, the
+        // order then sent a slice a frame to the free half of all three
+        // meshes' index buffers and drawn once all of it is there.
+        private const int SortInlineMost = 5000;
+        private int sortHalf;                 // the half being drawn
+        private Task<int[]> sorting;
+        private int[] sortSending;
+        private int sortSent;
+        private Vector3 sortedEye = new Vector3(float.NaN, 0f, 0f);
+        private double sortedKey = double.NaN;
+        private readonly GraphicsBuffer[] indexBuffers = new GraphicsBuffer[3];
+        private bool indexDirect = true;
+        private DepthOrder sortWork;          // the sort's arrays, kept (one sort at a time)
+        private Vector4[] sortPlaces;         // the places sorted (the keys change behind)
+        private static readonly int[] SpriteQuad = { 0, 2, 1, 0, 3, 2 };
+
+        private void SortStep()
+        {
+            Camera cam = Camera.main;
+            if (cam == null || go == null) return;
+            int n = items.Length, total = 6 * n;
+            if (sortSending != null)
+            {
+                int count = Math.Min(6 * Math.Max(16384, n / 8), total - sortSent);
+                for (int m = 0; m < meshes.Length; m++)
+                    SendIndices(m, sortSending, sortSent, (1 - sortHalf) * total + sortSent, count);
+                sortSent += count;
+                if (sortSent >= total)
+                {
+                    sortHalf = 1 - sortHalf;
+                    for (int m = 0; m < meshes.Length; m++)
+                        meshes[m].SetSubMesh(0, new SubMeshDescriptor(sortHalf * total, total) { bounds = meshes[m].bounds }, Quiet);
+                    sortSending = null;
+                }
+                return;
+            }
+            if (sorting != null)
+            {
+                if (!sorting.IsCompleted) return;
+                try { sortSending = sorting.Result; sortSent = 0; }
+                catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }
+                sorting = null;
+                return;
+            }
+            Vector3 eye = go.transform.InverseTransformPoint(cam.transform.position);
+            Vector3 look = go.transform.InverseTransformDirection(cam.transform.forward);
+            Key key = keys[1];
+            if (eye == sortedEye && key.time == sortedKey) return;
+            sortedEye = eye;
+            sortedKey = key.time;
+            bool ortho = cam.orthographic;
+            sortWork ??= new DepthOrder(n);
+            sortPlaces ??= new Vector4[n];
+            Array.Copy(key.places, sortPlaces, n);
+            Vector4[] places = sortPlaces;
+            DepthOrder work = sortWork;
+            if (n <= SortInlineMost)
+            {
+                int[] order = SortedIndices(work, places, eye, look, ortho);
+                for (int m = 0; m < meshes.Length; m++)
+                    SendIndices(m, order, 0, (1 - sortHalf) * total, total);
+                sortHalf = 1 - sortHalf;
+                for (int m = 0; m < meshes.Length; m++)
+                    meshes[m].SetSubMesh(0, new SubMeshDescriptor(sortHalf * total, total) { bounds = meshes[m].bounds }, Quiet);
+                return;
+            }
+            sorting = Task.Run(() =>
+            {
+                int[] result = null;
+                InBackground(() => result = SortedIndices(work, places, eye, look, ortho));
+                return result;
+            });
+        }
+
+        // Each sprite's six indices, furthest first (a radix sort on the
+        // distances, DepthOrder; the indices are its array); sprites not
+        // showing (Nowhere) go first, as they draw nothing.
+        private static int[] SortedIndices(DepthOrder work, Vector4[] places, Vector3 eye, Vector3 look, bool ortho)
+        {
+            uint[] keys = work.Keys;
+            for (int i = 0; i < places.Length; i++)
+            {
+                Vector4 p4 = places[i];
+                float d;
+                if (p4.x > 1e20f) d = float.MaxValue;
+                else
+                {
+                    var p = new Vector3(p4.x, p4.y, p4.z);
+                    d = ortho ? Vector3.Dot(p - eye, look) : (p - eye).sqrMagnitude;
+                }
+                keys[i] = DepthOrder.Key(d);
+            }
+            return work.Finish(SpriteQuad);
+        }
+        private void SendIndices(int mesh, int[] data, int from, int to, int count)
+        {
+            if (indexDirect)
+            {
+                try
+                {
+                    indexBuffers[mesh] ??= meshes[mesh].GetIndexBuffer();
+                    indexBuffers[mesh].SetData(data, from, to, count);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[GlowBatch] Writing index buffers directly failed; using the mesh: " + ex.Message);
+                    indexDirect = false;
+                }
+            }
+            meshes[mesh].SetIndexBufferData(data, from, to, count, Quiet);
         }
 
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds |
@@ -287,6 +408,7 @@ namespace VirtueCore.Events
 
         private void ShowAt(double t, float eventTime)
         {
+            SortStep();
             double length = keys[2].time - keys[1].time;
             float f = length > 0.0 ? Mathf.Clamp01((float)((t - keys[1].time) / length)) : 0f;
 #if VIRTUE_DEV
@@ -316,6 +438,9 @@ namespace VirtueCore.Events
             jumping = null;
             try { refreshing?.Wait(); } catch (Exception) { }
             refreshing = null;
+            try { sorting?.Wait(); } catch (Exception) { }
+            sorting = null;
+            foreach (GraphicsBuffer buffer in indexBuffers) buffer?.Dispose();
             if (go != null)
             {
                 WorldOrigin.Unregister(go.transform);

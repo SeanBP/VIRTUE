@@ -1315,7 +1315,10 @@ namespace VirtueCore.Shared
                 c["tags"] = leaf.tags.ConvertAll(x => (object)x);
             }
             c["list_position"] = (double)leaf.top;
-            if (!c.ContainsKey("draw_order")) c["draw_order"] = (double)leaf.top;
+            // (without one: the shared default, 0, where near objects cover far
+            // ones; a draw_order set in the file decides between those that
+            // differ, lower on top, and 0 joins the default)
+            if (!c.ContainsKey("draw_order")) { c["draw_order"] = 0.0; c["draw_order_default"] = true; c["default_order"] = (double)leaf.top; }
             string t = leaf.type.Trim().ToLowerInvariant();
             if (t != "curve")
             {
