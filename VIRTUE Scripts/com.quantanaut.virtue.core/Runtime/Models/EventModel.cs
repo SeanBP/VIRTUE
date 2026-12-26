@@ -125,7 +125,7 @@ namespace VirtueCore.Models
                 var go = new GameObject("Event Model") { hideFlags = HideFlags.HideInHierarchy };
                 instance = go.AddComponent<EventModel>();
             }
-            var sorted = model.components.OrderBy(c => c.index == -1 ? int.MaxValue : c.index).ToList();
+            var sorted = model.components.OrderBy(c => c.index == -1 && !c.draw_order_given ? int.MaxValue : c.index).ToList();
             ComponentsBuildResult r = ModelGeometry.BuildComponents(sorted, fileScale, LineThickness, false);
             if (r.Warnings.Count > 0) Debug.LogWarning(name + ": " + string.Join("\n", r.Warnings));
             var b = new Built { root = new GameObject(name) };

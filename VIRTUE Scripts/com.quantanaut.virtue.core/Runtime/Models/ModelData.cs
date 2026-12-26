@@ -50,6 +50,9 @@ namespace VirtueCore.Models
         // Render order only ("draw_order" in the file) (lower draws later, i.e. on top). Parts may share
         // a value. Tours don't use it: see listPosition and group.
         public int index = -1;
+        // Set by SceneFormat (4.0.0 files): index is a draw order (0 when the
+        // file gave none), so -1 is a real draw order, not "not given".
+        public bool draw_order_given;
         // The file gave no draw_order: index is the shared default, 0, which
         // batches; separate parts draw by default_order, the object's place in
         // its own file, as when that was the default (see ModelGeometry.OrderKey).
@@ -89,6 +92,13 @@ namespace VirtueCore.Models
         public float[] start;
         public float[] end;
         public float thickness = -1f;
+        // A piece of a bent curve other than its middle one: named as the
+        // curve (so it is picked with it) but without a name tag of its own.
+        public bool no_tag;
+        // ... and its neighbours' points past its ends (null at the curve's
+        // own ends), so the pieces join mitred (LineSpec.PrevA, NextB).
+        public float[] prev;
+        public float[] next;
 
         // Light instead of a lit surface (as "glow" in events), spheroids
         // and lines only: g from 0 (crisp) to 1 (soft; the file's true), or

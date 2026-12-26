@@ -65,6 +65,7 @@ Shader "Hidden/VIRTUE/LineField"
                 float4 other : TEXCOORD0;
                 float4 info : TEXCOORD1;
                 float2 glow : TEXCOORD2;
+                float4 beyond : TEXCOORD3;   // a curve piece's neighbour point past this end (w 1), else w 0
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -105,9 +106,30 @@ Shader "Hidden/VIRTUE/LineField"
                 float3 b = mul(unity_ObjectToWorld, float4(q + shift, 1)).xyz;
                 float scale = length(unity_ObjectToWorld._m00_m10_m20);
                 float3 along = b - a;
+                // (a piece of a bent curve: across the joint's bisector, a
+                // little wider, as a mitre, so neighbours meet without
+                // overlapping or leaving a gap; both work it out alike there)
+                float3 dir = along;
+                float mitre = 1.0;
+                if (v.beyond.w > 0.5)
+                {
+                    float3 n = mul(unity_ObjectToWorld, float4(v.beyond.xyz + shift, 1)).xyz;
+                    float3 back = a - n;
+                    float la = length(along), lb = length(back);
+                    if (la > 1e-12 && lb > 1e-12)
+                    {
+                        float3 t = along / la + back / lb;
+                        float lt = length(t);
+                        if (lt > 1e-4)
+                        {
+                            dir = t / lt;
+                            mitre = 1.0 / max(dot(dir, along / la), 0.5);
+                        }
+                    }
+                }
                 // (towards the camera: its place, or its direction when orthographic)
                 float3 view = unity_OrthoParams.w > 0.5 ? -UNITY_MATRIX_V[2].xyz : _WorldSpaceCameraPos - a;
-                float3 side = cross(along, view);
+                float3 side = cross(dir, view);
                 float len = length(side);
                 if (len < 1e-12)
                 {
@@ -115,7 +137,7 @@ Shader "Hidden/VIRTUE/LineField"
                     side = cross(along, abs(along.y) < 0.9 * length(along) ? float3(0, 1, 0) : float3(1, 0, 0));
                     len = max(length(side), 1e-12);
                 }
-                a += side / len * (0.5 * v.info.x * scale * v.other.w);
+                a += side / len * (0.5 * v.info.x * scale * v.other.w * mitre);
                 o.world = a;
                 o.pos = mul(UNITY_MATRIX_VP, float4(a, 1));
                 o.color = v.color * _Color;

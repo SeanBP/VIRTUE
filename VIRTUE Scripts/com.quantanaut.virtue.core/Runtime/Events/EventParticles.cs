@@ -54,20 +54,47 @@ namespace VirtueCore.Events
         {
             public readonly List<GlowBatch.Item> items = new List<GlowBatch.Item>();
             private GlowBatch batch;
+            // (one more batch per draw order band its items use: a batch
+            // sorts as one unit, in its band)
+            private List<GlowBatch> banded;
 
             public void Show(float t, float scale)
             {
                 if (items.Count == 0) return;
-                batch ??= new GlowBatch(items, scale);
-                batch.Show(t);
+                if (batch == null && banded == null) Make(scale);
+                batch?.Show(t);
+                if (banded != null) foreach (GlowBatch b in banded) b.Show(t);
             }
 
-            public void Hide() => batch?.Hide();
+            private void Make(float scale)
+            {
+                var plain = new List<GlowBatch.Item>(items.Count);
+                Dictionary<float, List<GlowBatch.Item>> bands = null;
+                foreach (GlowBatch.Item item in items)
+                {
+                    if (!VirtueCore.Shared.EventMaterials.InBand(item.drawOrder)) { plain.Add(item); continue; }
+                    bands ??= new Dictionary<float, List<GlowBatch.Item>>();
+                    if (!bands.TryGetValue(item.drawOrder, out var list)) bands[item.drawOrder] = list = new List<GlowBatch.Item>();
+                    list.Add(item);
+                }
+                if (plain.Count > 0) batch = new GlowBatch(plain, scale);
+                banded = new List<GlowBatch>();
+                if (bands != null)
+                    foreach (var kv in bands) banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
+            }
+
+            public void Hide()
+            {
+                batch?.Hide();
+                if (banded != null) foreach (GlowBatch b in banded) b.Hide();
+            }
 
             public void Destroy()
             {
                 batch?.Destroy();
                 batch = null;
+                if (banded != null) foreach (GlowBatch b in banded) b.Destroy();
+                banded = null;
             }
         }
 
@@ -82,6 +109,7 @@ namespace VirtueCore.Events
             public int shown;     // spheres left enabled last frame
             public bool grows;    // some of its spheres change size (see Item.grows)
             public Vector3 scale; // a sphere's own scale, while it doesn't
+            public float drawOrder = float.NaN;   // its spheres' draw_order (VirtueCore.Shared.EventMaterials.Band)
         }
 
         // A line joining two moving ends.
@@ -333,6 +361,7 @@ namespace VirtueCore.Events
             colorAt = p.colorAt,
             size = p.size * units,
             glow = p.glow,
+            drawOrder = p.draw_order,
             grows = GrowthOf(p),
             color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f }
         };
@@ -446,9 +475,12 @@ namespace VirtueCore.Events
                 key = p.size.ToString("R") + "|changing" + (fades ? ", fading" : "");
             }
             item.grows = GrowthOf(p);
+            bool banded = VirtueCore.Shared.EventMaterials.InBand(p.draw_order);
+            if (banded) key += "|band " + p.draw_order.ToString("R");
             if (!lookIndex.TryGetValue(key, out int index))
             {
-                looks.Add(new Look { size = p.size, color = color, makeMaterial = makeMaterial });
+                looks.Add(new Look { size = p.size, color = color, makeMaterial = makeMaterial,
+                    drawOrder = banded ? p.draw_order : float.NaN });
                 index = lookIndex[key] = looks.Count - 1;
             }
             if (item.grows != null) looks[index].grows = true;
@@ -472,6 +504,9 @@ namespace VirtueCore.Events
             Renderer r = sphere.GetComponent<Renderer>();
             if (r != null) r.enabled = false;
             if (look.pool.Count == 0) look.scale = sphere.transform.localScale;
+            if (r != null && VirtueCore.Shared.EventMaterials.InBand(look.drawOrder))
+                VirtueCore.Shared.EventMaterials.Band(look.pool.Count == 0 ? r.sharedMaterial : null, r, look.drawOrder,
+                    VirtueCore.Shared.EventMaterials.IsOpaque(new Color(1f, 1f, 1f, look.color[3])));
             look.pool.Add(sphere);
             look.renderers.Add(r);
         }

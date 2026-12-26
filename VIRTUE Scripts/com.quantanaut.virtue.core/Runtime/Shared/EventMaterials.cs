@@ -83,10 +83,62 @@ namespace VirtueCore.Shared
                     renderQueue = RenderOrder.EventOccluderQueue,
                     hideFlags = HideFlags.DontUnloadUnusedAsset
                 };
+            AddOccluders(root, occluderMaterial, "Event Occluder", RenderOrder.EventOccluderSortingOrder);
+            // (and again in every draw order band or static run: each resets the depth too)
+            if (!occluderRoots.Contains(root)) occluderRoots.Add(root);
+            foreach (float v in layouts.Keys) AddBandOccluders(root, v);
+        }
 
+        // A solid model (SolidModel: an FBX) is shown: its own depth hides
+        // the default band's event objects (step 2 is skipped), but each draw
+        // order band resets the depth, so it writes its depth again in each.
+        public static void AddSolidModel(GameObject root)
+        {
+            if (root == null) return;
+            Load();
+            if (depthOnly == null) return;
+            if (!occluderRoots.Contains(root)) occluderRoots.Add(root);
+            foreach (float v in layouts.Keys) AddBandOccluders(root, v);
+        }
+
+        private static readonly System.Collections.Generic.List<GameObject> occluderRoots = new System.Collections.Generic.List<GameObject>();
+        private static readonly System.Collections.Generic.Dictionary<float, Material> bandOccluderMaterials =
+            new System.Collections.Generic.Dictionary<float, Material>();
+
+        private static readonly System.Collections.Generic.Dictionary<float, System.Collections.Generic.List<Renderer>> bandOccluders =
+            new System.Collections.Generic.Dictionary<float, System.Collections.Generic.List<Renderer>>();
+
+        private static void AddBandOccluders(GameObject root, float v)
+        {
+            if (root == null || depthOnly == null) return;
+            if (!bandOccluderMaterials.TryGetValue(v, out Material m) || m == null)
+                m = bandOccluderMaterials[v] = new Material(depthOnly)
+                {
+                    name = "Event Occluder (band " + v + ")",
+                    hideFlags = HideFlags.DontUnloadUnusedAsset
+                };
+            if (!bandOccluders.TryGetValue(v, out var list)) list = bandOccluders[v] = new System.Collections.Generic.List<Renderer>();
+            AddOccluders(root, m, "Event Occluder (band " + v + ")", 0, list);
+            ApplyOccluders(v);
+        }
+
+        private static void ApplyOccluders(float v)
+        {
+            bool used = layouts.TryGetValue(v, out Layout l);
+            if (bandOccluderMaterials.TryGetValue(v, out Material m) && m != null) m.renderQueue = l.occluderQueue;
+            if (bandOccluders.TryGetValue(v, out var list))
+            {
+                list.RemoveAll(r => r == null);
+                foreach (Renderer r in list) { r.sortingOrder = l.occluderOrder; r.enabled = used; }
+            }
+        }
+
+        private static void AddOccluders(GameObject root, Material material, string childName, int sortingOrder,
+            System.Collections.Generic.List<Renderer> made = null)
+        {
             foreach (Renderer source in root.GetComponentsInChildren<Renderer>(true))
             {
-                if (source.name == "Event Occluder" || source.transform.Find("Event Occluder") != null) continue;
+                if (source.name.StartsWith("Event Occluder") || source.transform.Find(childName) != null) continue;
                 Mesh mesh = null;
                 if (source is SkinnedMeshRenderer skinned)
                 {
@@ -98,15 +150,16 @@ namespace VirtueCore.Shared
                     mesh = filter.sharedMesh;
                 if (mesh == null) continue;
 
-                var go = new GameObject("Event Occluder", typeof(MeshFilter), typeof(MeshRenderer));
+                var go = new GameObject(childName, typeof(MeshFilter), typeof(MeshRenderer));
                 go.layer = source.gameObject.layer;
                 go.transform.SetParent(source.transform, false);
                 go.GetComponent<MeshFilter>().sharedMesh = mesh;
                 var renderer = go.GetComponent<MeshRenderer>();
                 var materials = new Material[Mathf.Max(1, mesh.subMeshCount)];
-                for (int i = 0; i < materials.Length; i++) materials[i] = occluderMaterial;
+                for (int i = 0; i < materials.Length; i++) materials[i] = material;
                 renderer.sharedMaterials = materials;
-                renderer.sortingOrder = RenderOrder.EventOccluderSortingOrder;
+                renderer.sortingOrder = sortingOrder;
+                made?.Add(renderer);
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
                 renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
@@ -221,12 +274,266 @@ namespace VirtueCore.Shared
             };
         }
 
+        // ---- Draw order bands (an event object's "draw_order") ----
+        // Event objects without one are at 0: the band above. Each other
+        // value is a band of its own, drawn in the same steps (depth reset;
+        // the figures' and any solid FBX's depth again, so they still hide
+        // what is behind them; solid; see-through): so a band is always drawn over the
+        // bands before it, yet depth-tested within itself. Lower values draw
+        // later: negative ones over the default band, positive ones behind
+        // it. Static objects are on the same list (see "One draw order list"
+        // below), and those without a draw_order are at 0 too.
+        //
+        // Positive bands: sorting order 0 (with the default band's reset and
+        // solid objects) and queues below EventDepthResetQueue. Negative
+        // bands: sorting orders above every default band's, below the name
+        // tags, and queues above EventQueue.
+        private sealed class Banded
+        {
+            public Material material;
+            public Renderer renderer;
+            public float value;
+            public bool opaque;
+            public bool glow;
+        }
+
+        private static readonly System.Collections.Generic.List<float> bandValues = new System.Collections.Generic.List<float>();
+        private static readonly System.Collections.Generic.List<Banded> banded = new System.Collections.Generic.List<Banded>();
+        private static readonly System.Collections.Generic.Dictionary<float, GameObject> bandResets =
+            new System.Collections.Generic.Dictionary<float, GameObject>();
+        private static readonly System.Collections.Generic.Dictionary<(float, bool), Material> bandLineMaterials =
+            new System.Collections.Generic.Dictionary<(float, bool), Material>();
+
+        // Whether a draw_order (NaN: not given) puts an object in a band of its own.
+        public static bool InBand(float drawOrder) => !float.IsNaN(drawOrder) && drawOrder != 0f;
+
+        // Puts a material (its queue) and/or a renderer (its sorting order)
+        // in draw_order's band; either may be null. In a band every object
+        // but a glow writes depth, see-through and fading ones too (drawn
+        // after the solid ones, nearest last): an object always hides what
+        // is behind it in its band, as its draw order says. (Glow doesn't:
+        // its sprites are squares.)
+        public static void Band(Material material, Renderer renderer, float drawOrder, bool opaque, bool glow = false)
+        {
+            if (!InBand(drawOrder)) return;
+            Load();
+            var x = new Banded { material = material, renderer = renderer, value = drawOrder, opaque = opaque, glow = glow };
+            banded.Add(x);
+            if (!bandValues.Contains(drawOrder))
+            {
+                // (places move: everything placed again)
+                bandValues.Add(drawOrder);
+                Relayout();
+            }
+            else Apply(x);
+        }
+
+        // A band's line material (lines take their colour from the
+        // LineRenderer): one per band and solid/see-through.
+        public static Material BandLine(Color color, float drawOrder)
+        {
+            if (!InBand(drawOrder)) return Line(color);
+            bool opaque = IsOpaque(color);
+            if (!bandLineMaterials.TryGetValue((drawOrder, opaque), out Material m) || m == null)
+            {
+                m = new Material(Line(color)) { name = "Event Line Material (band " + drawOrder + ")", hideFlags = HideFlags.DontUnloadUnusedAsset };
+                bandLineMaterials[(drawOrder, opaque)] = m;
+                Band(m, null, drawOrder, opaque);
+            }
+            return m;
+        }
+
+        // A band's glow line material (glow g): one per band and g.
+        private static readonly System.Collections.Generic.Dictionary<(float, float), Material> bandGlowLineMaterials =
+            new System.Collections.Generic.Dictionary<(float, float), Material>();
+
+        public static Material BandGlowLine(float g, float drawOrder)
+        {
+            Material plain = GlowLine(g);
+            if (!InBand(drawOrder)) return plain;
+            g = Mathf.Clamp01(g);
+            if (!bandGlowLineMaterials.TryGetValue((drawOrder, g), out Material m) || m == null)
+            {
+                m = new Material(plain) { name = "Event Glow Line (band " + drawOrder + ")", hideFlags = HideFlags.DontUnloadUnusedAsset };
+                bandGlowLineMaterials[(drawOrder, g)] = m;
+                Band(m, null, drawOrder, false, glow: true);
+            }
+            return m;
+        }
+
+        // ---- One draw order list: static objects too ----
+        // Static objects (model parts) are on the same list: lower drawn
+        // later. Their places are worked out here with the bands', each time
+        // a value is added (Relayout):
+        //  - behind the default band (values > 0), in drawing order: static
+        //    values (one sorting order each, from -N up to -1) and animated
+        //    bands; static values that follow a band start a "run" with its
+        //    own depth reset and occluders, so they draw over that band.
+        //    With no animated band there, static objects get exactly the
+        //    places they always had (-distinct .. -1, DetectorTransparentQueue).
+        //  - static objects at 0 tie with the default band: after its solid
+        //    objects, before its see-through ones.
+        //  - in front of the default band (values < 0): the same, from
+        //    sorting order 28001, queues from 3501 (a run first resets).
+        // Static objects never write depth (see-through, as always); a band
+        // or run's occluders keep a solid FBX and the figures hiding.
+
+        // A band's (or a static run's) steps: depth reset, occluders (the
+        // figures, a solid FBX: their depth again), solid objects,
+        // see-through objects (a run: its static objects).
+        private struct Layout
+        {
+            public int resetQueue, occluderQueue, opaqueQueue, seeQueue;
+            public int resetOrder, occluderOrder, opaqueOrder, seeOrder;
+        }
+
+        private sealed class StaticPart
+        {
+            public Renderer renderer;
+            public float value;
+        }
+
+        private static readonly System.Collections.Generic.List<StaticPart> staticParts = new System.Collections.Generic.List<StaticPart>();
+        private static readonly System.Collections.Generic.Dictionary<float, Layout> layouts = new System.Collections.Generic.Dictionary<float, Layout>();
+        private static readonly System.Collections.Generic.Dictionary<float, (int order, int queue)> staticSlots =
+            new System.Collections.Generic.Dictionary<float, (int, int)>();
+
+        // A built model's parts and their draw orders (static objects): placed
+        // on the one list. Their materials are their own.
+        public static void Statics(System.Collections.Generic.List<(Renderer renderer, float value)> parts)
+        {
+            // (a part placed again, a rebuilt model: its new value only)
+            var again = new System.Collections.Generic.HashSet<Renderer>();
+            foreach (var (r, _) in parts) if (r != null) again.Add(r);
+            staticParts.RemoveAll(s => s.renderer == null || again.Contains(s.renderer));
+            foreach (var (r, v) in parts)
+                if (r != null) staticParts.Add(new StaticPart { renderer = r, value = v });
+            Relayout();
+        }
+
+        private static Layout LayoutOf(float v) => layouts.TryGetValue(v, out Layout l) ? l : default;
+
+        private static void Relayout()
+        {
+            Load();
+            layouts.Clear();
+            staticSlots.Clear();
+            staticParts.RemoveAll(s => s.renderer == null);
+            banded.RemoveAll(b => b.material == null && b.renderer == null);
+            var statics = new System.Collections.Generic.HashSet<float>();
+            var values = new System.Collections.Generic.SortedSet<float>(bandValues);
+            foreach (StaticPart s in staticParts) { statics.Add(s.value); values.Add(s.value); }
+            var behind = new System.Collections.Generic.List<float>();
+            var front = new System.Collections.Generic.List<float>();
+            foreach (float v in values.Reverse())   // drawn first to last
+                if (v > 0f) behind.Add(v);
+                else if (v < 0f) front.Add(v);
+            LayoutRegion(behind, statics, true);
+            LayoutRegion(front, statics, false);
+            if (statics.Contains(0f)) staticSlots[0f] = (RenderOrder.EventOpaqueSortingOrder, RenderOrder.EventQueue);
+
+            // what each key needs, and nothing left over from an earlier layout
+            foreach (float key in layouts.Keys) EnsureBandReset(key);
+            occluderRoots.RemoveAll(g => g == null);
+            foreach (GameObject root in occluderRoots)
+                foreach (float key in layouts.Keys) AddBandOccluders(root, key);
+            foreach (Banded b in banded) Apply(b);
+            foreach (var kv in bandResets) ApplyReset(kv.Key, kv.Value);
+            foreach (float key in new System.Collections.Generic.List<float>(bandOccluders.Keys)) ApplyOccluders(key);
+            foreach (StaticPart s in staticParts)
+                if (staticSlots.TryGetValue(s.value, out var slot))
+                {
+                    if (s.renderer.sharedMaterial != null) s.renderer.sharedMaterial.renderQueue = slot.queue;
+                    s.renderer.sortingOrder = slot.order;
+                }
+        }
+
+        // One side of the default band, values in drawing order.
+        private static void LayoutRegion(System.Collections.Generic.List<float> desc, System.Collections.Generic.HashSet<float> statics, bool behind)
+        {
+            // steps: 0 an animated band (4 sorting orders), 1 a static run's
+            // start (reset, occluders: 2), 2 a static value (1)
+            var steps = new System.Collections.Generic.List<(int kind, float v)>();
+            bool needReset = !behind;   // (in front: after the default band's depth)
+            foreach (float v in desc)
+            {
+                if (bandValues.Contains(v)) { steps.Add((0, v)); needReset = true; continue; }
+                if (needReset) { steps.Add((1, v)); needReset = false; }
+                steps.Add((2, v));
+            }
+            int n = 0;
+            foreach (var s in steps) n += s.kind == 0 ? 4 : s.kind == 1 ? 2 : 1;
+            int order = behind ? Mathf.Max(short.MinValue + 1, -n) : 28001;
+            int maxOrder = behind ? -1 : 28998;
+            int nextQueue = behind ? RenderOrder.DetectorTransparentQueue + 1 : RenderOrder.EventQueue + 1;
+            int maxQueue = behind ? RenderOrder.EventDepthResetQueue - 4 : 3996;
+            int staticQueue = behind ? RenderOrder.DetectorTransparentQueue : RenderOrder.EventQueue + 1;
+            int Next() { int o = Mathf.Min(order, maxOrder); order++; return o; }
+            foreach (var (kind, v) in steps)
+            {
+                if (kind == 2) { staticSlots[v] = (Next(), staticQueue); continue; }
+                int q = Mathf.Min(nextQueue, maxQueue);
+                nextQueue += 4;
+                var l = new Layout
+                {
+                    resetQueue = q, occluderQueue = q + 1, opaqueQueue = q + 2, seeQueue = q + 3,
+                    resetOrder = Next(), occluderOrder = Next()
+                };
+                if (kind == 0) { l.opaqueOrder = Next(); l.seeOrder = Next(); }
+                else { l.opaqueOrder = l.seeOrder = l.occluderOrder; staticQueue = q + 2; }
+                layouts[v] = l;
+                if (kind == 0)
+                {
+                    staticQueue = q + 3;
+                    // (a static object with the band's own value: in its see-through step)
+                    if (statics.Contains(v)) staticSlots[v] = (l.seeOrder, l.seeQueue);
+                }
+            }
+        }
+
+        private static void Apply(Banded b)
+        {
+            Layout l = LayoutOf(b.value);
+            if (b.material != null)
+            {
+                b.material.renderQueue = b.opaque ? l.opaqueQueue : l.seeQueue;
+                if (!b.glow && b.material.HasProperty("_ZWrite")) b.material.SetFloat("_ZWrite", 1f);
+            }
+            if (b.renderer != null) b.renderer.sortingOrder = b.opaque ? l.opaqueOrder : l.seeOrder;
+        }
+
+        private static void EnsureBandReset(float v)
+        {
+            if (bandResets.ContainsKey(v) || depthReset == null) return;
+            GameObject go = MakeResetQuad("Event Depth Reset (band " + v + ")");
+            bandResets[v] = go;
+            ApplyReset(v, go);
+        }
+
+        private static void ApplyReset(float v, GameObject go)
+        {
+            if (go == null) return;
+            var r = go.GetComponent<MeshRenderer>();
+            // (a key an earlier layout used and this one doesn't: off)
+            r.enabled = layouts.TryGetValue(v, out Layout l);
+            r.sharedMaterial.renderQueue = l.resetQueue;
+            r.sortingOrder = l.resetOrder;
+        }
+
         // Step 2's quad: made once, kept across scene loads, drawn by every
         // camera that renders the Default layer.
         private static void EnsureDepthReset()
         {
             if (depthResetObject != null || depthReset == null) return;
+            depthResetObject = MakeResetQuad("Event Depth Reset");
+            var renderer = depthResetObject.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial.renderQueue = RenderOrder.EventDepthResetQueue;
+            renderer.sortingOrder = RenderOrder.EventDepthResetSortingOrder;
+            renderer.enabled = !modelsHideEvents;
+        }
 
+        private static GameObject MakeResetQuad(string name)
+        {
             var mesh = new Mesh
             {
                 name = "Event Depth Reset",
@@ -241,23 +548,21 @@ namespace VirtueCore.Shared
                 bounds = new Bounds(Vector3.zero, Vector3.one * 1e8f)
             };
 
-            depthResetObject = new GameObject("Event Depth Reset", typeof(MeshFilter), typeof(MeshRenderer));
-            Object.DontDestroyOnLoad(depthResetObject);
-            depthResetObject.layer = 0;
-            depthResetObject.GetComponent<MeshFilter>().sharedMesh = mesh;
-            var renderer = depthResetObject.GetComponent<MeshRenderer>();
+            var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+            Object.DontDestroyOnLoad(go);
+            go.layer = 0;
+            go.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = go.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = new Material(depthReset)
             {
-                name = "Event Depth Reset",
-                renderQueue = RenderOrder.EventDepthResetQueue,
+                name = name,
                 hideFlags = HideFlags.DontUnloadUnusedAsset
             };
-            renderer.sortingOrder = RenderOrder.EventDepthResetSortingOrder;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
-            renderer.enabled = !modelsHideEvents;
+            return go;
         }
     }
 }

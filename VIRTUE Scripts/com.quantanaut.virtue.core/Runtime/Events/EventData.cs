@@ -120,6 +120,9 @@ namespace VirtueCore.Events
         // Optional, as on model components: a name tag shown over the object
         // while it shows, following it (see EventNameTags).
         public string name = "";
+        // Optional: its draw order among event objects (lower drawn later,
+        // on top); NaN, not given, is 0. See EventMaterials' bands.
+        public float draw_order = float.NaN;
         // A colour that changes: in the [r, g, b, a] form any of the four can
         // be a formula of t (read by EventFile.FromJson). colorAt[k] is
         // channel k's formula, null where it is the number in color_rgba;

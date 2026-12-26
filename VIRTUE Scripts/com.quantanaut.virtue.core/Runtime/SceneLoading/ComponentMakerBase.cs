@@ -1114,7 +1114,7 @@ namespace VirtueCore.SceneLoading
                 }
 
                 var sortedComponents = componentListWrapper.components
-                    .OrderBy(c => c.index == -1 ? int.MaxValue : c.index)
+                    .OrderBy(c => c.index == -1 && !c.draw_order_given ? int.MaxValue : c.index)
                     .ToList();
 
                 ComponentsBuildResult buildResult = ModelGeometry.BuildComponents(sortedComponents, scale, lineThickness, collidersOn);

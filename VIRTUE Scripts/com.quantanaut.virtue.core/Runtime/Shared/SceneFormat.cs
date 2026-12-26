@@ -1280,7 +1280,7 @@ namespace VirtueCore.Shared
                     int top = i;
                     resolver.Leaves(o, top, where,
                         // (one that changes is an event object: shown with the events)
-                        leaf => { if (!Timed(leaf, cx)) components.Add(ModelLeaf(leaf, cx, where)); else anyMoving = true; },
+                        leaf => { if (!Timed(leaf, cx)) ModelLeaves(components, leaf, cx, where); else anyMoving = true; },
                         miss =>
                         {
                             // kept in place (tours number parts by position); the loader skips it
@@ -1303,6 +1303,111 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> ModelDrop = new HashSet<string>
             { "field", "segment", "profile", "vertices", "sides", "time" };
 
+        // A still object as the loader's components: one, or, for a bent
+        // curve, one line per piece, each with all of the curve's fields (its
+        // list position too, so tours, tags and names pick the whole curve);
+        // only the middle piece gets the name tag (at s = 0.5).
+        private const string CurvePieces = "\u0001pieces";
+        private static void ModelLeaves(List<object> into, Leaf leaf, Context cx, string where)
+        {
+            Dictionary<string, object> c = ModelLeaf(leaf, cx, where);
+            if (!(c.TryGetValue(CurvePieces, out object pv) && pv is List<object> pts))
+            {
+                into.Add(c);
+                return;
+            }
+            c.Remove(CurvePieces);
+            int n = pts.Count - 1, mid = n / 2;
+            for (int i = 0; i < n; i++)
+            {
+                var piece = (Dictionary<string, object>)Clone(c);
+                piece["start"] = pts[i];
+                piece["end"] = pts[i + 1];
+                if (i > 0) piece["prev"] = pts[i - 1];
+                if (i + 2 < pts.Count) piece["next"] = pts[i + 2];
+                if (i != mid) piece["no_tag"] = true;
+                into.Add(piece);
+            }
+        }
+
+        private static object Clone(object v)
+        {
+            if (v is Dictionary<string, object> d)
+            {
+                var o = new Dictionary<string, object>(d.Count);
+                foreach (var kv in d) o[kv.Key] = Clone(kv.Value);
+                return o;
+            }
+            if (v is List<object> l) return l.ConvertAll(Clone);
+            return v;
+        }
+
+        // A still curve's points: its two ends when it is straight, else
+        // points evenly in s, about `segment` apart along it (64 pieces when
+        // it gives none; at most 2048).
+        private static List<object> CurvePoints(Leaf leaf, Context cx, string where)
+        {
+            if (!(leaf.position is List<object> pos) || pos.Count != 3)
+                throw new FormatException(where + ": a curve needs \"position\": [x, y, z]");
+            bool ut = false;
+            Dictionary<string, double> k = cx.Constants(leaf.parameters, where);
+            var axis = new Func<double, double>[3];
+            for (int i = 0; i < 3; i++)
+            {
+                object f = Inline(pos[i], cx, ref ut);
+                if (f is double d) { axis[i] = _ => d; continue; }
+                if (!(f is string s)) throw new FormatException(where + ": a curve's position must be numbers or formulas");
+                // (s as the formula's variable: compiled once, not once per point)
+                string ins = Replace(s, new Dictionary<string, string> { { "t", "(0)" } });
+                ins = Replace(ins, new Dictionary<string, string> { { "s", "t" } });
+                try { axis[i] = PathExpression.Compile(ins, k); }
+                catch (FormatException e) { throw new FormatException(where + ": " + e.Message); }
+            }
+            List<object> At(double sv) => new List<object> { axis[0](sv), axis[1](sv), axis[2](sv) };
+            double[] P(double sv) => new[] { axis[0](sv), axis[1](sv), axis[2](sv) };
+
+            const int probe = 64;
+            double[] a = P(0), b = P(1);
+            double chord = Dist(a, b), length = 0, off = 0;
+            double[] prev = a;
+            for (int i = 1; i <= probe; i++)
+            {
+                double[] p = P(i / (double)probe);
+                length += Dist(prev, p);
+                prev = p;
+                off = Math.Max(off, OffLine(p, a, b));
+            }
+            if (off <= 1e-6 * Math.Max(length, 1e-12))
+                return new List<object> { At(0), At(1) };
+            int n = probe;
+            if (leaf.fields.TryGetValue("segment", out object sg))
+            {
+                double seg = Evaluate(Inline(sg, cx, ref ut), k, where);
+                if (seg > 0) n = (int)Math.Ceiling(length / seg);
+            }
+            n = Math.Max(1, Math.Min(2048, n));
+            var pts = new List<object>(n + 1);
+            for (int i = 0; i <= n; i++) pts.Add(At(i / (double)n));
+            return pts;
+        }
+
+        private static double Dist(double[] p, double[] q)
+        {
+            double x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2];
+            return Math.Sqrt(x * x + y * y + z * z);
+        }
+
+        // How far p is from the line through a and b (from a, when they meet).
+        private static double OffLine(double[] p, double[] a, double[] b)
+        {
+            double[] u = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, w = { p[0] - a[0], p[1] - a[1], p[2] - a[2] };
+            double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+            if (uu <= 0) return Math.Sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+            double t = (w[0] * u[0] + w[1] * u[1] + w[2] * u[2]) / uu;
+            double x = w[0] - t * u[0], y = w[1] - t * u[1], z = w[2] - t * u[2];
+            return Math.Sqrt(x * x + y * y + z * z);
+        }
+
         private static Dictionary<string, object> ModelLeaf(Leaf leaf, Context cx, string where)
         {
             var c = new Dictionary<string, object>();
@@ -1315,10 +1420,10 @@ namespace VirtueCore.Shared
                 c["tags"] = leaf.tags.ConvertAll(x => (object)x);
             }
             c["list_position"] = (double)leaf.top;
-            // (without one: the shared default, 0, where near objects cover far
-            // ones; a draw_order set in the file decides between those that
-            // differ, lower on top, and 0 joins the default)
-            if (!c.ContainsKey("draw_order")) { c["draw_order"] = 0.0; c["draw_order_default"] = true; c["default_order"] = (double)leaf.top; }
+            // (without one: 0, as for animated objects -- one draw order list;
+            // equal values sort by distance, lower values draw later, on top)
+            if (!c.ContainsKey("draw_order")) c["draw_order"] = 0.0;
+            c["draw_order_given"] = true;   // (so -1 is a draw order, not "none": ModelData)
             string t = leaf.type.Trim().ToLowerInvariant();
             if (t != "curve")
             {
@@ -1340,13 +1445,18 @@ namespace VirtueCore.Shared
                     Toroid(leaf, c, cx, where);
                     break;
                 case "curve":
+                {
                     c["type"] = "line";
                     c.Remove("position");
                     c.Remove("rotation");
-                    var ends = LineEnds(leaf, cx, where, false);
-                    c["start"] = ends[0];
-                    c["end"] = ends[1];
+                    // (drawn whole: a straight one as one line, a bent one as
+                    // a line per piece, `segment` long: ModelLeaves)
+                    List<object> pts = CurvePoints(leaf, cx, where);
+                    c["start"] = pts[0];
+                    c["end"] = pts[pts.Count - 1];
+                    if (pts.Count > 2) c[CurvePieces] = pts;
                     break;
+                }
                 default:
                     throw new FormatException(where + ": unknown type \"" + leaf.type + "\"");
             }
@@ -1819,7 +1929,7 @@ namespace VirtueCore.Shared
                     anyStill = true;
                     if (!still) return;
                     if (!lists.TryGetValue(ModelParts, out List<object> m)) lists[ModelParts] = m = new List<object>();
-                    m.Add(ModelLeaf(leaf, cx, where));
+                    ModelLeaves(m, leaf, cx, where);
                     return;
                 }
 #if VIRTUE_DEV
@@ -1888,7 +1998,8 @@ namespace VirtueCore.Shared
         {
             // (the leaf's own resolved fields become the object: no copy)
             o = leaf.fields;
-            o.Remove("draw_order");
+            // (draw_order kept: EventObject.draw_order; a number only)
+            if (o.TryGetValue("draw_order", out object dro) && !(dro is double)) o.Remove("draw_order");
             leaf.fields.TryGetValue("time", out object time);
             bool usesTime = false;
             Dictionary<string, object> ps = leaf.parameters;

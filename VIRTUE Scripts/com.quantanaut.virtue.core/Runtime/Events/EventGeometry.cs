@@ -677,6 +677,7 @@ namespace VirtueCore.Events
                 int order = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Track, j);
                 // (and its glow and changing colour, read by MakeSegment)
                 segmentGlow = track.glow;
+                segmentDrawOrder = track.draw_order;
                 segmentColor = ColorFormula.For(track, track.color_rgba);
                 segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
                 segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
@@ -726,6 +727,7 @@ namespace VirtueCore.Events
             }
 
             segmentGlow = -1f;
+            segmentDrawOrder = float.NaN;
             segmentColor = null;
             segmentWidth = null;
             segmentNamed = false;
@@ -735,6 +737,7 @@ namespace VirtueCore.Events
         // The track whose segments MakeSegment is making: its glow and its
         // changing colour, over its time.
         private static float segmentGlow = -1f;   // (negative: none)
+        private static float segmentDrawOrder = float.NaN;   // its draw_order (EventMaterials.Band)
         private static ColorFormula segmentColor;
         private static float segmentStart, segmentEnd;
 
@@ -861,6 +864,7 @@ namespace VirtueCore.Events
         {
             float[] c = line.color_rgba;
             segmentGlow = line.glow;
+            segmentDrawOrder = line.draw_order;
             segmentColor = ColorFormula.For(line, c);
             segmentStart = line.startPath != null ? (float)line.startPath.Start : line.time_ns;
             segmentEnd = line.startPath != null ? (float)line.startPath.End : line.time_end;
@@ -875,6 +879,7 @@ namespace VirtueCore.Events
             finally
             {
                 segmentGlow = -1f;
+                segmentDrawOrder = float.NaN;
                 segmentColor = null;
                 segmentWidth = null;
             }
@@ -895,6 +900,15 @@ namespace VirtueCore.Events
             lineRenderer.endColor = color;
             // Solid tracks are depth-sorted with the other solid event objects.
             lineRenderer.sortingOrder = EventMaterials.IsOpaque(color) && segmentGlow < 0f ? RenderOrder.EventOpaqueSortingOrder : sortingOrder;
+            if (EventMaterials.InBand(segmentDrawOrder))
+            {
+                // (its band's material and place; glow is never solid)
+                bool solid = segmentGlow < 0f && EventMaterials.IsOpaque(color);
+                lineRenderer.sharedMaterial = segmentGlow >= 0f
+                    ? EventMaterials.BandGlowLine(segmentGlow, segmentDrawOrder)
+                    : EventMaterials.BandLine(color, segmentDrawOrder);
+                EventMaterials.Band(null, lineRenderer, segmentDrawOrder, solid);
+            }
             segment.GetComponent<Renderer>().enabled = false;
             ChangingColor.Add(segment, segmentColor, segmentStart, segmentEnd);
             if (segmentWidth != null)

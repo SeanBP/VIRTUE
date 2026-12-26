@@ -49,6 +49,7 @@ namespace VirtueCore.Events
             public Func<double, double>[] colorAt;   // per channel, null = color's; null = none change
             public Func<double, double> grows;  // size as a multiple of `size`; null = it doesn't change
             public float glow = 1f;             // g, 0 (crisp) to 1 (soft): Hidden/VIRTUE/EventGlow's profile
+            public float drawOrder = float.NaN; // its draw_order: a batch holds one band's items (EventMaterials.Band)
         }
 
         // Real time between worked-out positions, in seconds.
@@ -151,7 +152,7 @@ namespace VirtueCore.Events
 
         private static Shader shader;
 
-        public GlowBatch(List<Item> list, float scale)
+        public GlowBatch(List<Item> list, float scale, float drawOrder = float.NaN)
         {
             items = list.ToArray();
             this.scale = scale;
@@ -224,6 +225,8 @@ namespace VirtueCore.Events
             renderer = go.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
             renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Particle, 0);
+            // (a draw order band's batch: its band's queue and place; glow is never solid)
+            if (EventMaterials.InBand(drawOrder)) EventMaterials.Band(material, renderer, drawOrder, false, glow: true);
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off;

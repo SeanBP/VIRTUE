@@ -117,7 +117,9 @@ def resolve_field(chain, f, entries, top_index, is_model):
         if f in e:
             return e[f]
     if f == "draw_order" and is_model:
-        return top_index
+        # (one draw order list: a static object without one is at 0, as an
+        # animated one is; explicit_order_v4.py wrote the old places out)
+        return 0
     return NEW_BUILTIN.get(f, MISSING)
 
 
@@ -137,7 +139,7 @@ def record(chain, lib, top_index, is_model):
         if v is not MISSING:
             r[f] = v
     if is_model and "draw_order" not in r:
-        r["draw_order"] = top_index
+        r["draw_order"] = 0
     params = {}
     for e in reversed(entries):
         params.update(e.get("params") or {})

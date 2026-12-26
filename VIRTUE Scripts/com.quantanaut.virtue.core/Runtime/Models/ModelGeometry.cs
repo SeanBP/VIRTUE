@@ -622,8 +622,12 @@ namespace VirtueCore.Models
                     Color = new Color(rgba[0], rgba[1], rgba[2], rgba.Length > 3 ? rgba[3] : 1f),
                     Glow = c.Glows ? c.glow : -1f,
                     Start = float.NegativeInfinity,
-                    End = float.PositiveInfinity
+                    End = float.PositiveInfinity,
+                    HasPrev = c.prev != null && c.prev.Length == 3,
+                    HasNext = c.next != null && c.next.Length == 3
                 };
+                if (specs[i].HasPrev) specs[i].PrevA = new Vector3(-c.prev[0], c.prev[1], c.prev[2]) * scale;
+                if (specs[i].HasNext) specs[i].NextB = new Vector3(-c.next[0], c.next[1], c.next[2]) * scale;
             }
             Mesh mesh = LineMesh(specs);
 
@@ -643,7 +647,7 @@ namespace VirtueCore.Models
             for (int i = 0; i < n; i++)
             {
                 Components c = members[i];
-                if (string.IsNullOrEmpty(c.name)) continue;
+                if (string.IsNullOrEmpty(c.name) || c.no_tag) continue;
                 Vector3 a = specs[i].A, b = specs[i].B;
                 float width = specs[i].Width;
                 var anchor = new GameObject("Line Anchor", typeof(MeshFilter));
@@ -670,6 +674,11 @@ namespace VirtueCore.Models
             public Color Color;
             public float Glow;
             public float Start, End;
+            // A piece of a bent curve: the points before A and after B (when
+            // HasPrev / HasNext), so its ends meet its neighbours' mitred,
+            // without overlapping them or leaving a gap.
+            public Vector3 PrevA, NextB;
+            public bool HasPrev, HasNext;
         }
 
         // A line field's mesh (Hidden/VIRTUE/LineField): a quad per line, its
@@ -682,6 +691,8 @@ namespace VirtueCore.Models
             var info = new Vector4[4 * n];
             var colors = new Color[4 * n];
             var glows = new Vector2[4 * n];   // x: g, 0 to 1, or -1 for a plain line; y: its place
+            var beyond = new Vector4[4 * n];  // the neighbour's point past this end; w 1 if there is one
+            bool anyBeyond = false;
             var triangles = new int[6 * n];
             Bounds bounds = default;
             for (int i = 0; i < n; i++)
@@ -701,6 +712,13 @@ namespace VirtueCore.Models
                 info[v + 3] = new Vector4(width, 0f, s.Start, s.End);
                 var g = new Vector2(s.Glow >= 0f ? Mathf.Clamp01(s.Glow) : -1f, i);   // (y: its place, for PieceStates)
                 for (int k = 0; k < 4; k++) { colors[v + k] = s.Color; glows[v + k] = g; }
+                if (s.HasPrev || s.HasNext)
+                {
+                    anyBeyond = true;
+                    var pa = new Vector4(s.PrevA.x, s.PrevA.y, s.PrevA.z, s.HasPrev ? 1f : 0f);
+                    var nb = new Vector4(s.NextB.x, s.NextB.y, s.NextB.z, s.HasNext ? 1f : 0f);
+                    beyond[v] = pa; beyond[v + 1] = pa; beyond[v + 2] = nb; beyond[v + 3] = nb;
+                }
                 int q = 6 * i;
                 triangles[q] = v; triangles[q + 1] = v + 1; triangles[q + 2] = v + 2;
                 triangles[q + 3] = v; triangles[q + 4] = v + 2; triangles[q + 5] = v + 3;
@@ -713,6 +731,7 @@ namespace VirtueCore.Models
             mesh.SetUVs(1, info);
             mesh.colors = colors;
             mesh.SetUVs(2, glows);
+            if (anyBeyond) mesh.SetUVs(3, beyond);
             mesh.SetTriangles(triangles, 0);
             mesh.bounds = bounds;
             return mesh;
@@ -1133,7 +1152,7 @@ namespace VirtueCore.Models
         private static Dictionary<Components, int> tagSides;
 
         private static int TagSideOf(Components c, int place, int count)
-            => count - (c.index == -1 ? place : DrawPlace(c));
+            => count - (c.index == -1 && !c.draw_order_given ? place : DrawPlace(c));
 
         public static NameTagResult CreateNameTag(GameObject gameObject, string name, float[] rot, int renderQueue, float lineThickness)
         {
@@ -1306,7 +1325,7 @@ namespace VirtueCore.Models
             {
                 tagSide = data != null && tagSides.TryGetValue(data, out int side) ? side : (int?)null;
                 string name = data.name;
-                int index = (data.index == -1) ? detCount : data.index;
+                int index = (data.index == -1 && !data.draw_order_given) ? detCount : data.index;
 
                 float[] position = data.position;
                 float[] eulerAngle = data.euler_angles_deg;
@@ -1352,20 +1371,20 @@ namespace VirtueCore.Models
                         PieceResult field = MakeLineField(lineField, scale, sortedComponents.Count - index, lineThickness);
                         if (collidersOn) SetFieldColliders(field.Piece, true);
                         AppendPiece(result, field, data, lineField);
-                        rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                        rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                         detCount++;
                         continue;
                     }
 
                     PieceResult piece = MakeLine(
-                        name, from, to,
+                        data.no_tag ? null : name, from, to,
                         data.thickness >= 0f ? data.thickness * scale : VirtueCore.Events.EventGeometry.DefaultTrackWidth,
                         rgba,
                         sortedComponents.Count - index,
                         lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("hex"))
@@ -1390,7 +1409,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("t"))
@@ -1426,7 +1445,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("b"))
@@ -1442,7 +1461,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("s") && data.Glows &&
@@ -1452,7 +1471,7 @@ namespace VirtueCore.Models
                     PieceResult piece = MakeGlowField(field, scale, sortedComponents.Count - index, detCount, result.Warnings);
                     // (its mesh holds those with a size, in order: MakeGlowField)
                     AppendPiece(result, piece, data, field.FindAll(c => c.size != null && c.size.Length > 0 && Mathf.Max(c.size) > 0f));
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("s") && data.Glows)
@@ -1460,7 +1479,7 @@ namespace VirtueCore.Models
                     if (!(GlowSize(data, result.Warnings) > 0f)) continue;
                     PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount);
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
                 else if (typeLower.Contains("s"))
@@ -1475,7 +1494,7 @@ namespace VirtueCore.Models
                         scale, lineThickness, collidersOn);
 
                     AppendPiece(result, piece, data);
-                    rawOrder.Add(sortedComponents.Count - (data.index == -1 ? index : DrawPlace(data)));
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;
                 }
             }
@@ -1483,7 +1502,7 @@ namespace VirtueCore.Models
             glowing = -1f;
             tagSide = null;
             tagSides = null;
-            MoveToTransparentBand(result.DetectorParts, rawOrder);
+            MoveToTransparentBand(result.DetectorParts, rawOrder, sortedComponents.Count);
             return result;
         }
 
@@ -1504,7 +1523,7 @@ namespace VirtueCore.Models
         // were clamped into DetectorQueueMin..Max, which merged draw orders
         // past either end (a large model, or values above the part count --
         // e.g. the LHC tour model's 9244 and 9245 both clamped to 1).
-        private static void MoveToTransparentBand(List<GameObject> parts, List<long> rawOrder)
+        private static void MoveToTransparentBand(List<GameObject> parts, List<long> rawOrder, long count)
         {
             var renderers = new List<(Renderer renderer, long raw)>();
             var distinct = new SortedSet<long>();
@@ -1529,14 +1548,13 @@ namespace VirtueCore.Models
             }
             if (distinct.Count == 0) return;
 
-            var rankOf = new Dictionary<long, int>();
-            int rank = 0;
-            foreach (long q in distinct) rankOf[q] = rank++;
-            foreach (var (r, raw) in renderers)
-            {
-                r.sharedMaterial.renderQueue = RenderOrder.DetectorTransparentQueue;
-                r.sortingOrder = RenderOrder.DetectorSortingOrder(rankOf[raw], distinct.Count);
-            }
+            // (on the one draw order list, with the animated objects':
+            // count - raw is the part's draw order, lower drawn later. With
+            // no animated object behind it, a part gets the same place as
+            // ranking these did: -distinct .. -1, DetectorTransparentQueue.)
+            var placed = new List<(Renderer, float)>(renderers.Count);
+            foreach (var (r, raw) in renderers) placed.Add((r, (float)(count - raw)));
+            EventMaterials.Statics(placed);
         }
 
         // members: the objects a field part's mesh holds, in its order (null:
