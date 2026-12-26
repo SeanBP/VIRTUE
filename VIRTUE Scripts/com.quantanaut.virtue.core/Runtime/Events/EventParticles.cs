@@ -361,6 +361,7 @@ namespace VirtueCore.Events
             colorAt = p.colorAt,
             size = p.size * units,
             glow = p.glow,
+            glowAt = FormulaValues.GlowAt(p, item.start, item.end),
             drawOrder = p.draw_order,
             grows = GrowthOf(p),
             color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f }

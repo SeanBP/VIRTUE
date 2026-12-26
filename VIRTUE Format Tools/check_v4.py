@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from convert_v4 import tokens, MATH_FUNCS, MATH_CONSTS  # noqa: E402
 
 KNOWN = MATH_FUNCS | MATH_CONSTS | {"smoothstep", "t", "s", "C", "time"}
-FORMULA_FIELDS = ("position", "size", "rotation", "color", "thickness", "vertices", "profile")
+FORMULA_FIELDS = ("position", "size", "rotation", "color", "thickness", "vertices", "profile", "glow")
 
 
 def names_in(text):

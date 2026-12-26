@@ -350,7 +350,7 @@ namespace VirtueCore.Shared
                 if (OldObjectFields.Contains(key))
                     Reject(obj, where, key);
 
-            ReadGlow(obj, where, type == "particles" || type == "hits" || type == "tracks" || type == "lines");
+            ReadGlow(obj, where, type == "particles" || type == "hits" || type == "tracks" || type == "lines", true);
             ReadFormulaFields(obj, type, where, rad);
             ReadColor(obj, where, true);
             Angles(obj, "angles", "angle_rad", rad, false, where);
@@ -410,14 +410,14 @@ namespace VirtueCore.Shared
         // colour may (besides "color", and the paths).
         public static readonly Dictionary<string, string[]> FormulaFields = new Dictionary<string, string[]>
         {
-            { "hits", new[] { "position", "size" } },
-            { "particles", new[] { "size" } },
+            { "hits", new[] { "position", "size", "glow" } },
+            { "particles", new[] { "size", "glow" } },
             { "blocks", new[] { "position", "size", "rotation" } },
             { "hexahedrons", new[] { "position", "rotation" } },
             { "clusters", new[] { "position", "length", "granularity" } },
             { "jets", new[] { "position", "length", "angles", "R" } },
-            { "tracks", new[] { "width" } },
-            { "lines", new[] { "thickness" } },
+            { "tracks", new[] { "width", "glow" } },
+            { "lines", new[] { "thickness", "glow" } },
         };
 
         // Set while normalizing a file that has a field given as a formula,
@@ -607,18 +607,25 @@ namespace VirtueCore.Shared
         }
 
         // "glow": true (1), false (none) or one number from 0 (crisp) to 1
-        // (soft), fixed for the object (not a formula of t), spheroids and
-        // curves only. Written back as the number the classes read, -1 for
+        // (soft), spheroids and curves only; on an event object also a
+        // formula of t (its value kept within 0 to 1), which ReadFormulaFields
+        // then takes. Written back as the number the classes read, -1 for
         // none (EventObject.glow, Components.glow).
         public const string GlowOnlyMessage = "glow is only for spheroids and curves";
 
-        private static void ReadGlow(Dictionary<string, object> obj, string where, bool allowed)
+        private static void ReadGlow(Dictionary<string, object> obj, string where, bool allowed, bool formula = false)
         {
             if (!obj.TryGetValue("glow", out object g)) return;
             double value;
             if (g is bool b) value = b ? 1.0 : -1.0;
             else if (g is double d && d >= 0.0 && d <= 1.0) value = d;
-            else throw new FormatException(where + ": \"glow\" must be true, false or a number from 0 to 1 (one value, not a formula)");
+            else if (formula && g is string)
+            {
+                if (!allowed) throw new FormatException(where + ": " + GlowOnlyMessage);
+                return;
+            }
+            else throw new FormatException(where + ": \"glow\" must be true, false, a number from 0 to 1" +
+                (formula ? " or a formula of t" : "") + " (one value)");
             if (!allowed) throw new FormatException(where + ": " + GlowOnlyMessage);
             obj["glow"] = value;
         }

@@ -5,12 +5,16 @@
 // too, one still sprite each. (Model glows have their own,
 // Hidden/VIRTUE/ModelGlow.) In Resources so builds include it.
 //
-// Each sprite's position, how fast it changes and its colour are given at two
-// times, and the curve between them is worked out here (the colour blended
-// straight), so they only need working out a few times a second.
+// Each sprite's position, how fast it changes, its colour and its glow are
+// given at two times, and the curve between them is worked out here (the
+// colour and glow blended straight), so they only need working out a few
+// times a second.
 //
-// Each sprite's glow g (0 to 1, the file's "glow"; true is 1) is in
-// TEXCOORD7. Its profile across, at r from the middle (1 at the edge):
+// Each sprite's glow g (0 to 1, the file's "glow"; true is 1; a formula of t
+// worked out at the two times) is in TEXCOORD4 and TEXCOORD7, one for each
+// time; _GlowSet, when 0 or more, is used instead (a still sprite whose glow
+// changes, FormulaValues.GlowChange). Its profile across, at r from the
+// middle (1 at the edge):
 //   f(r) = lerp(1 - smoothstep(1 - w, 1, r), (1 - r*r)^2, g),
 //   w = max(0.3 g, 1.5 fwidth(r)),
 // a crisp disc (an edge about a pixel wide) at g = 0, the soft glow at 1.
@@ -23,6 +27,7 @@ Shader "Hidden/VIRTUE/EventGlow"
         _Now ("Event time", Float) = 0
         _Color ("Tint (model glows fade with its alpha)", Color) = (1, 1, 1, 1)
         _Grow ("Size, as a multiple of the mesh's (a hit whose size changes)", Float) = 1
+        _GlowSet ("Glow over the mesh's, when 0 or more (a hit whose glow changes)", Float) = -1
     }
 
     SubShader
@@ -43,7 +48,7 @@ Shader "Hidden/VIRTUE/EventGlow"
             #pragma target 3.0
             #include "UnityCG.cginc"
 
-            float _Blend, _Length, _Now, _Grow;
+            float _Blend, _Length, _Now, _Grow, _GlowSet;
             float4 _Color;
 
             // Sprites smaller than this many pixels are drawn this size and
@@ -55,13 +60,14 @@ Shader "Hidden/VIRTUE/EventGlow"
             {
                 float4 p0 : POSITION;        // xyz: place at one time
                 float4 v0 : TEXCOORD1;       // its change per unit of time
-                float4 c0 : TEXCOORD5;       // colour then
-                float4 p1 : TEXCOORD2;       // the same at the other time
-                float4 v1 : TEXCOORD3;
+                float4 c0 : TEXCOORD3;       // colour then
+                float2 g0 : TEXCOORD4;       // x: glow g then, 0 to 1
+                float4 p1 : TANGENT;         // the same at the other time
+                float4 v1 : TEXCOORD5;
                 float4 c1 : TEXCOORD6;
+                float2 g1 : TEXCOORD7;
                 float4 info : TEXCOORD0;     // size, start, end, dither offset
-                float2 corner : TEXCOORD4;   // -1 or 1 each way
-                float glow : TEXCOORD7;      // g, 0 to 1
+                float2 corner : TEXCOORD2;   // -1 or 1 each way
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -115,7 +121,10 @@ Shader "Hidden/VIRTUE/EventGlow"
                 view.xy += v.corner * size * 0.5;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
-                o.uv = float4(v.corner, v.info.w, saturate(v.glow));
+                // (blended as the colour is; the same number at both times
+                // stays exactly that, 1 included)
+                float g = _GlowSet >= 0.0 ? _GlowSet : lerp(v.g0.x, v.g1.x, s);
+                o.uv = float4(v.corner, v.info.w, saturate(g));
                 return o;
             }
 

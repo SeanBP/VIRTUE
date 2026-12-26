@@ -79,6 +79,9 @@ namespace VirtueCore.Events
             VanishAt.Add(go, hit.time_end);
             ChangingColor.Add(go, ColorFormula.For(hit, rgba), hit.time_ns, hit.time_end);
             HitShape(go, hit, totScale, true);
+            // (a glow that changes: GlowChange, read as particles' is)
+            GlowChange.Add(go, renderer, GlowChange.SpriteGlow,
+                FormulaValues.GlowAt(hit, hit.time_ns, hit.time_end), hit.time_ns, hit.time_end);
             EventNameTag.Add(go, hit, rgba, hit.time_ns, hit.time_end);
             return go;
         }
@@ -682,6 +685,7 @@ namespace VirtueCore.Events
                 segmentStart = track.path != null ? (float)track.path.Start : track.duration_ns[0];
                 segmentEnd = track.path != null ? (float)track.path.End : track.duration_ns[0] + track.duration_ns[1];
                 segmentWidth = WidthOf(track, "width", track.width, units, scale);
+                segmentGlowAt = FormulaValues.GlowAt(track, segmentStart, segmentEnd);
                 segmentNamed = !string.IsNullOrEmpty(track.name);
                 int firstSegment = eventTracks.Count;
 
@@ -730,6 +734,7 @@ namespace VirtueCore.Events
             segmentDrawOrder = float.NaN;
             segmentColor = null;
             segmentWidth = null;
+            segmentGlowAt = null;
             segmentNamed = false;
             return (eventTracks, eventTrackTimes);
         }
@@ -737,6 +742,7 @@ namespace VirtueCore.Events
         // The track whose segments MakeSegment is making: its glow and its
         // changing colour, over its time.
         private static float segmentGlow = -1f;   // (negative: none)
+        private static Func<double, double> segmentGlowAt;   // a glow that changes (FormulaValues.GlowAt); null: none
         private static float segmentDrawOrder = float.NaN;   // its draw_order (EventMaterials.Band)
         private static ColorFormula segmentColor;
         private static float segmentStart, segmentEnd;
@@ -761,7 +767,8 @@ namespace VirtueCore.Events
             {
                 Lines line = evt.lines[j];
                 if (line == null || line.startPath != null) continue;
-                if (line.colorAt == null && string.IsNullOrEmpty(line.name) && WidthOf(line, "thickness", line.thickness, units, scale) == null)
+                if (line.colorAt == null && string.IsNullOrEmpty(line.name) && !FormulaValues.Has(line, "glow") &&
+                    WidthOf(line, "thickness", line.thickness, units, scale) == null)
                 {
                     float[] c = line.color_rgba;
                     merging.Add(new VirtueCore.Models.ModelGeometry.LineSpec
@@ -801,7 +808,7 @@ namespace VirtueCore.Events
         private static void AddSegment(List<GameObject> objects, List<float> times, Vector3 a, Vector3 b,
             float lineWidth, Color color, int sortingOrder, float showAt)
         {
-            if (merging != null && segmentColor == null && segmentWidth == null && !segmentNamed)
+            if (merging != null && segmentColor == null && segmentWidth == null && segmentGlowAt == null && !segmentNamed)
             {
                 merging.Add(new VirtueCore.Models.ModelGeometry.LineSpec
                 {
@@ -869,6 +876,7 @@ namespace VirtueCore.Events
             segmentStart = line.startPath != null ? (float)line.startPath.Start : line.time_ns;
             segmentEnd = line.startPath != null ? (float)line.startPath.End : line.time_end;
             segmentWidth = WidthOf(line, "thickness", line.thickness, units, scale);
+            segmentGlowAt = FormulaValues.GlowAt(line, segmentStart, segmentEnd);
             try
             {
                 return MakeSegment(Vector3.zero, Vector3.zero,
@@ -882,6 +890,7 @@ namespace VirtueCore.Events
                 segmentDrawOrder = float.NaN;
                 segmentColor = null;
                 segmentWidth = null;
+                segmentGlowAt = null;
             }
         }
 
@@ -911,6 +920,9 @@ namespace VirtueCore.Events
             }
             segment.GetComponent<Renderer>().enabled = false;
             ChangingColor.Add(segment, segmentColor, segmentStart, segmentEnd);
+            // (a glow that changes: GlowLine's _Glow, read as particles' is)
+            if (segmentGlowAt != null && segmentGlow >= 0f)
+                GlowChange.Add(segment, lineRenderer, GlowChange.LineGlow, segmentGlowAt, segmentStart, segmentEnd);
             if (segmentWidth != null)
             {
                 Func<double, float> width = segmentWidth;

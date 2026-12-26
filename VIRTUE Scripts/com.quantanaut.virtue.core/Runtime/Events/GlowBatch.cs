@@ -22,7 +22,8 @@ namespace VirtueCore.Events
     // changes (formulas of t) is worked out at the same times and blended
     // straight between them; the step is shorter, too, when that blend is
     // too far off the formula, and never longer than a sixth of the short
-    // showings of particles whose color or size changes.
+    // showings of particles whose color or size changes. A glow that changes
+    // (a formula of t) is worked out and blended the same way as a colour.
     //
     // Neither the work nor its data may hold a frame up: the work runs on
     // part of the processor's cores, at low priority, and the data for the
@@ -49,6 +50,7 @@ namespace VirtueCore.Events
             public Func<double, double>[] colorAt;   // per channel, null = color's; null = none change
             public Func<double, double> grows;  // size as a multiple of `size`; null = it doesn't change
             public float glow = 1f;             // g, 0 (crisp) to 1 (soft): Hidden/VIRTUE/EventGlow's profile
+            public Func<double, double> glowAt; // g at time t, 0 to 1 (FormulaValues.GlowAt); null = glow's
             public float drawOrder = float.NaN; // its draw_order: a batch holds one band's items (EventMaterials.Band)
         }
 
@@ -70,26 +72,37 @@ namespace VirtueCore.Events
             public ushort r, g, b, a;
         }
 
-        // One corner's data at one time: place, how fast it changes, colour.
+        // One corner's data at one time: place, how fast it changes, colour,
+        // glow (a half, and one unused).
         [StructLayout(LayoutKind.Sequential)]
         private struct Corner
         {
             public Vector4 place, velocity;
             public Half4 color;
+            public ushort glow, unused;
         }
 
-        // Every particle's place and colour at one time.
+        // Every particle's place, colour and glow at one time.
         private sealed class Key
         {
             public double time;
-            public Vector4[] places;
-            public Half4[] colors;
+            public readonly Vector4[] places;
+            public readonly Half4[] colors;
+            public readonly ushort[] glows;
+
+            public Key(int n)
+            {
+                places = new Vector4[n];
+                colors = new Half4[n];
+                glows = new ushort[n];
+            }
 
             public void CopyFrom(Key other)
             {
                 time = other.time;
                 Array.Copy(other.places, places, places.Length);
                 Array.Copy(other.colors, colors, colors.Length);
+                Array.Copy(other.glows, glows, glows.Length);
             }
         }
 
@@ -141,7 +154,7 @@ namespace VirtueCore.Events
             var lengths = new List<double>();
             foreach (Item item in items)
             {
-                if (item.colorAt == null && item.grows == null) continue;
+                if (item.colorAt == null && item.grows == null && item.glowAt == null) continue;
                 double length = item.end - item.start;
                 if (length > 0.0 && length < 1e20) lengths.Add(length);
             }
@@ -164,9 +177,9 @@ namespace VirtueCore.Events
             spanCeiling = SpanCeiling(items);
 
             // (stream 0 never changes; 1 and 2 hold the two times, the same
-            // way: place, its change, colour; stream 0: size, start, end,
-            // dither offset, corner, glow)
-            const int Floats = 7;
+            // way: place, its change, colour, glow; stream 0: size, start,
+            // end, dither offset, corner)
+            const int Floats = 6;
             var still = new float[4 * n * Floats];
             var triangles = new int[6 * n];
             for (int i = 0; i < n; i++)
@@ -181,7 +194,6 @@ namespace VirtueCore.Events
                     still[o + 3] = (i * 37) % 1009;
                     still[o + 4] = k == 1 || k == 2 ? 1f : -1f;
                     still[o + 5] = k >= 2 ? 1f : -1f;
-                    still[o + 6] = Mathf.Clamp01(item.glow);
                 }
                 int v = 4 * i, q = 6 * i;
                 triangles[q] = v; triangles[q + 1] = v + 2; triangles[q + 2] = v + 1;
@@ -190,16 +202,20 @@ namespace VirtueCore.Events
             for (int m = 0; m < meshes.Length; m++)
             {
                 Mesh mesh = meshes[m] = new Mesh { name = "Event Glow", indexFormat = IndexFormat.UInt32 };
+                // (in the attributes' order, as Unity needs; streams 1 and 2
+                // each hold place, change, colour, glow in that order, as
+                // Corner does)
                 mesh.SetVertexBufferParams(4 * n,
                     new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 2),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4, 0),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4, 1),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4, 2),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4, 2),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float32, 2, 0),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float16, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 2, 0),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float16, 4, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float16, 2, 1),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float32, 4, 2),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord7, VertexAttributeFormat.Float32, 1, 0));
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord7, VertexAttributeFormat.Float16, 2, 2));
                 // (not marked dynamic: written a slice at a time, a dynamic
                 // buffer can lose the rest)
                 mesh.SetVertexBufferData(still, 0, 0, still.Length, 0, Quiet);
@@ -235,11 +251,11 @@ namespace VirtueCore.Events
 
             for (int i = 0; i < 4; i++)
             {
-                keys[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
-                jump[i] = new Key { places = new Vector4[n], colors = new Half4[n] };
+                keys[i] = new Key(n);
+                jump[i] = new Key(n);
             }
-            jump[4] = new Key { places = new Vector4[n], colors = new Half4[n] };
-            next = new Key { places = new Vector4[n], colors = new Half4[n] };
+            jump[4] = new Key(n);
+            next = new Key(n);
             ready = new Corner[4 * n];
             shown = new Corner[4 * n];
         }
@@ -860,8 +876,12 @@ namespace VirtueCore.Events
             return (ushort)((exponent << 10) | mantissa);
         }
 
-        // Each item's colour that never changes, ready to copy.
+        // Each item's colour and glow that never change, ready to copy.
         private Half4[] fixedColors;
+        private ushort[] fixedGlows;
+
+        // A glow g, 0 to 1, as a half.
+        private static ushort GlowHalf(double g) => !(g > 0.0) ? HalfZero : g >= 1.0 ? HalfOne : ToHalf((float)g);
 
         private const int Chunk = 512;
 
@@ -915,10 +935,16 @@ namespace VirtueCore.Events
             if (fixedColors == null)
             {
                 fixedColors = new Half4[items.Length];
-                for (int i = 0; i < items.Length; i++) fixedColors[i] = Halves(items[i].color, null, 0.0);
+                fixedGlows = new ushort[items.Length];
+                for (int i = 0; i < items.Length; i++)
+                {
+                    fixedColors[i] = Halves(items[i].color, null, 0.0);
+                    fixedGlows[i] = GlowHalf(items[i].glow);
+                }
             }
             Vector4[] into = key.places;
             Half4[] colors = key.colors;
+            ushort[] glows = key.glows;
             double t = key.time, lo = t - 4.0 * span, hi = t + 4.0 * span;
             InChunks((i, end) =>
             {
@@ -933,6 +959,7 @@ namespace VirtueCore.Events
                     into[i] = PlaceOf(item, t);
                     colors[i] = item.colorAt == null ? fixedColors[i]
                         : Halves(item.color, item.colorAt, Math.Min(Math.Max(t, item.start), item.end));
+                    glows[i] = item.glowAt == null ? fixedGlows[i] : GlowHalf(item.glowAt(t));
                 }
             });
         }
@@ -960,7 +987,7 @@ namespace VirtueCore.Events
             {
                 for (; i < end; i++)
                 {
-                    var corner = new Corner { place = b.places[i], velocity = Velocity(a, b, c, i), color = b.colors[i] };
+                    var corner = new Corner { place = b.places[i], velocity = Velocity(a, b, c, i), color = b.colors[i], glow = b.glows[i] };
                     for (int o = 4 * i, last = o + 4; o < last; o++) into[o] = corner;
                 }
             });
@@ -1030,7 +1057,7 @@ namespace VirtueCore.Events
                     // (the place curves between b and c with a and d either
                     // side; a color is blended straight from b to c)
                     bool curves = item.start <= a.time && item.end >= d.time;
-                    bool blends = item.colorAt != null && item.start <= b.time && item.end >= c.time;
+                    bool blends = (item.colorAt != null || item.glowAt != null) && item.start <= b.time && item.end >= c.time;
                     if (!(item.size > 0f) || !(curves || blends)) continue;
                     shown++;
                     if (i % every != 0) continue;
@@ -1044,7 +1071,8 @@ namespace VirtueCore.Events
                     }
                     if (blends)
                     {
-                        float blend = BlendError(item.colorAt, b.time, middle, c.time);
+                        float blend = Math.Max(item.colorAt != null ? BlendError(item.colorAt, b.time, middle, c.time) : 0f,
+                            item.glowAt != null ? BlendError(new[] { item.glowAt }, b.time, middle, c.time) : 0f);
                         if (!(error >= blend)) error = blend;
                     }
                     into[i] = error;

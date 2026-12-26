@@ -422,16 +422,19 @@ namespace VirtueCore.Models
             }
             var mesh = new Mesh { name = "Glow" };
             mesh.vertices = new Vector3[4];               // all at the middle; the shader spreads them
+            // (the second time's place: none, so a still sprite of its own size)
+            mesh.tangents = new Vector4[4];
             var white = new List<Vector4> { Vector4.one, Vector4.one, Vector4.one, Vector4.one };   // (the colour is the material's, as tours fade it)
+            float g = Mathf.Clamp01(glow);   // (the glow's profile, Hidden/VIRTUE/EventGlow; at both times)
+            var glows = new List<Vector2> { new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f) };
             mesh.SetUVs(0, info);
             mesh.SetUVs(1, zero);
-            mesh.SetUVs(2, zero);
-            mesh.SetUVs(3, zero);
-            mesh.SetUVs(4, new List<Vector2>(corners));
-            mesh.SetUVs(5, white);
+            mesh.SetUVs(2, new List<Vector2>(corners));
+            mesh.SetUVs(3, white);
+            mesh.SetUVs(4, glows);
+            mesh.SetUVs(5, zero);
             mesh.SetUVs(6, white);
-            float g = Mathf.Clamp01(glow);   // (the glow's profile, Hidden/VIRTUE/EventGlow)
-            mesh.SetUVs(7, new List<Vector2> { new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f), new Vector2(g, 0f) });
+            mesh.SetUVs(7, glows);
             mesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * size);
             return mesh;

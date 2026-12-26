@@ -412,16 +412,16 @@ namespace VirtueCore.Shared
                 Leaf leaf = MakeCore(top, where);
                 if (chain.Count == 1)
                     foreach (string k in NotFields) leaf.fields.Remove(k);
-                // "glow": true, false or a number from 0 to 1, fixed (not a
-                // formula of t), spheroids and curves only (FileFormat.ReadGlow
-                // reads it)
+                // "glow": true, false, a number from 0 to 1 or a formula (of t:
+                // an animated object; its value kept within 0 to 1),
+                // spheroids and curves only (FileFormat.ReadGlow reads it)
                 if (leaf.fields.TryGetValue("glow", out object glow))
                 {
                     string type = leaf.type.Trim().ToLowerInvariant();
                     if (type == "hexahedron" || type == "tube")
                         throw new FormatException(where + ": " + FileFormat.GlowOnlyMessage);
-                    if (!(glow is bool) && !(glow is double d && d >= 0.0 && d <= 1.0))
-                        throw new FormatException(where + ": \"glow\" must be true, false or a number from 0 to 1 (one value, not a formula)");
+                    if (!(glow is bool) && !(glow is string) && !(glow is double d && d >= 0.0 && d <= 1.0))
+                        throw new FormatException(where + ": \"glow\" must be true, false, a number from 0 to 1 or a formula (one value)");
                 }
                 return leaf;
             }
@@ -1424,6 +1424,9 @@ namespace VirtueCore.Shared
             // equal values sort by distance, lower values draw later, on top)
             if (!c.ContainsKey("draw_order")) c["draw_order"] = 0.0;
             c["draw_order_given"] = true;   // (so -1 is a draw order, not "none": ModelData)
+            // (a glow formula without t: its number, within 0 to 1)
+            if (c.TryGetValue("glow", out object gf) && gf is string)
+                c["glow"] = Math.Max(0.0, Math.Min(1.0, (double)Point(new List<object> { gf }, cx, leaf.parameters, where)[0]));
             string t = leaf.type.Trim().ToLowerInvariant();
             if (t != "curve")
             {
@@ -2094,6 +2097,7 @@ namespace VirtueCore.Shared
                 col = cx.Array(col, 4, "color", where);
                 if (col is List<object>) o["color"] = Inline(col, cx, ref usesTime);
             }
+            if (o.TryGetValue("glow", out object gl) && gl is string) o["glow"] = Inline(gl, cx, ref usesTime);
             // fields of the new format the loader's kinds don't take (those it does were set above)
             foreach (string k in EventDrop)
             {

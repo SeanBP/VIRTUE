@@ -405,6 +405,8 @@ namespace VirtueCore.Events
             float One(string key, float value) => FormulaValues.At(o, key, value, t);
             float[] Many(string key, float[] values) =>
                 values == null ? null : (float[])FormulaValues.At(o, key, values, t, new float[values.Length]).Clone();
+            // (a glow formula's value is kept within 0 to 1: it always glows)
+            if (FormulaValues.Has(o, "glow")) o.glow = Math.Max(0f, Math.Min(1f, One("glow", 1f)));
             switch (o)
             {
                 case Particle p:

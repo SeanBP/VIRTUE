@@ -33,6 +33,27 @@ namespace VirtueCore.Events
             return into;
         }
 
+        // A glow that changes ("glow": a formula of t): g at time t, kept
+        // within 0 to 1 and, outside the object's time, at its start or end;
+        // null when its glow is a number. Particles' (GlowBatch), hits' and
+        // curves' (GlowChange) all read it this way, so they keep in step.
+        public static Func<double, double> GlowAt(EventObject o, double start, double end)
+        {
+            if (o?.formulas == null || !o.formulas.TryGetValue("glow", out Func<double, double>[] f) ||
+                f.Length == 0 || f[0] == null)
+                return null;
+            Func<double, double> g = f[0];
+            float fallback = o.glow;
+            if (double.IsNaN(start) || start < -1e20) start = double.NegativeInfinity;
+            if (double.IsNaN(end) || end > 1e20) end = double.PositiveInfinity;
+            return t =>
+            {
+                double v = g(Math.Min(Math.Max(t, start), end));
+                if (double.IsNaN(v) || double.IsInfinity(v)) return fallback;
+                return v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v;
+            };
+        }
+
         // (a formula giving no number -- 0/0, log of a negative -- keeps the
         // value at the start rather than throwing the object away)
         private static float Finite(double v, float fallback) =>
@@ -53,6 +74,15 @@ namespace VirtueCore.Events
         public static ChangingShape Add(GameObject go, Action<double> apply, float start, float end)
         {
             if (go == null || apply == null) return null;
+            // (one per object, as EventPlayback finds one: a second change --
+            // a glow as well as a width -- is added to its work)
+            if (go.TryGetComponent(out ChangingShape had))
+            {
+                had.apply += apply;
+                apply(had.start > -1e20f ? had.start : 0f);
+                had.last = float.NaN;
+                return had;
+            }
             var c = go.AddComponent<ChangingShape>();
             c.apply = apply;
             c.start = float.IsNaN(start) ? float.NegativeInfinity : start;
@@ -67,6 +97,34 @@ namespace VirtueCore.Events
             if (at == last) return;
             last = at;
             apply(at);
+        }
+    }
+
+    // A glow that changes on a renderer of its own (a hit's sprite,
+    // Hidden/VIRTUE/EventGlow's _GlowSet; a track or line, GlowLine's _Glow),
+    // kept with whatever else its property block holds; written only when
+    // the value changes.
+    public static class GlowChange
+    {
+        private static MaterialPropertyBlock block;
+        public static readonly int LineGlow = Shader.PropertyToID("_Glow");
+        public static readonly int SpriteGlow = Shader.PropertyToID("_GlowSet");
+
+        // Each frame it shows (ChangingShape), from the event's clock.
+        public static void Add(GameObject go, Renderer r, int property, Func<double, double> glowAt, float start, float end)
+        {
+            if (go == null || r == null || glowAt == null) return;
+            float last = float.NaN;
+            ChangingShape.Add(go, t =>
+            {
+                float g = (float)glowAt(t);
+                if (g == last) return;
+                last = g;
+                block ??= new MaterialPropertyBlock();
+                r.GetPropertyBlock(block);
+                block.SetFloat(property, g);
+                r.SetPropertyBlock(block);
+            }, start, end);
         }
     }
 
