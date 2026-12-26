@@ -191,6 +191,10 @@ def norm_color(c):
 
 
 def same(a, b):
+    # (a flag is never a number: "glow": 0 is the glow shader at its crisp
+    # end, "glow": false no glow; Python's False == 0 would drop the 0)
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
     if isinstance(a, float) or isinstance(b, float):
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
             return a == b or abs(a - b) <= 1e-12 * max(abs(a), abs(b))
