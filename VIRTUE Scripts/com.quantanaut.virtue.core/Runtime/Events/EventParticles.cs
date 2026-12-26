@@ -201,7 +201,13 @@ namespace VirtueCore.Events
                     g.tag?.Hide();
                     continue;
                 }
-                g.tag ??= new NameTagLabel(g.name);
+                if (g.tag == null)
+                {
+                    // (while name tags are off, none is made: each is a
+                    // text and a line, and an event can have thousands)
+                    if (!MakeTags) continue;
+                    g.tag = new NameTagLabel(g.name);
+                }
                 g.tag.Show(VirtueCore.Shared.WorldOrigin.ToRender(world * scale), g.radius * scale,
                     NameTagLabel.AlphaOf(g.colorAt, t, g.peak));
             }
@@ -251,16 +257,7 @@ namespace VirtueCore.Events
                     Hide(m);
                     continue;
                 }
-                if (m.renderer == null)
-                {
-                    if (lineRoot == null) lineRoot = VirtueCore.Shared.WorldOrigin.CreateRoot("Event Moving Lines");
-                    GameObject go = EventGeometry.MakeLine(m.line, units, scale, m.index);
-                    go.transform.SetParent(lineRoot, false);
-                    m.renderer = go.GetComponent<LineRenderer>();
-                    m.renderer.useWorldSpace = false;   // data space, under the root
-                    m.color = go.GetComponent<ChangingColor>();
-                    m.shape = go.GetComponent<ChangingShape>();
-                }
+                if (m.renderer == null) MakeRenderer(m);
                 Vector3 la = new Vector3(-a.x, a.y, a.z) * (units * scale);   // file -> Unity: x mirrored
                 Vector3 lb = new Vector3(-b.x, b.y, b.z) * (units * scale);
                 m.renderer.SetPosition(0, la);
@@ -268,7 +265,7 @@ namespace VirtueCore.Events
                 if (m.color != null) m.color.Apply((float)t);
                 if (m.shape != null) m.shape.Apply((float)t);
                 if (!m.renderer.enabled) m.renderer.enabled = true;
-                if (!string.IsNullOrEmpty(m.line.name))
+                if (!string.IsNullOrEmpty(m.line.name) && (m.tag != null || MakeTags))
                 {
                     if (m.peak < 0f)
                         m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);
@@ -278,6 +275,22 @@ namespace VirtueCore.Events
                 }
             }
         }
+
+        // A moving line's renderer, made hidden (the loading bar makes them
+        // ahead; ShowLines makes any still missing).
+        private void MakeRenderer(MovingLine m)
+        {
+            if (lineRoot == null) lineRoot = VirtueCore.Shared.WorldOrigin.CreateRoot("Event Moving Lines");
+            GameObject go = EventGeometry.MakeLine(m.line, units, scale, m.index);
+            go.transform.SetParent(lineRoot, false);
+            m.renderer = go.GetComponent<LineRenderer>();
+            m.renderer.useWorldSpace = false;   // data space, under the root
+            m.renderer.enabled = false;
+            m.color = go.GetComponent<ChangingColor>();
+            m.shape = go.GetComponent<ChangingShape>();
+        }
+
+        private static bool MakeTags => NameTagLabel.Shown;
 
         private static void Hide(MovingLine m)
         {
@@ -538,6 +551,36 @@ namespace VirtueCore.Events
                         clock.Restart();
                     }
                 }
+            }
+
+            // Its moving lines, and (while name tags are on) its tags, also
+            // made ahead: made when they first show, a busy moment makes
+            // hundreds in one frame.
+            {
+                List<MovingLine> lines = perEventLines[eventIndex];
+                for (int j = 0; j < lines.Count; j++)
+                {
+                    if (lines[j].renderer == null) MakeRenderer(lines[j]);
+                    if (MakeTags && lines[j].tag == null && !string.IsNullOrEmpty(lines[j].line.name))
+                        lines[j].tag = new NameTagLabel(lines[j].line.name);
+                    if (clock.Elapsed.TotalMilliseconds > budgetMs)
+                    {
+                        yield return null;
+                        if (into != perEvent[eventIndex] || lines != perEventLines[eventIndex]) yield break;
+                        clock.Restart();
+                    }
+                }
+                if (MakeTags)
+                    for (int j = 0; j < tagged.Count; j++)
+                    {
+                        tagged[j].tag ??= new NameTagLabel(tagged[j].name);
+                        if (clock.Elapsed.TotalMilliseconds > budgetMs)
+                        {
+                            yield return null;
+                            if (into != perEvent[eventIndex]) yield break;
+                            clock.Restart();
+                        }
+                    }
             }
             progress?.Invoke(1f);
 #if VIRTUE_DEV
