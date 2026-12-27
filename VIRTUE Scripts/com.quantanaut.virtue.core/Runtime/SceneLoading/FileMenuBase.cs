@@ -341,7 +341,7 @@ namespace VirtueCore.SceneLoading
         private T From<T>(int i, System.Func<FileBrowser.Source, int, T> ask) =>
             i >= 0 && i < entries.Count ? ask(entries[i].list.source(), entries[i].index) : default;
 
-        // "Particle Physics/BNL/EIC/ePIC Events"
+        // "Particle Physics/BNL/EIC/ePIC"
         private string Path(int i)
         {
             if (i < 0 || i >= entries.Count) return "";

@@ -7,7 +7,7 @@ using TMPro;
 using VirtueCore.Tours;
 using VirtueCore.Shared;
 
-public class TourMaker : MonoBehaviour
+public class TourMaker : MonoBehaviour, ITourStage
 {
     [Header("UI Elements")]
     public TMP_Dropdown tourDropdown;
@@ -313,6 +313,8 @@ public class TourMaker : MonoBehaviour
         }
 
         SetAutoplay(false);
+        eventLoader.ReleaseSceneClock();
+        runner = null;
 
         TourActive = false;
         currentTour = null;
@@ -454,34 +456,32 @@ public class TourMaker : MonoBehaviour
 
         activeTourLoadCoroutine = null;
 
-        // The first scene appears in place -- there's nothing meaningful to
-        // fly from yet.
-        ShowScene(currentSceneIndex, teleport: true);
+        OpenTour();
     }
 
-    // The scene change in progress (camera moving, event waiting for it).
-    // A new Next/Previous/Restart/Replay replaces it, redirecting the camera
-    // from wherever it has got to.
+    // The tour as it plays (VirtueCore.Tours.TourRunner): stops and the
+    // transitions between them; this is its stage (camera, fades, event,
+    // text). Each command replaces the one running.
+    private TourRunner runner;
     private Coroutine sceneTransitionCoroutine;
 
-    private void ShowScene(int sceneIndex, bool teleport = false)
+    private void Run(IEnumerator play)
     {
-        if (currentTour == null || sceneIndex < 0 || sceneIndex >= currentTour.scenes.Count)
+        if (sceneTransitionCoroutine != null) StopCoroutine(sceneTransitionCoroutine);
+        sceneTransitionCoroutine = StartCoroutine(play);
+    }
+
+    // The first stop, in place: there's nothing meaningful to fly from yet.
+    private void OpenTour()
+    {
+        try { runner = new TourRunner(this, currentTour, VirtueCore.SceneLoading.ComponentMakerBase.DefaultFadeSeconds); }
+        catch (System.Exception e)
+        {
+            ShowError("Error reading tour file: " + e.Message);
+            runner = null;
             return;
-
-        TourScene scene = currentTour.scenes[sceneIndex];
-
-        // Autoplay's countdown restarts when the camera arrives at this scene.
-        StopAutoplayTimer();
-        sceneArrived = false;
-
-        // Model fade and text change straight away.
-        componentMaker?.ActivateComponents(scene.model_settings);
-        ShowSceneText(scene.text);
-
-        if (sceneTransitionCoroutine != null)
-            StopCoroutine(sceneTransitionCoroutine);
-        sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+        }
+        Run(runner.Open());
     }
 
     // Fills in the scene's title and body. A scene with neither has its text
@@ -510,62 +510,65 @@ public class TourMaker : MonoBehaviour
         if (TourActive) tourText.SetActive(sceneHasText && !hidden);
     }
 
-    // Moves (or teleports) the camera to the scene, then starts its event:
-    // the previous scene's event is cleared as the camera leaves, and the new
-    // one only plays once the camera is in position.
-    private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
-    {
-        // Camera position and focus
-        // Right-handed file coordinates, like model and event files (pre-3.3.0
-        // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
-        Vector3 playerPos = scene.camera_settings.WorldPosition(currentTour?.header);
-        Vector3 focusPos = scene.camera_settings.WorldFocus(currentTour?.header);
+    // ---- ITourStage
 
+    void ITourStage.PlaceCamera(Vector3 worldPosition, Vector3 worldFocus)
+    {
         // Floating origin: a scene far from (0, 0, 0) (the LHC tour's
         // miniature and CMS, ~8 km out) would jitter as the camera moves, as
-        // floats there only resolve ~1 mm. Move the origin next to it first
-        // (the camera rig moves along, so nothing jumps), then fly there in
-        // render space. See WorldOrigin.
-        WorldOrigin.RecenterNear(focusPos);
-        playerPos = WorldOrigin.ToRender(playerPos);
-        focusPos = WorldOrigin.ToRender(focusPos);
+        // floats there only resolve ~1 mm. The origin moves next to it first
+        // (the camera rig moves along, so nothing jumps). See WorldOrigin.
+        WorldOrigin.RecenterNear(worldFocus);
+        Vector3 p = WorldOrigin.ToRender(worldPosition), f = WorldOrigin.ToRender(worldFocus);
+        playerController?.TeleportPlayerTo(p);
+        cameraController?.SnapTargetTo(f, p);
+    }
 
-        eventLoader?.ClearTourEvent();
-
+    float ITourStage.BeginMove(Vector3 worldPosition, Vector3 worldFocus)
+    {
+        WorldOrigin.RecenterNear(worldFocus);
+        Vector3 p = WorldOrigin.ToRender(worldPosition), f = WorldOrigin.ToRender(worldFocus);
         // Every move is made in perspective; an orthographic scene switches
-        // over once the camera has arrived.
+        // over once the camera has arrived. One duration for both, so the
+        // camera arrives and finishes turning at the same moment.
         cameraController?.SetTourProjection(false, 0f);
+        float duration = TransitionDuration(p, f);
+        playerController?.MovePlayerTo(p, duration);
+        cameraController?.MoveTargetTo(f, duration, p);
+        return duration;
+    }
 
-        if (teleport)
-        {
-            playerController?.TeleportPlayerTo(playerPos);
-            cameraController?.SnapTargetTo(focusPos, playerPos);
-        }
-        else
-        {
-            // One duration for both, so the camera arrives and finishes
-            // turning at the same moment.
-            float duration = TransitionDuration(playerPos, focusPos);
-            playerController?.MovePlayerTo(playerPos, duration);
-            cameraController?.MoveTargetTo(focusPos, duration, playerPos);
+    bool ITourStage.Moving =>
+        (playerController != null && playerController.isMoving) || (cameraController != null && cameraController.isMoving);
 
-            yield return null;
-            yield return new WaitUntil(() =>
-                (playerController == null || !playerController.isMoving) &&
-                (cameraController == null || !cameraController.isMoving));
-        }
-
+    void ITourStage.Arrived(int stop, TourScene scene, Vector3 worldPosition, Vector3 worldFocus)
+    {
+        currentSceneIndex = stop;
         if (scene.camera_settings.IsOrthographic)
-            cameraController?.SetTourProjection(true, scene.camera_settings.OrthographicSize(playerPos, focusPos));
-
-        sceneTransitionCoroutine = null;
-        eventLoader?.AnimateEvent(scene.event_settings);
-
+        {
+            Vector3 p = WorldOrigin.ToRender(worldPosition), f = WorldOrigin.ToRender(worldFocus);
+            cameraController?.SetTourProjection(true, scene.camera_settings.OrthographicSize(p, f));
+        }
         // The event (if any) plays alongside the autoplay countdown.
         sceneArrived = true;
         ArrivalStamp++;
         if (autoplay) StartAutoplayTimer();
     }
+
+    void ITourStage.Leaving()
+    {
+        // Autoplay's countdown restarts when the camera arrives at a stop.
+        StopAutoplayTimer();
+        sceneArrived = false;
+        cameraController?.SetTourProjection(false, 0f);
+    }
+
+    void ITourStage.Fade(ModelSettings objects, float seconds) => componentMaker?.ActivateComponents(objects, seconds);
+    void ITourStage.ClearEvent() => eventLoader?.ClearTourEvent();
+    void ITourStage.StartEvent(EventSettings settings, bool clocked) => eventLoader?.AnimateEvent(settings, clocked);
+    void ITourStage.SetEventClock(float seconds) => eventLoader?.SetSceneClock(seconds);
+    void ITourStage.ShowText(TourText text) => ShowSceneText(text);
+    void ITourStage.ShowColorBar(TourColorBar bar) => eventLoader?.SetTourColorBar(bar);
 
     // How long the move to a scene's camera position/focus should take:
     // based on how far the camera and its focus travel and how far the view
@@ -588,53 +591,47 @@ public class TourMaker : MonoBehaviour
         return TourMotion.Duration(travel, turn, minMoveSeconds, maxMoveSeconds, moveDistanceScale);
     }
 
-    // These work mid-transition too: each one retargets the scene change in
-    // progress, so pressing Next twice skips straight to the scene after
-    // next, with the camera turning toward it from wherever it is.
+    // These work mid-move too (TourRunner): Next twice goes straight on to
+    // the stop after next; Back mid-move plays back to the stop just left.
+    // Next at the last stop goes round to the first, Back at the first to the
+    // last.
     public void ReplayScene()
     {
-        if (currentTour == null) return;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        runner.Replay();
     }
 
     public void RestartTour()
     {
-        if (currentTour == null) return;
-        currentSceneIndex = 0;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Restart());
     }
 
     public void NextScene()
     {
-        if (currentTour == null) return;
-        if (currentSceneIndex >= currentTour.scenes.Count - 1) return;
-
-        currentSceneIndex++;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Next());
     }
 
     public void PreviousScene()
     {
-        if (currentTour == null) return;
-        if (currentSceneIndex <= 0) return;
-
-        currentSceneIndex--;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Back());
     }
-
     // Wired to the Autoplay button (made in BuildAutoplayButton).
     public void ToggleAutoplay() => SetAutoplay(!autoplay);
 
-    // On: the tour moves to the next scene by itself AutoplaySeconds after
-    // the camera arrives, going from the last scene back to the first. Any
-    // scene change (Next, Previous, Restart, Replay) restarts the countdown
-    // from the scene it goes to. Off: stops, leaving the tour where it is.
+    // On: the tour moves on from a stop by itself AutoplaySeconds after the
+    // camera arrives, going from the last stop round to the first (a
+    // transition always plays to its end). Any change of stop (Next, Back,
+    // Restart, Replay) restarts the countdown from the stop it goes to. Off:
+    // no stop moves on by itself.
     public void SetAutoplay(bool on)
     {
         autoplay = on;
         StopAutoplayTimer();
-        // Already at a scene: count from now. Mid-move: the countdown
-        // starts when the camera arrives (SceneTransitionCoroutine).
+        // Already at a stop: count from now. Mid-move: the countdown
+        // starts when the camera arrives (ITourStage.Arrived).
         if (on && currentTour != null && sceneArrived)
             StartAutoplayTimer();
         UpdateAutoplayButton();
@@ -665,8 +662,7 @@ public class TourMaker : MonoBehaviour
         autoplayTimer = null;
         if (!autoplay || currentTour == null || currentTour.scenes.Count == 0) yield break;
 
-        currentSceneIndex = (currentSceneIndex + 1) % currentTour.scenes.Count;
-        ShowScene(currentSceneIndex);
+        NextScene();
     }
 
     // Rearranges the tour menu without changing its size: Previous and Next

@@ -7,7 +7,7 @@ using TMPro;
 using VirtueCore.Tours;
 using VirtueCore.Shared;
 
-public class TourMaker : MonoBehaviour
+public class TourMaker : MonoBehaviour, ITourStage
 {
     [Header("UI Elements")]
     public TMP_Dropdown tourDropdown;
@@ -321,30 +321,32 @@ public class TourMaker : MonoBehaviour
 
         activeTourLoadCoroutine = null;
 
-        // The first scene appears in place -- there's nothing meaningful to
-        // travel from yet.
-        ShowScene(currentSceneIndex, teleport: true);
+        OpenTour();
     }
 
-    // The scene change in progress (user moving, event waiting for them).
-    // A new Next/Previous/Restart/Replay replaces it, redirecting the move
-    // from wherever it has got to.
+    // The tour as it plays (VirtueCore.Tours.TourRunner): stops and the
+    // transitions between them; this is its stage (the user's place, fades,
+    // event, text). Each command replaces the one running.
+    private TourRunner runner;
     private Coroutine sceneTransitionCoroutine;
 
-    private void ShowScene(int sceneIndex, bool teleport = false)
+    private void Run(IEnumerator play)
     {
-        if (currentTour == null || sceneIndex < 0 || sceneIndex >= currentTour.scenes.Count)
+        if (sceneTransitionCoroutine != null) StopCoroutine(sceneTransitionCoroutine);
+        sceneTransitionCoroutine = StartCoroutine(play);
+    }
+
+    // The first stop, in place: there's nothing meaningful to travel from yet.
+    private void OpenTour()
+    {
+        try { runner = new TourRunner(this, currentTour, VirtueCore.SceneLoading.ComponentMakerBase.DefaultFadeSeconds); }
+        catch (System.Exception e)
+        {
+            if (errorText != null) errorText.text = "Error reading tour file: " + e.Message;
+            runner = null;
             return;
-
-        TourScene scene = currentTour.scenes[sceneIndex];
-
-        // Model fade and text change straight away.
-        componentMaker?.ActivateComponents(scene.model_settings);
-        ShowSceneText(scene.text);
-
-        if (sceneTransitionCoroutine != null)
-            StopCoroutine(sceneTransitionCoroutine);
-        sceneTransitionCoroutine = StartCoroutine(SceneTransitionCoroutine(scene, teleport));
+        }
+        Run(runner.Open());
     }
 
     // Fills in the scene's title and body. A scene with neither has its text
@@ -364,64 +366,88 @@ public class TourMaker : MonoBehaviour
         if (textPanel != null) textPanel.SetActive(hasText);
     }
 
-    // Moves (or teleports) the user to the scene's camera position, then
-    // starts its event: the previous scene's event is cleared as they leave,
-    // and the new one only plays once they've arrived.
-    private IEnumerator SceneTransitionCoroutine(TourScene scene, bool teleport)
+    // ---- ITourStage
+
+    // A transition puts the user's head on its path every frame (and the
+    // first stop at once): the head offset is measured once as it starts,
+    // and locomotion stays off until the user arrives at a stop.
+    private bool placing;
+
+    void ITourStage.PlaceCamera(Vector3 worldPosition, Vector3 worldFocus)
     {
-        // Right-handed file coordinates, like model and event files (pre-3.3.0
-        // tours: Unity's own) -- see TourHeader.UsesUnityCoordinates.
-        Vector3 headTarget = scene.camera_settings.WorldPosition(currentTour?.header);
-        Vector3 focus = scene.camera_settings.WorldFocus(currentTour?.header);
-
-        eventLoader?.ClearTourEvent();
-
-        if (ResolveRig())
+        if (!ResolveRig()) return;
+        float yaw = placing || rigMoving ? rigState.w : rig.eulerAngles.y;
+        Quaternion yawRotation = Quaternion.Euler(0f, yaw, 0f);
+        if (!placing)
         {
-            BeginRigMove(headTarget, focus, teleport);
-            while (rigMoving)
-                yield return null;
+            placing = true;
+            rigMoving = false;
+            headOffset = Quaternion.Inverse(yawRotation) * (head.position - rig.position);
+            // (the CharacterController off while the rig is placed, or it
+            // snaps the rig back)
+            locomotion?.SetLocomotionEnabled(false);
         }
-
-        sceneTransitionCoroutine = null;
-        eventLoader?.AnimateEvent(scene.event_settings);
+        rigState = new Vector4(worldPosition.x, worldPosition.y, worldPosition.z,
+                               TargetYaw(worldPosition, worldFocus, yawRotation, yaw));
+        rigVelocity = Vector4.zero;
+        rigAcceleration = Vector4.zero;
+        ApplyRigState(rigState);
     }
 
+    float ITourStage.BeginMove(Vector3 worldPosition, Vector3 worldFocus)
+    {
+        if (!ResolveRig()) return 0f;
+        placing = false;
+        return BeginRigMove(worldPosition, worldFocus, false);
+    }
 
-    // These work mid-transition too: each one retargets the scene change in
-    // progress, so pressing Next twice heads straight for the scene after
-    // next, carrying on smoothly from the current motion.
+    bool ITourStage.Moving => rigMoving;
+
+    void ITourStage.Arrived(int stop, TourScene scene, Vector3 worldPosition, Vector3 worldFocus)
+    {
+        currentSceneIndex = stop;
+        if (placing)
+        {
+            placing = false;
+            ResumeLocomotion();
+        }
+    }
+
+    void ITourStage.Leaving() { }
+    void ITourStage.Fade(ModelSettings objects, float seconds) => componentMaker?.ActivateComponents(objects, seconds);
+    void ITourStage.ClearEvent() => eventLoader?.ClearTourEvent();
+    void ITourStage.StartEvent(EventSettings settings, bool clocked) => eventLoader?.AnimateEvent(settings, clocked);
+    void ITourStage.SetEventClock(float seconds) => eventLoader?.SetSceneClock(seconds);
+    void ITourStage.ShowText(TourText text) => ShowSceneText(text);
+    void ITourStage.ShowColorBar(TourColorBar bar) => eventLoader?.SetTourColorBar(bar);
+
+    // These work mid-move too (TourRunner): Next twice heads straight on to
+    // the stop after next; Back mid-move plays back to the stop just left.
+    // Next at the last stop goes round to the first, Back at the first to the
+    // last.
     public void ReplayScene()
     {
-        if (currentTour == null) return;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        runner.Replay();
     }
 
     public void RestartTour()
     {
-        if (currentTour == null) return;
-        currentSceneIndex = 0;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Restart());
     }
 
     public void NextScene()
     {
-        if (currentTour == null) return;
-        if (currentSceneIndex >= currentTour.scenes.Count - 1) return;
-
-        currentSceneIndex++;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Next());
     }
 
     public void PreviousScene()
     {
-        if (currentTour == null) return;
-        if (currentSceneIndex <= 0) return;
-
-        currentSceneIndex--;
-        ShowScene(currentSceneIndex);
+        if (runner == null) return;
+        Run(runner.Back());
     }
-
     // ------------------------------------------------------------------
     // Moving the user between tour scenes
     //
@@ -477,7 +503,8 @@ public class TourMaker : MonoBehaviour
         return rig != null && head != null;
     }
 
-    private void BeginRigMove(Vector3 headTarget, Vector3 focus, bool teleport)
+    // Returns how long the move takes (0: teleported).
+    private float BeginRigMove(Vector3 headTarget, Vector3 focus, bool teleport)
     {
         float yaw = rigMoving ? rigState.w : rig.eulerAngles.y;
         Quaternion yawRotation = Quaternion.Euler(0f, yaw, 0f);
@@ -498,7 +525,7 @@ public class TourMaker : MonoBehaviour
             locomotion?.SetLocomotionEnabled(false);
             ApplyRigState(end);
             ResumeLocomotion();
-            return;
+            return 0f;
         }
 
         float distance = Vector3.Distance(head.position, headTarget);
@@ -516,6 +543,7 @@ public class TourMaker : MonoBehaviour
         rigAcceleration = a0;
         rigMoving = true;
         locomotion?.SetLocomotionEnabled(false);
+        return duration;
     }
 
     // Rig yaw (degrees, unwrapped to the nearest equivalent of currentYaw)
@@ -583,9 +611,10 @@ public class TourMaker : MonoBehaviour
     void OnDisable()
     {
         // Never leave the user stuck without locomotion.
-        if (rigMoving)
+        if (rigMoving || placing)
         {
             rigMoving = false;
+            placing = false;
             ResumeLocomotion();
         }
     }

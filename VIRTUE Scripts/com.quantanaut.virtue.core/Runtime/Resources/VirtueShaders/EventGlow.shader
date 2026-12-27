@@ -18,6 +18,14 @@
 //   f(r) = lerp(1 - smoothstep(1 - w, 1, r), (1 - r*r)^2, g),
 //   w = max(0.3 g, 1.5 fwidth(r)),
 // a crisp disc (an edge about a pixel wide) at g = 0, the soft glow at 1.
+//
+// With VIRTUE_STRETCHED (a batch of stretched or turned glowing spheroids
+// whose shape never changes, GlowBatch.Item.axes), each sprite is instead
+// the ellipse its spheroid has on screen, as Hidden/VIRTUE/ModelGlow draws
+// one: S = M M^T (M's columns its turned half-axes) in NORMAL (xx, yy, zz)
+// and COLOR (xy, xz, yz), its outline the ellipse of V S V^T's top-left
+// 2 x 2 in view space, half-axes under a pixel drawn a pixel wide and
+// dimmer by the ratio.
 Shader "Hidden/VIRTUE/EventGlow"
 {
     Properties
@@ -45,6 +53,7 @@ Shader "Hidden/VIRTUE/EventGlow"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma multi_compile_local __ VIRTUE_STRETCHED
             #pragma target 3.0
             #include "UnityCG.cginc"
 
@@ -68,6 +77,10 @@ Shader "Hidden/VIRTUE/EventGlow"
                 float2 g1 : TEXCOORD7;
                 float4 info : TEXCOORD0;     // size, start, end, dither offset
                 float2 corner : TEXCOORD2;   // -1 or 1 each way
+            #ifdef VIRTUE_STRETCHED
+                float3 sd : NORMAL;          // S: xx, yy, zz
+                float4 so : COLOR;           //    xy, xz, yz
+            #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -99,6 +112,34 @@ Shader "Hidden/VIRTUE/EventGlow"
                 float3 view = UnityObjectToViewPos(p.xyz);
                 float w = mul(UNITY_MATRIX_P, float4(view, 1)).w;   // 1 in an orthographic view
 
+            #ifdef VIRTUE_STRETCHED
+                // S in view space, V S V^T, grown as the size is; the outline
+                // the ellipse of its top-left 2 x 2, by its axes.
+                float grown = (v.p0.w > 0.0 && v.p1.w > 0.0 ? max(p.w, 0.0) : 1.0) * _Grow;
+                float3x3 S = float3x3(v.sd.x, v.so.x, v.so.y,
+                                      v.so.x, v.sd.y, v.so.z,
+                                      v.so.y, v.so.z, v.sd.z) * (grown * grown);
+                float3x3 V = (float3x3)UNITY_MATRIX_MV;
+                float3x3 SV = mul(mul(V, S), transpose(V));
+                float ea = SV[0][0], eb = SV[0][1], ec = SV[1][1];
+                float mid = 0.5 * (ea + ec), spread2 = sqrt(max(0.25 * (ea - ec) * (ea - ec) + eb * eb, 0.0));
+                float r1 = sqrt(max(mid + spread2, 0.0)), r2 = sqrt(max(mid - spread2, 0.0));
+                float2 e1 = abs(eb) > 1e-12 * (ea + ec) ? normalize(float2(eb, mid + spread2 - ea)) : (ea >= ec ? float2(1, 0) : float2(0, 1));
+                float2 e2 = float2(-e1.y, e1.x);
+                // (pixels per unit at its distance; a half-axis under a pixel
+                // is drawn a pixel and dimmer by the ratio)
+                float perUnit = abs(UNITY_MATRIX_P._m11) * 0.5 * _ScreenParams.y / max(w, 1e-5);
+                float q1 = r1 * perUnit, q2 = r2 * perUnit;
+                if (q1 < 1.0) { alpha *= q1; r1 = 1.0 / perUnit; }
+                if (q2 < 1.0) { alpha *= max(q2, 0.0); r2 = 1.0 / perUnit; }
+                alpha *= 1.0 - smoothstep(0.5, 1.0, 2.0 * q1 / _ScreenParams.y);
+                if (_Now < v.info.y || _Now > v.info.z || alpha < 0.0005 || w <= 0 || abs(p.x) > 1e20)
+                {
+                    o.pos = float4(2, 2, 2, 1);   // all four corners off screen: nothing drawn
+                    return o;
+                }
+                view.xy += v.corner.x * r1 * e1 + v.corner.y * r2 * e2;
+            #else
                 // Size on screen, in pixels.
                 float pixels = size * abs(UNITY_MATRIX_P._m11) * 0.5 * _ScreenParams.y / max(w, 1e-5);
                 if (pixels < MIN_PIXELS)
@@ -119,6 +160,7 @@ Shader "Hidden/VIRTUE/EventGlow"
                 }
 
                 view.xy += v.corner * size * 0.5;
+            #endif
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
                 // (blended as the colour is; the same number at both times

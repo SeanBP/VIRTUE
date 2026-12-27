@@ -8,7 +8,7 @@ namespace VirtueCore.Events
     // small groups, so that replacing the file doesn't freeze the app.
     //
     // Unity takes a destroyed object out of its parent's list of children one
-    // at a time, searching the list for it. ePIC Events has 308,000 objects;
+    // at a time, searching the list for it. ePIC has 308,000 objects;
     // under a single parent each took ~0.45 ms to remove, and switching to
     // another file froze the app for 41 seconds. Destroying a whole group of
     // 1000 takes under 2 ms, because nothing is searched for.

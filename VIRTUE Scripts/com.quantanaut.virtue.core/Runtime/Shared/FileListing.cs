@@ -78,7 +78,7 @@ namespace VirtueCore.Shared
         public static string StripExtension(string path)
         {
             if (string.IsNullOrEmpty(path)) return path;
-            string compound = SceneFiles.StripExtension(path);   // ".vscene.json", ".vtour.json"
+            string compound = SceneFiles.StripExtension(path);   // ".vworld.json", ".vtour.json"
             if (compound != null) return compound;
             int slash = path.LastIndexOf('/');
             int dot = path.LastIndexOf('.');

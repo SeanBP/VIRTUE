@@ -52,6 +52,12 @@ namespace VirtueCore.Events
             public float glow = 1f;             // g, 0 (crisp) to 1 (soft): Hidden/VIRTUE/EventGlow's profile
             public Func<double, double> glowAt; // g at time t, 0 to 1 (FormulaValues.GlowAt); null = glow's
             public float drawOrder = float.NaN; // its draw_order: a batch holds one band's items (EventMaterials.Band)
+            public int label;                   // its EventLabels label: a batch holds one label's items
+            // A stretched or turned glow's spheroid as S = M M^T (M's columns
+            // its turned half-axes): xx, yy, zz, xy, xz, yz, Unity space,
+            // metres squared before display scale, times grows squared; null:
+            // round, size across. A batch holds round items or stretched ones.
+            public float[] axes;
         }
 
         // Real time between worked-out positions, in seconds.
@@ -165,6 +171,7 @@ namespace VirtueCore.Events
         }
 
         private static Shader shader;
+        private readonly bool stretched;   // a batch of stretched glows (Item.axes; EventGlow's VIRTUE_STRETCHED)
 
         public GlowBatch(List<Item> list, float scale, float drawOrder = float.NaN)
         {
@@ -179,16 +186,26 @@ namespace VirtueCore.Events
 
             // (stream 0 never changes; 1 and 2 hold the two times, the same
             // way: place, its change, colour, glow; stream 0: size, start,
-            // end, dither offset, corner)
-            const int Floats = 6;
+            // end, dither offset, corner -- and, in a batch of stretched
+            // glows, first S: xx, yy, zz (NORMAL), xy, xz, yz, unused (COLOR))
+            stretched = n > 0 && items[0].axes != null;
+            int Floats = stretched ? 13 : 6, s0 = stretched ? 7 : 0;
             var still = new float[4 * n * Floats];
             var triangles = new int[6 * n];
+            float scale2 = scale * scale;
             for (int i = 0; i < n; i++)
             {
                 Item item = items[i];
                 for (int k = 0; k < 4; k++)
                 {
                     int o = (4 * i + k) * Floats;
+                    if (stretched)
+                    {
+                        float[] s = item.axes;
+                        still[o] = s[0] * scale2; still[o + 1] = s[1] * scale2; still[o + 2] = s[2] * scale2;
+                        still[o + 3] = s[3] * scale2; still[o + 4] = s[4] * scale2; still[o + 5] = s[5] * scale2; still[o + 6] = 0f;
+                        o += s0;
+                    }
                     still[o] = item.size * scale;
                     still[o + 1] = (float)item.start;
                     still[o + 2] = (float)item.end;
@@ -206,6 +223,21 @@ namespace VirtueCore.Events
                 // (in the attributes' order, as Unity needs; streams 1 and 2
                 // each hold place, change, colour, glow in that order, as
                 // Corner does)
+                if (stretched)
+                    mesh.SetVertexBufferParams(4 * n,
+                        new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 4, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 2, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float16, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float16, 2, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float32, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord7, VertexAttributeFormat.Float16, 2, 2));
+                else
                 mesh.SetVertexBufferParams(4 * n,
                     new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
                     new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 2),
@@ -232,6 +264,7 @@ namespace VirtueCore.Events
             else
             {
                 material = new Material(shader) { name = "Event Glow", renderQueue = RenderOrder.EventQueue };
+                if (stretched) material.EnableKeyword("VIRTUE_STRETCHED");
                 EventMaterials.PrepareDepth();
             }
 
@@ -379,11 +412,48 @@ namespace VirtueCore.Events
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds |
             MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers;
 
+        // Played backward (a tour's transition run in reverse), the keys work
+        // on mirrored time u = -t: everything below goes on as forward in u
+        // (keys after keys, the step ahead), and only the places, colours and
+        // glows are worked out at the real time (Fill, Error); speeds come
+        // from keys either side, so they are per unit of u. dir: +1 forward,
+        // -1 backward; turned after two frames running the other way (one
+        // frame back is the loop starting over).
+        private int dir = 1, backFrames, dirFrame = -10;
+        private double lastRaw = double.NaN;
+
+        private void FollowDirection(double raw)
+        {
+            if (Time.frameCount == dirFrame) return;
+            if (Time.frameCount == dirFrame + 1 && !double.IsNaN(lastRaw))
+            {
+                double d = raw - lastRaw;
+                if (d * dir < 0.0) backFrames++;
+                else if (d != 0.0) backFrames = 0;
+                if (backFrames >= 2)
+                {
+                    backFrames = 0;
+                    FinishWork();
+                    FinishJump();
+                    FinishRefresh();
+                    dir = -dir;
+                    started = false;    // (a jump, in the other direction)
+                    jumpKept = false;
+                    moving = false;
+                    lastT = double.NaN;
+                }
+            }
+            else backFrames = 0;
+            dirFrame = Time.frameCount;
+            lastRaw = raw;
+        }
+
         // Shows the particles at event time t.
         public void Show(float eventTime)
         {
             if (material == null || go == null) return;
-            double t = eventTime;
+            FollowDirection(eventTime);
+            double t = dir * (double)eventTime;
             FollowRate(t);
             // (at least a frame or so long, however much the paths bend; but
             // not the long frames of loading, which the smoothed time still
@@ -532,7 +602,8 @@ namespace VirtueCore.Events
                 step = rate * Math.Max(realStep, 1.5 / 60.0);
                 if (step > spanCeiling) step = Math.Max(spanCeiling, rate * 1.5 / 60.0);
                 // (from t itself: the clock starts there and counts up)
-                for (int i = 0; i < JumpKeys; i++) jump[i].time = t + (i - 1) * step;
+                // (on mirrored time if last played backward: see dir)
+                for (int i = 0; i < JumpKeys; i++) jump[i].time = dir * t + (i - 1) * step;
                 jumpKept = false;
                 Task<double> task = Task.Run(() =>
                 {
@@ -567,7 +638,7 @@ namespace VirtueCore.Events
             fillSeconds = seconds / JumpKeys;
             jumpKept = true;
             started = true;
-            jumpFrom = t;
+            jumpFrom = dir * t;
             UseJumpKeys(step);
             renderer.enabled = false;   // (until shown)
         }
@@ -771,7 +842,8 @@ namespace VirtueCore.Events
                 if (refreshing.IsCompleted) FinishRefresh();
                 return;
             }
-            if (double.IsNaN(loopStart) || jumping != null || !(span > 0.0)) return;
+            // (backward, there's no loop to come round to)
+            if (dir < 0 || double.IsNaN(loopStart) || jumping != null || !(span > 0.0)) return;
             double kept = jump[2].time - jump[1].time;
             if (jumpKept && jump[1].time == loopStart && kept > span / 2.0 && kept < span * 2.0) return;
             if (Time.realtimeSinceStartup - lastRefresh < 3.0) return;
@@ -1056,7 +1128,8 @@ namespace VirtueCore.Events
             Vector4[] into = key.places;
             Half4[] colors = key.colors;
             ushort[] glows = key.glows;
-            double t = key.time, lo = t - 4.0 * span, hi = t + 4.0 * span;
+            // (the real time of the key, which is on mirrored time backward)
+            double t = dir * key.time, lo = t - 4.0 * span, hi = t + 4.0 * span;
             InChunks((i, end) =>
             {
                 for (; i < end; i++)
@@ -1150,7 +1223,11 @@ namespace VirtueCore.Events
 
         private double Error(Key a, Key b, Key c, Key d)
         {
-            double middle = 0.5 * (b.time + c.time);
+            // (real times: the keys' are mirrored backward)
+            int sign = dir;
+            double middle = sign * 0.5 * (b.time + c.time);
+            double ra = sign * a.time, rb = sign * b.time, rc = sign * c.time, rd = sign * d.time;
+            double curveLo = Math.Min(ra, rd), curveHi = Math.Max(ra, rd), blendLo = Math.Min(rb, rc), blendHi = Math.Max(rb, rc);
             float length = (float)(c.time - b.time);
             int n = items.Length, every = Math.Max(1, lastShowing / 1500), showing = 0;
             // (on the worker threads, as the keys are: one thread alone took
@@ -1167,8 +1244,8 @@ namespace VirtueCore.Events
                     Item item = items[i];
                     // (the place curves between b and c with a and d either
                     // side; a color is blended straight from b to c)
-                    bool curves = item.start <= a.time && item.end >= d.time;
-                    bool blends = (item.colorAt != null || item.glowAt != null) && item.start <= b.time && item.end >= c.time;
+                    bool curves = item.start <= curveLo && item.end >= curveHi;
+                    bool blends = (item.colorAt != null || item.glowAt != null) && item.start <= blendLo && item.end >= blendHi;
                     if (!(item.size > 0f) || !(curves || blends)) continue;
                     shown++;
                     if (i % every != 0) continue;
@@ -1182,8 +1259,8 @@ namespace VirtueCore.Events
                     }
                     if (blends)
                     {
-                        float blend = Math.Max(item.colorAt != null ? BlendError(item.colorAt, b.time, middle, c.time) : 0f,
-                            item.glowAt != null ? BlendError(new[] { item.glowAt }, b.time, middle, c.time) : 0f);
+                        float blend = Math.Max(item.colorAt != null ? BlendError(item.colorAt, rb, middle, rc) : 0f,
+                            item.glowAt != null ? BlendError(new[] { item.glowAt }, rb, middle, rc) : 0f);
                         if (!(error >= blend)) error = blend;
                     }
                     into[i] = error;

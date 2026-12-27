@@ -9,8 +9,8 @@ namespace VirtueCore.Shared
     // DEV builds only, for checking the scene format against the files it
     // was converted from: with VIRTUE_DEV_V4 set to a converted folder, a
     // model or event file read from StreamingAssets is read from its
-    // converted copy instead (Models/X.json -> "X Model.vscene.json" or
-    // "X.vscene.json", Events/Y.json -> "Y.vscene.json", the subject folders
+    // converted copy instead (Models/X.json -> "X Model.vworld.json" or
+    // "X.vworld.json", Events/Y.json -> "Y.vworld.json", the subject folders
     // as they are), so the same build, lists and saved settings show the
     // old files and the new side by side. Tours are left alone.
     public static class DevSceneFiles
@@ -77,8 +77,8 @@ namespace VirtueCore.Shared
             string full = Path.GetFullPath(Path.Combine(baseDir, f.TrimStart('/')));
             if (!full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
                 throw new FormatException("include \"" + file + "\" points outside its folder tree");
-            if (!full.EndsWith(".vscene.json", StringComparison.OrdinalIgnoreCase))
-                throw new FormatException("include \"" + file + "\": only .vscene.json files can be included here");
+            if (!full.EndsWith(".vworld.json", StringComparison.OrdinalIgnoreCase))
+                throw new FormatException("include \"" + file + "\": only .vworld.json files can be included here");
             if (!File.Exists(full)) throw new FormatException("include \"" + file + "\" not found (looked for " + full + ")");
             // (a link inside the tree that points out of it)
             var info = new FileInfo(full);
@@ -100,7 +100,7 @@ namespace VirtueCore.Shared
                 foreach (string f in Directory.GetFiles(Root, "*.vtour.json", SearchOption.AllDirectories))
                 {
                     if (!(MiniJson.Parse(File.ReadAllText(f)) is Dictionary<string, object> t)) continue;
-                    string key = TourKey(t, "stops");
+                    string key = TourKey(t, "scenes");
                     if (key != null) tours[key] = f;
                 }
             }
@@ -143,9 +143,9 @@ namespace VirtueCore.Shared
             string kind = rel.Substring(0, slash), rest = rel.Substring(slash + 1, rel.Length - slash - 1 - 5);
             string[] tries;
             if (kind.Equals("Models", StringComparison.OrdinalIgnoreCase))
-                tries = new[] { rest + " Model.vscene.json", rest + ".vscene.json" };
+                tries = new[] { rest + " Model.vworld.json", rest + ".vworld.json" };
             else if (kind.Equals("Events", StringComparison.OrdinalIgnoreCase))
-                tries = new[] { rest + ".vscene.json" };
+                tries = new[] { rest + ".vworld.json" };
             else return null;
             foreach (string t in tries)
             {

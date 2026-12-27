@@ -60,9 +60,27 @@ namespace VirtueCore.Tours
         {
             if (v == null || v.Length < 3)
                 return fallback;
+            return ToWorld(v[0], v[1], v[2], header);
+        }
+
+        // A point in the tour's file coordinates as a world position.
+        public static UnityEngine.Vector3 ToWorld(double x, double y, double z, TourHeader header)
+        {
             bool unityCoordinates = header != null && header.UsesUnityCoordinates;
             float s = header != null && header.length_scale > 0f ? header.length_scale : 1f;
-            return new UnityEngine.Vector3((unityCoordinates ? v[0] : -v[0]) * s, v[1] * s, v[2] * s);
+            return new UnityEngine.Vector3((float)(unityCoordinates ? x : -x) * s, (float)y * s, (float)z * s);
+        }
+
+        // The camera in file coordinates (the default view's where missing):
+        // what a transition next to this stop starts from or heads for.
+        public double[] FilePosition(TourHeader header) => ToFile(WorldPosition(header), header);
+        public double[] FileFocus(TourHeader header) => ToFile(WorldFocus(header), header);
+
+        public static double[] ToFile(UnityEngine.Vector3 w, TourHeader header)
+        {
+            bool unityCoordinates = header != null && header.UsesUnityCoordinates;
+            double s = header != null && header.length_scale > 0f ? header.length_scale : 1.0;
+            return new[] { (unityCoordinates ? w.x : -w.x) / s, w.y / s, w.z / s };
         }
 
         // Optional: "orthographic" (or "ortho") shows the scene with an
@@ -98,6 +116,15 @@ namespace VirtueCore.Tours
         // time_after). Whether it replays is the event's own "loop" (event
         // file); a tour's old "loop" here is ignored.
         public float time_after = float.NaN;
+
+        // A 4.0.0 tour's stop: which of the event's moving objects (and its
+        // own static ones) show and are outlined, from the stop's
+        // objects.show / objects.outline (see VirtueCore.Events.EventLabels).
+        // Not filtered: everything shows (older tours, and events played
+        // outside tours).
+        [System.NonSerialized] public bool filtered;
+        [System.NonSerialized] public List<string> show = new List<string>();
+        [System.NonSerialized] public List<string> outline = new List<string>();
     }
 
     [System.Serializable]
@@ -135,6 +162,31 @@ namespace VirtueCore.Tours
         public float autoplay_seconds = DefaultAutoplaySeconds;
 
         public float AutoplaySeconds => autoplay_seconds > 0f ? autoplay_seconds : DefaultAutoplaySeconds;
+
+        // A transition (its camera has a "time", keys or formulas of t): its
+        // camera path, on the scene's own clock (seconds). Null: a stop.
+        [System.NonSerialized] public TourPath path;
+        public bool IsTransition => path != null;
+
+        // When the scene's clock (its camera's, if a transition, and its
+        // collision's) starts: true, once the fade into the scene is over
+        // (a stop: when the camera arrives, as stops always did); false, as
+        // the fade begins.
+        public bool wait = true;
+
+        // The color bar while the scene shows (stops and transitions alike):
+        // hidden in tours unless the scene asks (SceneFormat writes "show").
+        public TourColorBar color_bar = new TourColorBar();
+    }
+
+    // A tour scene's "color_bar": {"show", "scale" ("lin" | "log"; missing:
+    // the event file's), "range" ([min, max] labels; missing: the event's)}.
+    [System.Serializable]
+    public class TourColorBar
+    {
+        public bool show;
+        public string scale = "";
+        public float[] range = new float[0];
     }
 
     [System.Serializable]
@@ -192,6 +244,24 @@ namespace VirtueCore.Tours
                     ReadPartRefs(rawModel, "components", ms.components, ms.component_groups);
                     ReadPartRefs(rawModel, "lines_active", ms.lines_active, ms.line_groups);
                 }
+
+                // (a transition: its camera path, SceneFormat.TransitionPath)
+                if (rawScenes != null && i < rawScenes.Count && rawScenes[i] is Dictionary<string, object> rawPath &&
+                    rawPath.TryGetValue(VirtueCore.Shared.SceneFormat.TransitionPathKey, out object pathValue) &&
+                    pathValue is Dictionary<string, object> pathDict)
+                    scene.path = TourPath.FromJson(pathDict, "scene " + i);
+
+                // (a 4.0.0 tour's stop with an event: its objects lists for the event side)
+                if (scene.event_settings != null && rawScenes != null && i < rawScenes.Count &&
+                    rawScenes[i] is Dictionary<string, object> rawStop &&
+                    rawStop.TryGetValue("event_settings", out object esValue) && esValue is Dictionary<string, object> rawEvent &&
+                    rawEvent.TryGetValue(VirtueCore.Shared.SceneFormat.EventShow, out object showValue))
+                {
+                    EventSettings es = scene.event_settings;
+                    es.filtered = true;
+                    ReadRefs(showValue, es.show);
+                    if (rawEvent.TryGetValue(VirtueCore.Shared.SceneFormat.EventOutline, out object outlineValue)) ReadRefs(outlineValue, es.outline);
+                }
             }
             return tour;
         }
@@ -210,11 +280,15 @@ namespace VirtueCore.Tours
             string text = VirtueCore.Shared.MemoryFiles.ReadAllText(included);
             var files = new Dictionary<string, object> { { "version", "4.0.0" } };
             List<string> names = null;
+            List<HashSet<string>> labels = null;
             string alias;
             List<string> keys = VirtueCore.Shared.SceneFormat.TopLevelKeys(text);
             if (keys.Contains("events"))
             {
-                names = VirtueCore.Shared.SceneFormat.ScanEventNames(text, out alias, out string modelFile);
+                // (what each event's objects go by: stops pick their event by
+                // it; events referenced from its includes read through them)
+                VirtueCore.Shared.SceneFormat.ScanEvents(text, included, VirtueCore.Shared.SceneFiles.ReadInclude,
+                                                         out names, out alias, out string modelFile, out labels);
                 files["event_file"] = included;
                 if (modelFile != null) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
                 else if (keys.Contains("objects"))
@@ -225,13 +299,26 @@ namespace VirtueCore.Tours
                     files["model_file"] = included;
                     alias = first.TryGetValue("as", out object av2) ? av2 as string : null;
                 }
+                else
+                    // No static objects anywhere: still the file is its own
+                    // (empty) model, so opening the tour replaces whatever
+                    // model was loaded before, title included (one scene at
+                    // a time).
+                    files["model_file"] = included;
             }
             else
             {
                 files["model_file"] = included;
                 alias = first.TryGetValue("as", out object av) ? av as string : null;
             }
-            return VirtueCore.Shared.SceneFormat.ToOldTour(root, files, names, alias);
+            return VirtueCore.Shared.SceneFormat.ToOldTour(root, files, names, alias, labels);
+        }
+
+        private static void ReadRefs(object value, List<string> into)
+        {
+            into.Clear();
+            if (value is List<object> list)
+                foreach (object x in list) { if (x is string s && s.Trim().Length > 0) into.Add(s.Trim()); }
         }
 
         private static void ReadPartRefs(Dictionary<string, object> model, string key, List<int> numbers, List<string> groups)

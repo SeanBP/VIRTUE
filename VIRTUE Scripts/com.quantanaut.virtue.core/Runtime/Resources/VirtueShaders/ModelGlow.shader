@@ -16,8 +16,14 @@
 // and shapes its profile as Hidden/VIRTUE/EventGlow's does: a crisp disc
 // at g = 0, the soft glow at 1.
 //
+// An event's stretched or turned glowing spheroid uses it too
+// (EventGeometry.StretchedGlow): one quad of a round S, sized and turned by
+// its object's scale and rotation (S is taken through the whole model-view
+// turn, so they shape the outline), its glow changing through _GlowSet when
+// 0 or more, and _NoCut 1.
+//
 // Cut away on one side of the cutaway plane while it is on, as model parts
-// are (VirtueCore.Models.Cutaway; see ModelDiffuse): a fragment is drawn
+// are (VirtueCore.Models.Cutaway; see ModelDiffuse), unless _NoCut is 1: a fragment is drawn
 // where dot(world position, plane.xyz) + plane.w >= 0, its world position
 // on the quad facing the camera through the glow's middle.
 Shader "Hidden/VIRTUE/ModelGlow"
@@ -28,6 +34,8 @@ Shader "Hidden/VIRTUE/ModelGlow"
         _Spread ("Places times (the explode slider)", Float) = 1
         _PieceState ("Each glow's alpha, from (r) and to (g)", 2D) = "white" {}
         _PieceFade ("From 0 (r) to 1 (g)", Float) = 1
+        _GlowSet ("Glow over the mesh's, when 0 or more (an event glow whose glow changes)", Float) = -1
+        _NoCut ("1: never cut away (an event's glow)", Float) = 0
     }
 
     SubShader
@@ -56,6 +64,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
             sampler2D _PieceState;
             float4 _PieceState_TexelSize;
             float _PieceFade;
+            float _GlowSet, _NoCut;
             float _VirtueCutOn;
             float4 _VirtueCutPlane;
 
@@ -133,7 +142,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
                 view.xy += offset;
                 o.pos = mul(UNITY_MATRIX_P, float4(view, 1));
                 o.color = float4(saturate(color.rgb), alpha);
-                o.uv = float4(v.corner, v.info.w, saturate(v.glow.x));
+                o.uv = float4(v.corner, v.info.w, saturate(_GlowSet >= 0.0 ? _GlowSet : v.glow.x));
                 // (the view's turn is a rotation: its transpose turns back)
                 o.world = mul(unity_ObjectToWorld, float4(v.vertex.xyz * _Spread, 1)).xyz
                         + mul(float3(offset, 0), (float3x3)UNITY_MATRIX_V);
@@ -142,7 +151,7 @@ Shader "Hidden/VIRTUE/ModelGlow"
 
             float4 frag (v2f i) : SV_Target
             {
-                if (_VirtueCutOn > 0.5)
+                if (_VirtueCutOn > 0.5 && _NoCut < 0.5)
                     clip(dot(i.world, _VirtueCutPlane.xyz) + _VirtueCutPlane.w);
                 float r2 = dot(i.uv.xy, i.uv.xy);
                 float f = saturate(1.0 - r2);

@@ -72,7 +72,7 @@ namespace VirtueCore.Shared
             return entries;
         }
 
-        // The path under VirtualRoot ("Particle Physics/x.vscene.json"), or null.
+        // The path under VirtualRoot ("Particle Physics/x.vworld.json"), or null.
         private static string Relative(string path)
         {
             if (archivePath == null || string.IsNullOrEmpty(path)) return null;

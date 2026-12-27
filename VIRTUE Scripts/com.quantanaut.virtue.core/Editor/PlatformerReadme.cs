@@ -17,8 +17,8 @@ Camera brings gravity back.
 
 The level that came with VIRTUE
 -------------------------------
-Platformer/Platformer Model.vscene.json     the level (""Detector Climb"")
-Platformer/Platformer Events.vscene.json    its fireworks
+Platformer/Platformer Model.vworld.json     the level (""Detector Climb"")
+Platformer/Platformer.vworld.json           its fireworks
 
 Change these, or copy one and start your own: any scene file in this data
 folder (or a folder inside it) shows up in Select File the next time it

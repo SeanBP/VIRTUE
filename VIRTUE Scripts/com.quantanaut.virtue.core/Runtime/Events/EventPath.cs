@@ -30,6 +30,47 @@ namespace VirtueCore.Events
         private readonly double[] from;
         private readonly Core core;
         private readonly double ox, oy, oz;         // a collection member's step from the path it shares
+        // (a copy in another event's units: its own time is t / per, its lengths times by: see Scaled)
+        private double per = 1.0, by = 1.0;
+
+        // The same path for an event in other units: times there are this
+        // one's times `per`, lengths there this one's times `by`.
+        public EventPath Scaled(double per, double by)
+        {
+            if (per == 1.0 && by == 1.0) return this;
+            var f = new double[from.Length];
+            for (int i = 0; i < f.Length; i++) f[i] = from[i] * per;
+            if (m == null) return new EventPath(Start * per, End * per, f, core, ox, oy, oz) { per = this.per * per, by = this.by * by };
+            // (placed: the placement's lengths scale too)
+            var m2 = new double[9];
+            for (int i = 0; i < 9; i++) m2[i] = m[i] * by;
+            return new EventPath(Start * per, End * per, f, core, ox, oy, oz)
+                { per = this.per * per, by = this.by, m = m2, mo = new[] { mo[0] * by, mo[1] * by, mo[2] * by } };
+        }
+
+        // (a copy placed by an include: positions there are mo + m * this one's, m a 3 x 3 matrix by rows)
+        private double[] m, mo;
+
+        // The same path placed by an include: its times `per`, each position
+        // off + turn * position (turn: 3 x 3, by rows, scale included).
+        public EventPath Placed(double per, double[] turn, double[] off)
+        {
+            var f = new double[from.Length];
+            for (int i = 0; i < f.Length; i++) f[i] = from[i] * per;
+            double[] m2 = turn, o2 = off;
+            if (m != null)
+            {
+                m2 = new double[9];
+                o2 = new double[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    for (int j = 0; j < 3; j++)
+                        m2[3 * i + j] = turn[3 * i] * m[j] + turn[3 * i + 1] * m[3 + j] + turn[3 * i + 2] * m[6 + j];
+                    o2[i] = off[i] + turn[3 * i] * mo[0] + turn[3 * i + 1] * mo[1] + turn[3 * i + 2] * mo[2];
+                }
+            }
+            return new EventPath(Start * per, End * per, f, core, ox, oy, oz) { per = this.per * per, by = by, m = m2, mo = o2 };
+        }
 
         private EventPath(double start, double end, double[] from, Core core, double ox, double oy, double oz)
         {
@@ -159,8 +200,16 @@ namespace VirtueCore.Events
                 if (t >= from[i]) k = i;
                 else break;
             }
-            core.At(k, t, out double x, out double y, out double z);
+            core.At(k, per == 1.0 ? t : t / per, out double x, out double y, out double z);
             x += ox; y += oy; z += oz;
+            if (by != 1.0) { x *= by; y *= by; z *= by; }
+            if (m != null)
+            {
+                double x2 = mo[0] + m[0] * x + m[1] * y + m[2] * z;
+                double y2 = mo[1] + m[3] * x + m[4] * y + m[5] * z;
+                z = mo[2] + m[6] * x + m[7] * y + m[8] * z;
+                x = x2; y = y2;
+            }
             position = new Vector3((float)x, (float)y, (float)z);
             return IsFinite(x) && IsFinite(y) && IsFinite(z);
         }
@@ -219,14 +268,18 @@ namespace VirtueCore.Events
             Core core = null;
             if (cache != null)
             {
-                if (cache.byPath.TryGetValue(pathValue, out var seen) && Same(seen.constants, constants))
-                    core = seen.core;
-                else if ((key = Key(pieces, constants)) != null)
-                    cache.cores.TryGetValue(key.Value, out core);
-                if (core != null)
+                // (events read at once share the cache: see EventFile.ReadSecondPass)
+                lock (cache)
                 {
-                    core.shared = true;
-                    cache.byPath[pathValue] = (constants, core);
+                    if (cache.byPath.TryGetValue(pathValue, out var seen) && Same(seen.constants, constants))
+                        core = seen.core;
+                    else if ((key = Key(pieces, constants)) != null)
+                        cache.cores.TryGetValue(key.Value, out core);
+                    if (core != null)
+                    {
+                        core.shared = true;
+                        cache.byPath[pathValue] = (constants, core);
+                    }
                 }
             }
 #if VIRTUE_DEV
@@ -259,6 +312,27 @@ namespace VirtueCore.Events
                     throw new FormatException(pieceLabel + ": \"from\" must be later than the previous piece's");
 
                 if (core != null) continue;
+                // (an axis keyed, {"keys": [[t, v], ...]}: its curve, the others'
+                // formulas each on their own; its end values hold outside its keys)
+                if (piece.TryGetValue("x", out object kx) && Keyframes.Is(kx) ||
+                    piece.TryGetValue("y", out object ky) && Keyframes.Is(ky) ||
+                    piece.TryGetValue("z", out object kz) && Keyframes.Is(kz))
+                {
+                    var each = new Func<double, double>[3];
+                    for (int a = 0; a < 3; a++)
+                    {
+                        string axis = Axes[a];
+                        piece.TryGetValue(axis, out object v);
+                        if (Keyframes.Is(v)) { each[a] = Keyframes.FromJson(v, 1, pieceLabel + ", " + axis).Channel(0); continue; }
+                        string text = FormulaText(piece, axis, pieceLabel);
+                        try { each[a] = PathExpression.Compile(text, constants); }
+                        catch (FormatException ex) { throw new FormatException(pieceLabel + ", " + axis + ": " + ex.Message); }
+                    }
+                    fx[i] = each[0];
+                    fy[i] = each[1];
+                    fz[i] = each[2];
+                    continue;
+                }
                 // (TryEvaluate always works out x, y and z in turn at one time)
                 var group = new PathExpression.Group();
                 foreach (string axis in Axes)
@@ -279,10 +353,13 @@ namespace VirtueCore.Events
             {
                 core = new Core(fx, fy, fz);
                 if (key != null)
-                {
-                    cache.cores[key.Value] = core;
-                    cache.byPath[pathValue] = (constants, core);
-                }
+                    lock (cache)
+                    {
+                        // (another event's, compiled meanwhile: theirs kept for later ones)
+                        if (cache.cores.TryGetValue(key.Value, out Core had)) { had.shared = true; core = had; }
+                        else cache.cores[key.Value] = core;
+                        cache.byPath[pathValue] = (constants, core);
+                    }
             }
 #if VIRTUE_DEV
             DevCompileTicks += System.Diagnostics.Stopwatch.GetTimestamp() - devT1;
@@ -347,6 +424,8 @@ namespace VirtueCore.Events
                 { "time", new List<object> { obj["time"], obj["time_end"] } }
             };
             if (obj.TryGetValue("params", out object p)) end["params"] = p;
+            // (a collection member's line: its object's step, for every point)
+            if (obj.TryGetValue(Shared.FileFormat.PathOffset, out object step)) end[Shared.FileFormat.PathOffset] = step;
             return FromJson(end, c, label, cache);
         }
 
@@ -374,19 +453,24 @@ namespace VirtueCore.Events
                 string key = null;
                 if (cache != null)
                 {
-                    if (signature == null)
+                    Func<double, double> known;
+                    lock (cache)
                     {
-                        var b = cache.key.Clear();
-                        foreach (var kv in constants)
-                            b.Append(kv.Key).Append('=').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\u0001');
-                        signature = b.ToString();
+                        if (signature == null)
+                        {
+                            var b = cache.key.Clear();
+                            foreach (var kv in constants)
+                                b.Append(kv.Key).Append('=').Append(kv.Value.ToString("R", CultureInfo.InvariantCulture)).Append('\u0001');
+                            signature = b.ToString();
+                        }
+                        key = signature + text;
+                        cache.channels.TryGetValue(key, out known);
                     }
-                    key = signature + text;
-                    if (cache.channels.TryGetValue(key, out Func<double, double> known)) { channels[k] = known; continue; }
+                    if (known != null) { channels[k] = known; continue; }
                 }
                 try { channels[k] = PathExpression.Compile(text, constants); }
                 catch (FormatException ex) { throw new FormatException(label + ", color " + "rgba"[k] + ": " + ex.Message); }
-                if (key != null) cache.channels[key] = channels[k];
+                if (key != null) lock (cache) cache.channels[key] = channels[k];
             }
             return channels;
         }
@@ -402,6 +486,13 @@ namespace VirtueCore.Events
             Dictionary<string, double> constants = null;
             for (int k = 0; k < list.Count; k++)
             {
+                // (one value keyed, {"keys": [[t, v], ...]}: its end values hold outside its keys)
+                if (Keyframes.Is(list[k]))
+                {
+                    Func<double, double> kf = Keyframes.FromJson(list[k], 1, label + ", " + field + (list.Count > 1 ? " " + k : "")).Channel(0);
+                    made[k] = scale == 1.0 ? kf : t => kf(t) * scale;
+                    continue;
+                }
                 if (!(list[k] is string text)) continue;
                 constants ??= Constants(obj, c, label);
                 Func<double, double> f;
@@ -418,6 +509,20 @@ namespace VirtueCore.Events
                 DevFormulaTicks += System.Diagnostics.Stopwatch.GetTimestamp() - devT0;
 #endif
                 made[k] = scale == 1.0 ? f : t => f(t) * scale;
+            }
+            return made;
+        }
+
+        // A field keyed as a whole ({"keys": [[t, v1, v2, ...], ...]}): one
+        // curve per value, each times scale; its end values hold outside its keys.
+        public static Func<double, double>[] KeyedFormulas(object keyed, string field, double scale, string label)
+        {
+            Keyframes k = Keyframes.FromJson(keyed, 0, label + ", " + field);
+            var made = new Func<double, double>[k.Values];
+            for (int i = 0; i < made.Length; i++)
+            {
+                Func<double, double> f = k.Channel(i);
+                made[i] = scale == 1.0 ? f : t => f(t) * scale;
             }
             return made;
         }

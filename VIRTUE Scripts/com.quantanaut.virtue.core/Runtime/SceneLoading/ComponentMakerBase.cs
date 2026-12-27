@@ -27,7 +27,7 @@ namespace VirtueCore.SceneLoading
         public UnityEngine.UI.Text errorText;
 
         // (the same scene as EventLoader's default: one scene at a time)
-        protected const string DefaultModel = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
+        protected const string DefaultModel = "Particle Physics/BNL/EIC/ePIC.vworld.json";
         // (also read by DevProbe, by name)
         protected string filename = DefaultModel;
         protected string lastFilename = null;
@@ -457,16 +457,22 @@ namespace VirtueCore.SceneLoading
         // Fades to a tour scene's components. A newer call (the user skipping
         // ahead) replaces a fade still in progress; it starts from whatever
         // alphas that fade had reached, so nothing jumps.
-        public void ActivateComponents(ModelSettings modelSettings)
+        public void ActivateComponents(ModelSettings modelSettings) => ActivateComponents(modelSettings, DefaultFadeSeconds);
+
+        // The fade between tour scenes' parts; seconds: a shorter one, for a
+        // move too short for it (each fade at most half the move).
+        public const float DefaultFadeSeconds = 0.5f;
+
+        public void ActivateComponents(ModelSettings modelSettings, float seconds)
         {
             if (activateComponentsCoroutine != null) StopCoroutine(activateComponentsCoroutine);
-            activateComponentsCoroutine = StartCoroutine(ActivateComponentsCoroutine(modelSettings));
+            activateComponentsCoroutine = StartCoroutine(ActivateComponentsCoroutine(modelSettings, seconds));
         }
 
         // Part lookups for ComponentFade, kept for the current model.
         private ComponentFade.Cache componentFadeCache;
 
-        private IEnumerator ActivateComponentsCoroutine(ModelSettings modelSettings)
+        private IEnumerator ActivateComponentsCoroutine(ModelSettings modelSettings, float seconds)
         {
             // Wait until model loading is done
             while (loadingModel)
@@ -541,11 +547,11 @@ namespace VirtueCore.SceneLoading
             if (pieceTargets != null)
                 foreach (var kv in pieceTargets)
                     if (detectorParts[kv.Key] != null)
-                        VirtueCore.Models.PieceStates.For(detectorParts[kv.Key], kv.Value.Length).FadeTo(kv.Value, 0.5f);
+                        VirtueCore.Models.PieceStates.For(detectorParts[kv.Key], kv.Value.Length).FadeTo(kv.Value, seconds);
 
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
-            yield return ComponentFade.Fade(componentFadeCache, meshTargets, lineTargets, 0.5f);
+            yield return ComponentFade.Fade(componentFadeCache, meshTargets, lineTargets, seconds);
         }
 
 
@@ -1005,7 +1011,7 @@ namespace VirtueCore.SceneLoading
             }
             catch (Exception ex)
             {
-                errorText.text = "Error loading scene file: " + ex.Message;
+                errorText.text = "Error loading world file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
 
@@ -1058,7 +1064,7 @@ namespace VirtueCore.SceneLoading
             }
             catch (Exception ex)
             {
-                errorText.text = "Error loading scene file: " + ex.Message;
+                errorText.text = "Error loading world file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
             if (bar != null && !EventsLoading()) bar.Hide();
@@ -1083,11 +1089,10 @@ namespace VirtueCore.SceneLoading
                 string modelTitle = LegacyField.Resolve(componentListWrapper.header.title, componentListWrapper.header.detector);
                 detectorText.text = modelTitle;
 
-                // An unrecognized length_unit leaves scale at whatever the
-                // previously loaded model set it to, rather than resetting
-                // to 1.0 (EventHeaderMath lists the units).
-                if (VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(componentListWrapper.header.length_unit, out double metresPerUnit))
-                    scale = (float)metresPerUnit;
+                // A unit name VIRTUE doesn't know counts as meters (and is
+                // shown as given); EventHeaderMath lists the known ones.
+                VirtueCore.Events.EventHeaderMath.TryLengthUnitToMetres(componentListWrapper.header.length_unit, out double metresPerUnit);
+                scale = (float)metresPerUnit;
 
                 scale *= componentListWrapper.header.scale;
 
@@ -1157,6 +1162,9 @@ namespace VirtueCore.SceneLoading
                 {
                     part.transform.SetParent(jsonRoot.transform, true);
                 }
+                // (the name tags beside them, which follow their parts: ModelNameTag)
+                foreach (GameObject pivot in buildResult.Pivots)
+                    if (pivot != null) pivot.transform.SetParent(jsonRoot.transform, true);
                 // The parts keep their data-space places as local
                 // positions; the root follows the floating origin
                 // (WorldOrigin), at -Offset while a far tour scene shows.

@@ -29,6 +29,12 @@ namespace VirtueCore.Models
             public readonly List<GameObject> lines = new List<GameObject>();
             public readonly List<GameObject> tags = new List<GameObject>();
             public readonly List<GameObject> pivots = new List<GameObject>();
+            // per part: what a tour stop names it by (EventLabels.ShowsPart)
+            public readonly List<string> names = new List<string>();
+            public readonly List<string[]> tagsOf = new List<string[]>();
+            public readonly List<Components> sources = new List<Components>();
+            // per line: the part it outlines (-1: none found)
+            public readonly List<int> lineOwner = new List<int>();
         }
 
         private static EventModel instance;
@@ -45,7 +51,7 @@ namespace VirtueCore.Models
         private static void ResetStatics()
         {
             instance = null; file = null; selected = -1; builtOwn = null;
-            common = own = null; hidden = wire = tagsShown = false; expand = 1f;
+            common = own = null; hidden = wire = tagsShown = noEvent = false; expand = 1f; eventScales = null;
         }
 
         // Whether any part is shown (or hidden by Hide Model).
@@ -79,19 +85,75 @@ namespace VirtueCore.Models
             if (ReferenceEquals(want, builtOwn)) return;
             Drop(ref own);
             builtOwn = want;
-            if (want != null) own = Build((ComponentListWrapper)want, "Event model (event " + index + ")");
+            float s = eventScales != null && index < eventScales.Length && eventScales[index] > 0f ? eventScales[index] : fileScale;
+            if (want != null) own = Build((ComponentListWrapper)want, "Event model (event " + index + ")", s);
         }
+
+        // Each event's own scale (metres per its length unit, times its
+        // scale), for events in units of their own; 0 or missing: the file's.
+        private static float[] eventScales;
+        public static void UseEventScales(float[] perEvent) => eventScales = perEvent;
 
         public static void SetHidden(bool hide)
         {
             hidden = hide;
-            foreach (Built b in Both()) b.root.SetActive(!hide);
+            foreach (Built b in Both()) b.root.SetActive(!hide && !noEvent);
+        }
+
+        // A tour stop with no event: no event objects, these included (they
+        // go with their event); false again at a stop with one, or after the tour.
+        private static bool noEvent;
+        public static void SetNoEvent(bool on)
+        {
+            noEvent = on;
+            foreach (Built b in Both()) b.root.SetActive(!hidden && !noEvent);
         }
 
         public static void SetWire(bool on)
         {
             wire = on;
-            foreach (Built b in Both()) foreach (GameObject l in b.lines) if (l != null) l.SetActive(on);
+            foreach (Built b in Both()) ApplyLines(b);
+        }
+
+        // A tour stop started or ended (EventLabels.SetStop): its
+        // objects.show / objects.outline pick parts by tag and name.
+        public static void StopChanged()
+        {
+            foreach (Built b in Both()) ApplyStop(b);
+        }
+
+        private static void ApplyStop(Built b)
+        {
+            for (int i = 0; i < b.parts.Count; i++)
+                if (b.parts[i] != null) b.parts[i].SetActive(Shows(b, i));
+            ApplyLines(b);
+        }
+
+        private static bool Shows(Built b, int i)
+        {
+            Components s = b.sources[i];
+            return s == null ? EventLabels.ShowsPart(b.names[i], b.tagsOf[i])
+                             : EventLabels.ShowsPart(b.names[i], b.tagsOf[i], s.event_include, s.referenced, s.ref_tags);
+        }
+
+        private static bool Outlines(Built b, int i)
+        {
+            Components s = b.sources[i];
+            return s == null ? EventLabels.OutlinesPart(b.names[i], b.tagsOf[i])
+                             : EventLabels.OutlinesPart(b.names[i], b.tagsOf[i], s.event_include, s.referenced, s.ref_tags);
+        }
+
+        private static void ApplyLines(Built b)
+        {
+            for (int k = 0; k < b.lines.Count; k++)
+            {
+                GameObject l = b.lines[k];
+                if (l == null) continue;
+                int p = b.lineOwner[k];
+                bool shown = p < 0 || Shows(b, p);
+                bool outlined = p >= 0 && Outlines(b, p);
+                l.SetActive(shown && (wire || outlined));
+            }
         }
 
         // The Expand slider's value (1: as built).
@@ -117,7 +179,9 @@ namespace VirtueCore.Models
             }
         }
 
-        private static Built Build(ComponentListWrapper model, string name)
+        private static Built Build(ComponentListWrapper model, string name) => Build(model, name, fileScale);
+
+        private static Built Build(ComponentListWrapper model, string name, float buildScale)
         {
             if (model?.components == null || model.components.Length == 0) return null;
             if (instance == null)
@@ -126,27 +190,43 @@ namespace VirtueCore.Models
                 instance = go.AddComponent<EventModel>();
             }
             var sorted = model.components.OrderBy(c => c.index == -1 && !c.draw_order_given ? int.MaxValue : c.index).ToList();
-            ComponentsBuildResult r = ModelGeometry.BuildComponents(sorted, fileScale, LineThickness, false);
+            ComponentsBuildResult r = ModelGeometry.BuildComponents(sorted, buildScale, LineThickness, false);
             if (r.Warnings.Count > 0) Debug.LogWarning(name + ": " + string.Join("\n", r.Warnings));
             var b = new Built { root = new GameObject(name) };
-            foreach (GameObject part in r.DetectorParts)
+            for (int i = 0; i < r.DetectorParts.Count; i++)
             {
+                GameObject part = r.DetectorParts[i];
                 if (part == null) continue;
                 part.transform.SetParent(b.root.transform, true);
                 foreach (Transform t in part.GetComponentsInChildren<Transform>(true))
                     if (t.CompareTag("Detector")) t.gameObject.tag = "Untagged";
                 b.parts.Add(part);
                 b.places.Add(part.transform.localPosition);
+                Components src = r.Sources != null && i < r.Sources.Count ? r.Sources[i] : null;
+                b.sources.Add(src);
+                b.names.Add(src?.name ?? "");
+                b.tagsOf.Add(src?.tags != null && src.tags.Length > 0 ? src.tags
+                             : !string.IsNullOrEmpty(src?.group) ? new[] { src.group } : null);
             }
             b.lines.AddRange(r.LineObjects);
+            foreach (GameObject l in b.lines)
+            {
+                int owner = -1;
+                if (l != null)
+                    for (int i = 0; i < b.parts.Count && owner < 0; i++)
+                        if (b.parts[i] != null && l.transform.IsChildOf(b.parts[i].transform)) owner = i;
+                b.lineOwner.Add(owner);
+            }
             b.tags.AddRange(r.NameTagObjects);
             b.pivots.AddRange(r.Pivots);
+            // (the name tags beside the parts, which follow them: ModelNameTag)
+            foreach (GameObject p in r.Pivots) if (p != null) p.transform.SetParent(b.root.transform, true);
             WorldOrigin.Register(b.root.transform, Vector3.zero);
-            foreach (GameObject l in b.lines) if (l != null) l.SetActive(wire);
+            ApplyStop(b);
             tagsShown = NameTagLabel.Visible;
             foreach (GameObject t in b.tags) if (t != null) t.SetActive(tagsShown);
             if (expand != 1f) Place(b);
-            b.root.SetActive(!hidden);
+            b.root.SetActive(!hidden && !noEvent);
             return b;
         }
 

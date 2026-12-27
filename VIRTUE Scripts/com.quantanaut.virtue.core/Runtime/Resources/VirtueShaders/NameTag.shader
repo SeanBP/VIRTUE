@@ -1,11 +1,14 @@
 // Name tags' text (a TextMesh's font atlas, its colour per vertex), drawn
 // over everything: a tag on a part deep inside a molecule, or behind a cloud
-// of glowing gas, still reads. See VirtueCore.Events.NameTagLabel.
+// of glowing gas, still reads. See VirtueCore.Events.NameTagLabel. Also
+// their bubbles and lines (no texture: the vertex colour alone).
 Shader "Hidden/VIRTUE/NameTag"
 {
     Properties
     {
         _MainTex ("Font Texture", 2D) = "white" {}
+        // (Always, over everything; a model tag's bubble: LessEqual, as its text)
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 8
     }
     SubShader
     {
@@ -13,7 +16,7 @@ Shader "Hidden/VIRTUE/NameTag"
 
         Pass
         {
-            ZTest Always
+            ZTest [_ZTest]
             ZWrite Off
             Cull Off
             Lighting Off

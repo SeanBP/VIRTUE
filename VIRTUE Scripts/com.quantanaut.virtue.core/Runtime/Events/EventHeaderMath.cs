@@ -37,7 +37,8 @@ namespace VirtueCore.Events
         // unit below, whose case doesn't ("Mpc" or "mpc"). Large units are
         // for scenes far bigger than a detector (a solar system in au, say);
         // give the file a small header scale too, so it's shown at a size
-        // that can be explored. Returns false (and 1) for an unknown unit.
+        // that can be explored. Returns false for a name VIRTUE doesn't know,
+        // which counts as meters (1; shown as given).
         public static bool TryLengthUnitToMetres(string unit, out double metres)
         {
             string u = (unit ?? "").Trim();
@@ -129,8 +130,9 @@ namespace VirtueCore.Events
         // only the speed of light needs converting (see SpeedOfLightMPerUnit).
 
         // Nanoseconds per time unit: the second with any SI prefix ("ys",
-        // "ms", "ks"; case matters) or a named unit below. Returns false (and
-        // 1) for an unknown unit.
+        // "ms", "ks"; case matters) or a named unit below; none: ns. Returns
+        // false for a name VIRTUE doesn't know, which counts as seconds (and
+        // is shown as given: TimeUnitLabel).
         public static bool TryTimeUnitToNs(string unit, out double nsPerUnit)
         {
             string u = (unit ?? "").Trim();
@@ -150,7 +152,7 @@ namespace VirtueCore.Events
                 case "kyr": nsPerUnit = 365.25 * 86400e12; return true;
                 case "Myr": nsPerUnit = 365.25 * 86400e15; return true;
                 case "Gyr": nsPerUnit = 365.25 * 86400e18; return true;
-                default: nsPerUnit = 1.0; return false;
+                default: nsPerUnit = 1e9; return false;
             }
         }
 
@@ -160,12 +162,12 @@ namespace VirtueCore.Events
             return nsPerUnit;
         }
 
-        // The unit as shown in the UI: "ns" for a missing or unknown one,
-        // "µs" for us.
+        // The unit as shown in the UI: as given (one VIRTUE doesn't know
+        // too), "ns" for none, "µs" for us.
         public static string TimeUnitLabel(string unit)
         {
             string u = (unit ?? "").Trim();
-            if (u.Length == 0 || !TryTimeUnitToNs(u, out _)) return "ns";
+            if (u.Length == 0) return "ns";
             return u == "us" || u == "μs" ? "µs" : u;
         }
 

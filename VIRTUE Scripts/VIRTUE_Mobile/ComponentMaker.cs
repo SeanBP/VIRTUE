@@ -18,7 +18,7 @@ using VirtueCore.Shared;
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
     [Tooltip("Event file loaded with the scene's own 3D models (the ePIC menagerie).")]
-    [SerializeField] private string sceneModelEventFile = "BNL/EIC/ePIC Events.json";
+    [SerializeField] private string sceneModelEventFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
 
     // The browser's folder path for each list entry (the File menu shows the
     // files by it).
@@ -67,7 +67,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 
         if (files.Count == 0)
         {
-            errorText.text = "No scene files found.";
+            errorText.text = "No world files found.";
             return;
         }
 
@@ -293,7 +293,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
             try { BuildJsonModel(File.ReadAllText(path), path, chaseCompanion: true); }
             catch (Exception ex)
             {
-                errorText.text = "Error loading scene file: " + ex.Message;
+                errorText.text = "Error loading world file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
             loadingModel = false;

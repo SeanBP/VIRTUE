@@ -144,6 +144,8 @@ namespace VirtueCore.Shared
             sb.Append("{\"path\":").Append(Q(PathOf(r.transform)));
             sb.Append(",\"kind\":").Append(Q(r is LineRenderer ? "line" : r is MeshRenderer ? "mesh" : r.GetType().Name));
             sb.Append(",\"shown\":").Append(shown ? "true" : "false");
+            if (!shown)
+                sb.Append(",\"why\":").Append(Q((r.enabled ? "" : "disabled ") + (r.gameObject.activeInHierarchy ? "" : "inactive ") + (r.forceRenderingOff ? "forced off" : "")));
             sb.Append(",\"order\":").Append(r.sortingOrder.ToString(CultureInfo.InvariantCulture));
             // (a collider on the same object: enabled, and its mesh's triangles)
             MeshCollider mc = r.GetComponent<MeshCollider>();

@@ -11,8 +11,8 @@ using VirtueCore.Shared;
 // switch as a plain toggle (PlayerGravityOn stays null).
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
-    [Tooltip("Scene file whose animated objects play with the scene's own 3D models (the ePIC menagerie).")]
-    [SerializeField] private string sceneModelEventFile = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
+    [Tooltip("World file whose animated objects play with the scene's own 3D models (the ePIC menagerie).")]
+    [SerializeField] private string sceneModelEventFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
 
     // VR's menus call their title "MenuTitle". The scene's own models (the
     // ePIC menageries, children of "Models") show in the Files browser

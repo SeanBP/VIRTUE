@@ -471,6 +471,17 @@ namespace VirtueCore.Models
             return new PieceResult { Piece = glow, Lines = new List<GameObject>(), NameTag = null };
         }
 
+        // One glow's quad (Hidden/VIRTUE/ModelGlow) of a round spheroid 1
+        // across at the middle, white, of glow g: its object's scale and
+        // rotation stretch and turn it (an event's glowing spheroid,
+        // EventGeometry.StretchedGlow).
+        public static Mesh UnitGlow(int number, float glow) =>
+            GlowMesh(new List<Components> { new Components
+            {
+                position = new float[] { 0f, 0f, 0f }, size = new float[] { 1f, 1f, 1f },
+                euler_angles_deg = new float[] { 0f, 0f, 0f }, glow = glow
+            } }, 1f, Vector3.zero, number, false);
+
         private static Material GlowMaterial(Color color, int renderQueue, string name)
         {
             Shader shader = Resources.Load<Shader>("VirtueShaders/ModelGlow");
@@ -659,7 +670,8 @@ namespace VirtueCore.Models
                 anchor.transform.localRotation = Quaternion.LookRotation(b - a);
                 anchor.GetComponent<MeshFilter>().mesh = RodMesh(0.5f * (b - a).magnitude, 0.5f * width);
                 anchor.AddComponent<FieldAnchor>().home = anchor.transform.localPosition;
-                if (tagSides != null && tagSides.TryGetValue(c, out int side)) tagSide = side;   // (each member's own)
+                tagOffset = c.name_position;   // (each member's own, from its middle)
+                tagOrigin = null;
                 (tags ??= new List<NameTagResult>()).Add(CreateNameTag(anchor, c.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness));
             }
             return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null, MoreTags = tags };
@@ -816,19 +828,8 @@ namespace VirtueCore.Models
 
         public static PieceResult MakeSpheroid(string name, float[] position, float[] size, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn)
         {
-            float[] clear = { 0, 0, 0, 0 };
-
-            // --- build hidden supporting block ---
-            PieceResult hiddenBlockResult = MakeBlock(name, position, size, eulerAngle, clear, renderQueue, false, scale, lineThickness, collidersOn);
-            GameObject hiddenBlock = hiddenBlockResult.Piece;
-
-            // --- build visible spheroid ---
             GameObject spheroid = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             spheroid.tag = "Detector";
-
-            // parent the hidden block under the sphere
-            hiddenBlock.transform.parent = spheroid.transform;
-            hiddenBlock.SetActive(false);
 
             // material
             Material material = new Material(PartShader());
@@ -851,9 +852,10 @@ namespace VirtueCore.Models
             meshCollider.enabled = collidersOn;
             UnityEngine.Object.Destroy(spheroid.GetComponent<SphereCollider>());
 
-            // *** only the spheroid is the tour-visible "component" (the hidden
-            // block is parented under it but never added to DetectorParts) ***
-            return new PieceResult { Piece = spheroid, Lines = lineObjects, NameTag = hiddenBlockResult.NameTag };
+            // (its tag's line meets the spheroid's own surface)
+            NameTagResult? nameTag = null;
+            if (Tagged(name)) nameTag = CreateNameTag(spheroid, name, eulerAngle, renderQueue, lineThickness);
+            return new PieceResult { Piece = spheroid, Lines = lineObjects, NameTag = nameTag };
         }
 
         public static GameObject CreateCircle(GameObject parent, Vector3 axis, float lineThickness)
@@ -880,6 +882,49 @@ namespace VirtueCore.Models
 
             lineObj.SetActive(false);
             return lineObj;
+        }
+
+        // A tube of any profile and arc (see Revolved), placed as a toroid
+        // is; its outline lines start hidden, as the toroid's do.
+        public static PieceResult MakeRevolved(string name, int sides, float[] zr, float[] arc, float[] position, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn)
+        {
+            var mesh = new Mesh();
+            Revolved.Fill(mesh, zr, sides, arc, scale);
+            GameObject gameObject = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
+            gameObject.tag = "Detector";
+            gameObject.GetComponent<MeshFilter>().mesh = mesh;
+            MeshCollider meshCollider = gameObject.AddComponent<MeshCollider>();
+            meshCollider.enabled = collidersOn;
+
+            var lineObjects = new List<GameObject>();
+            List<Vector3[]> outline = Revolved.Outline(zr, sides, arc, scale, out List<bool> loops);
+            for (int i = 0; i < outline.Count; i++)
+            {
+                var lineObj = new GameObject();
+                LineRenderer lr = lineObj.AddComponent<LineRenderer>();
+                lr.sharedMaterial = SharedMaterials.ModelLine(-1);
+                lr.startWidth = lr.endWidth = lineThickness;
+                lr.useWorldSpace = false;
+                lr.loop = loops[i];
+                lr.positionCount = outline[i].Length;
+                lr.SetPositions(outline[i]);
+                lineObj.transform.parent = gameObject.transform;
+                lineObj.transform.localPosition = Vector3.zero;
+                lineObj.SetActive(false);
+                lineObjects.Add(lineObj);
+            }
+
+            Material material = new Material(PartShader());
+            material.color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
+            material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
+            gameObject.GetComponent<MeshRenderer>().sharedMaterial = material;
+
+            gameObject.transform.eulerAngles = new Vector3(eulerAngle[0], -eulerAngle[1], eulerAngle[2]);
+            gameObject.transform.position = new Vector3(-scale * position[0], scale * position[1], scale * position[2]);
+
+            NameTagResult? nameTag = null;
+            if (Tagged(name)) nameTag = CreateNameTag(gameObject, name, eulerAngle, renderQueue, lineThickness);
+            return new PieceResult { Piece = gameObject, Lines = lineObjects, NameTag = nameTag };
         }
 
         public static PieceResult MakeToroid(string name, int sides, float[] position, float[] rLeft, float[] rRight, float[] length, float offsetIn, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn)
@@ -1146,16 +1191,13 @@ namespace VirtueCore.Models
             return new PieceResult { Piece = gameObject, Lines = lineObjects, NameTag = nameTag };
         }
 
-        // Which side of its object a name tag goes (its parity alternates
-        // neighbours' tags, above and below): from the object's place in the
-        // file when it has no draw_order, as when that place was its draw
-        // order, else from its draw_order (TagSideOf, set while
-        // BuildComponents builds each object; null: renderQueue decides).
-        private static int? tagSide;
-        private static Dictionary<Components, int> tagSides;
-
-        private static int TagSideOf(Components c, int place, int count)
-            => count - (c.index == -1 && !c.draw_order_given ? place : DrawPlace(c));
+        // The object a name tag is being made for (set while BuildComponents
+        // builds each object): its "name_position", the tag's place from the
+        // object's position (file units; null: the standard place), that
+        // position in Unity units (null: the piece's own), and the file's scale.
+        private static float[] tagOffset;
+        private static Vector3? tagOrigin;
+        private static float tagUnits = 1f;
 
         // Whether a piece named `name` gets a name tag: any name, except while
         // a tour loads or plays (tours never show tags; the model is rebuilt,
@@ -1163,121 +1205,123 @@ namespace VirtueCore.Models
         private static bool Tagged(string name) =>
             !string.IsNullOrEmpty(name) && !VirtueCore.Events.NameTagLabel.InTour;
 
+        // A model object's name tag: its name in a bubble (NameTagBubble),
+        // facing the camera, with a line from the bubble's bottom to the
+        // object's nearest point. Every tag sits the same way from its object,
+        // up and to the right of the corner of its bounds (+x, +y, +z), unless
+        // the object gives "name_position": then the bubble's bottom is there,
+        // from the object's position. The tag follows the object
+        // (ModelNameTag), so the explode slider carries it along.
         public static NameTagResult CreateNameTag(GameObject gameObject, string name, float[] rot, int renderQueue, float lineThickness)
         {
-            renderQueue = tagSide ?? renderQueue;   // (only its parity is used here)
-            Vector3[] vertices = gameObject.GetComponent<MeshFilter>().mesh.vertices;
-            // Create a new GameObject for the text
+            Transform part = gameObject.transform;
+            MeshFilter filter = gameObject.GetComponent<MeshFilter>();
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+
+            // The text in its bubble, its bottom middle at the pivot.
+            GameObject pivotObject = new GameObject("Text Pivot");
             GameObject textObject = new GameObject("NameTagText");
-            TextMesh textMesh = textObject.AddComponent<TextMesh>();
+            TextMesh textMesh = VirtueCore.Events.NameTagBubble.Text(textObject, name);
+            Vector3 bottom = VirtueCore.Events.NameTagBubble.Add(textMesh, false);
+            textObject.transform.SetParent(pivotObject.transform, false);
+            textObject.transform.localPosition = -bottom;
+            pivotObject.transform.localScale = new Vector3(TagScale, TagScale, TagScale);
+            float height = VirtueCore.Events.NameTagBubble.LastHeight * TagScale;   // (the bubble's, in Unity units)
 
-            // Set text properties
-            textMesh.text = name;
-            textMesh.fontSize = 48; // Smaller font size
-            textMesh.characterSize = 0.1f; // Smaller character size for better resolution
-            textMesh.alignment = TextAlignment.Center; // Centered text
-
-            // Calculate the upper-right corner of the mesh bounds
-            Bounds bounds = gameObject.GetComponent<MeshFilter>().mesh.bounds;
-            Vector3 upperRight = new Vector3(bounds.max.x, bounds.max.y, bounds.max.z);
-
-            if (renderQueue % 2 == 0)
+            Vector3 at;
+            if (tagOffset != null && tagOffset.Length >= 3)
             {
-                upperRight = new Vector3(bounds.max.x, bounds.min.y, bounds.max.z);
+                Vector3 origin = tagOrigin ?? part.position;
+                at = origin + new Vector3(-tagOffset[0], tagOffset[1], tagOffset[2]) * tagUnits;
             }
-
-            // Position the text near the upper-right corner of the mesh
-            Vector3 offset = new Vector3(0.2f, 0.2f, 0.0f); // Adjust as needed for spacing
-            textObject.transform.position = gameObject.transform.TransformPoint(upperRight + offset);
-
-            if (renderQueue % 2 == 0)
+            else
             {
-                textObject.transform.position = gameObject.transform.TransformPoint(upperRight - offset);
+                Bounds b = WorldBounds(part, mesh);
+                at = b.max + new Vector3(0.4f, 0.6f, 0f) * height;
             }
+            Vector3 end = mesh != null ? NearestOnMesh(part, mesh, at) : part.position;
 
-            // Optionally scale the text if needed
-            textObject.transform.localScale = new Vector3(0.3f, 0.3f, 0.3f); // Adjust scale for better sizing
-
-            // Create a new GameObject for the line
+            // The line, from the bubble's bottom to the object.
             GameObject lineObject = new GameObject("Name Tag Line");
             LineRenderer lineRenderer = lineObject.AddComponent<LineRenderer>();
-
-            // Set line material and appearance
             lineRenderer.sharedMaterial = SharedMaterials.ModelLine();
             lineRenderer.startWidth = lineThickness;
             lineRenderer.endWidth = lineThickness;
             lineRenderer.positionCount = 2;
-
-            // Position of the bottom of the text
-            Bounds textBounds = textObject.GetComponent<Renderer>().bounds;
-            // Main logic for determining textBottomCenter
-            Vector3 textBottomCenter = textBounds.center - new Vector3(0, textBounds.extents.y, 0);
-
-            // Normalize rotation angles
-            float normalizedX = NormalizeAngle(rot[0]);
-            float normalizedY = NormalizeAngle(rot[1]);
-            float normalizedZ = NormalizeAngle(rot[2]);
-
-            bool isAngleBetween90And270 = (normalizedX > 90 && normalizedX < 270) ||
-                                           (normalizedY > 90 && normalizedY < 270) ||
-                                           (normalizedZ > 90 && normalizedZ < 270);
-
-            if (isAngleBetween90And270 && renderQueue % 2 == 1)
-            {
-                textBottomCenter = textBounds.center + new Vector3(0, textBounds.extents.y, 0);
-            }
-            else if (isAngleBetween90And270 && renderQueue % 2 == 0)
-            {
-                textBottomCenter = textBounds.center - new Vector3(0, textBounds.extents.y, 0);
-            }
-            else if (renderQueue % 2 == 0)
-            {
-                textBottomCenter = textBounds.center + new Vector3(0, textBounds.extents.y, 0);
-            }
-
-            // Initialize the nearest vertex and minimum distance
-            Vector3 nearestVertex = Vector3.zero;
-            float minDistance = Mathf.Infinity;
-
-            // Find the nearest vertex to the text's bottom center
-            foreach (Vector3 vertex in vertices)
-            {
-                // Convert local vertex position to world space
-                Vector3 worldVertex = gameObject.transform.TransformPoint(vertex);
-
-                // Calculate the distance between the vertex and the text's bottom center
-                float distance = Vector3.Distance(textBottomCenter, worldVertex);
-
-                // If this vertex is closer than the previous, update nearest vertex
-                if (distance < minDistance)
-                {
-                    minDistance = distance;
-                    nearestVertex = worldVertex;
-                }
-            }
-
-            // Assign positions for the line
-            lineRenderer.SetPosition(0, textBottomCenter); // Start at the bottom of the text
-            lineRenderer.SetPosition(1, nearestVertex); // End at the nearest vertex of the mesh
-
-            lineObject.transform.parent = gameObject.transform;
-            lineObject.GetComponent<LineRenderer>().useWorldSpace = false;
-            lineObject.transform.position = Vector3.zero;
+            lineRenderer.useWorldSpace = true;
+            lineRenderer.SetPosition(0, at);
+            lineRenderer.SetPosition(1, end);
+            lineObject.transform.SetParent(pivotObject.transform, false);
             lineObject.SetActive(false);
 
-            // Create a parent GameObject for the pivot
-            GameObject pivotObject = new GameObject("Text Pivot");
-            pivotObject.transform.position = textBottomCenter; // Set the pivot position
-            textObject.transform.SetParent(pivotObject.transform); // Make text a child of the pivot
-            pivotObject.transform.parent = gameObject.transform;
-
-            // Set the pivot's position to the bottom center
-            pivotObject.transform.position = textBottomCenter;
-
+            pivotObject.transform.position = at;
+            var follow = textObject.AddComponent<VirtueCore.Events.ModelNameTag>();
+            follow.Set(part, pivotObject.transform, lineRenderer, part.InverseTransformPoint(at), part.InverseTransformPoint(end), lineThickness);
             textObject.SetActive(false);
-            textObject.transform.localScale = new Vector3(0.3f, 0.3f, 0.3f);
 
             return new NameTagResult { Text = textObject, Line = lineObject, Pivot = pivotObject };
+        }
+
+        // A model tag's size: its text at this scale (Unity units per the
+        // text's own), as model tags always were.
+        private const float TagScale = 0.3f;
+
+        // A piece's bounds in world space (its mesh's corners moved), or its
+        // position alone without a mesh.
+        private static Bounds WorldBounds(Transform t, Mesh mesh)
+        {
+            if (mesh == null) return new Bounds(t.position, Vector3.zero);
+            Bounds local = mesh.bounds;
+            var b = new Bounds(t.TransformPoint(local.min), Vector3.zero);
+            for (int i = 1; i < 8; i++)
+                b.Encapsulate(t.TransformPoint(new Vector3((i & 1) != 0 ? local.max.x : local.min.x,
+                                                           (i & 2) != 0 ? local.max.y : local.min.y,
+                                                           (i & 4) != 0 ? local.max.z : local.min.z)));
+            return b;
+        }
+
+        // The point of a piece's surface (its mesh's triangles, in world
+        // space) nearest to p.
+        private static Vector3 NearestOnMesh(Transform t, Mesh mesh, Vector3 p)
+        {
+            Vector3[] v = mesh.vertices;
+            int[] tri = mesh.triangles;
+            if (v.Length == 0) return t.position;
+            var w = new Vector3[v.Length];
+            for (int i = 0; i < v.Length; i++) w[i] = t.TransformPoint(v[i]);
+            Vector3 best = w[0];
+            float bestD = (p - best).sqrMagnitude;
+            for (int i = 0; i + 2 < tri.Length; i += 3)
+            {
+                Vector3 q = NearestOnTriangle(p, w[tri[i]], w[tri[i + 1]], w[tri[i + 2]]);
+                float d = (p - q).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = q; }
+            }
+            if (tri.Length < 3)
+                foreach (Vector3 q in w) { float d = (p - q).sqrMagnitude; if (d < bestD) { bestD = d; best = q; } }
+            return best;
+        }
+
+        // (the usual closest-point test: a corner, an edge or the face)
+        private static Vector3 NearestOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 ab = b - a, ac = c - a, ap = p - a;
+            float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) return a;
+            Vector3 bp = p - b;
+            float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) return b;
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / (d1 - d3));
+            Vector3 cp = p - c;
+            float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6) return c;
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / (d2 - d6));
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+            float denom = 1f / (va + vb + vc);
+            return a + ab * (vb * denom) + ac * (vc * denom);
         }
 
         // Bulk convenience wrapper: builds every component in sortedComponents
@@ -1326,14 +1370,18 @@ namespace VirtueCore.Models
             // clamped into the detector band, so ranking keeps every
             // distinct draw order apart (see MoveToTransparentBand).
             var rawOrder = new List<long>();
-            tagSides = new Dictionary<Components, int>();
-            for (int i = 0; i < sortedComponents.Count; i++)
-                if (sortedComponents[i] != null) tagSides[sortedComponents[i]] = TagSideOf(sortedComponents[i], i, sortedComponents.Count);
+            tagUnits = scale;
 
             foreach (var data in sortedComponents)
             {
-                tagSide = data != null && tagSides.TryGetValue(data, out int side) ? side : (int?)null;
                 string name = data.name;
+                // (its tag's place, from its position; a line's from its middle)
+                tagOffset = data.name_position;
+                tagOrigin = data.start != null && data.start.Length == 3 && data.end != null && data.end.Length == 3
+                    ? 0.5f * scale * new Vector3(-data.start[0] - data.end[0], data.start[1] + data.end[1], data.start[2] + data.end[2])
+                    : data.position != null && data.position.Length >= 3
+                        ? scale * new Vector3(-data.position[0], data.position[1], data.position[2])
+                        : (Vector3?)null;
                 int index = (data.index == -1 && !data.draw_order_given) ? detCount : data.index;
 
                 float[] position = data.position;
@@ -1356,6 +1404,25 @@ namespace VirtueCore.Models
                 {
                     float[] p = position ?? new float[] { 0f, 0f, 0f };
                     result.Tokens.Add(new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
+                    continue;
+                }
+
+                if (typeLower.Trim() == Revolved.Type)
+                {
+                    string problem = Revolved.Problem(data.profile_zr);
+                    if (problem != null || data.sides < 2)
+                    {
+                        string label = string.IsNullOrEmpty(name) ? "a tube" : "tube \"" + name + "\"";
+                        string warning = "Skipped " + label + ": " + (problem ?? "a tube needs 2 or more sides") + ".";
+                        result.Warnings.Add(warning);
+                        Debug.LogWarning(warning);
+                        continue;
+                    }
+                    PieceResult piece = MakeRevolved(name, data.sides, data.profile_zr, data.arc, position, eulerAngle, rgba,
+                        sortedComponents.Count - index, scale, lineThickness, collidersOn);
+                    AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
+                    detCount++;
                     continue;
                 }
 
@@ -1509,8 +1576,9 @@ namespace VirtueCore.Models
             }
 
             glowing = -1f;
-            tagSide = null;
-            tagSides = null;
+            tagOffset = null;
+            tagOrigin = null;
+            tagUnits = 1f;
             MoveToTransparentBand(result.DetectorParts, rawOrder, sortedComponents.Count);
             return result;
         }

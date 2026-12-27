@@ -8,8 +8,8 @@ using TriLibCore.General;
 // scene's own ePIC menageries (children of "Models").
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
-    [Tooltip("Scene file whose animated objects play with the scene's own 3D models (the ePIC menagerie).")]
-    [SerializeField] private string sceneModelEventFile = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
+    [Tooltip("World file whose animated objects play with the scene's own 3D models (the ePIC menagerie).")]
+    [SerializeField] private string sceneModelEventFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
 
     protected override bool? PlayerGravityOn
     {

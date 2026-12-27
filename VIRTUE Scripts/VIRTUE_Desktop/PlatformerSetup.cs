@@ -12,8 +12,8 @@ using VirtueCore.Shared;
 public static class PlatformerSetup
 {
     // (the one-tree layout: in the data folder's Platformer folder once unlocked)
-    private const string ModelFile = "Platformer/Platformer Model.vscene.json";
-    private const string EventFile = "Platformer/Platformer Events.vscene.json";
+    private const string ModelFile = "Platformer/Platformer Model.vworld.json";
+    private const string EventFile = "Platformer/Platformer.vworld.json";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Register()

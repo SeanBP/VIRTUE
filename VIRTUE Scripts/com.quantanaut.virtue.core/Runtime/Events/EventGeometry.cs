@@ -86,6 +86,36 @@ namespace VirtueCore.Events
             return go;
         }
 
+        // A stretched or turned glowing spheroid (Hexahedrons.IsSpheroid with
+        // a glow): one quad of Hidden/VIRTUE/ModelGlow, round and 1 across,
+        // which its object's scale and rotation shape to the spheroid's
+        // outline on screen, as a model's glowing spheroid is shaped; never
+        // cut away. Drawn with glowing hits (or in its draw_order's band).
+        private static Shader stretchedGlowShader;
+
+        private static GameObject StretchedGlow(Hexahedrons data, int index)
+        {
+            float[] rgba = data.color_rgba ?? new float[] { 1f, 1f, 1f, 1f };
+            var go = new GameObject("Event Glow Spheroid", typeof(MeshFilter), typeof(MeshRenderer));
+            go.GetComponent<MeshFilter>().sharedMesh = VirtueCore.Models.ModelGeometry.UnitGlow(index, data.glow);
+            if (stretchedGlowShader == null) stretchedGlowShader = Resources.Load<Shader>("VirtueShaders/ModelGlow");
+            MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+            EventMaterials.PrepareDepth();
+            var material = new Material(stretchedGlowShader != null ? stretchedGlowShader : Shader.Find("Sprites/Default"))
+            {
+                name = "Event Glow (stretched)",
+                color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]),
+                renderQueue = RenderOrder.EventQueue
+            };
+            material.SetFloat("_NoCut", 1f);
+            renderer.sharedMaterial = material;
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Hit, index, false);
+            if (EventMaterials.InBand(data.draw_order)) EventMaterials.Band(material, renderer, data.draw_order, false, glow: true);
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return go;
+        }
+
         // ---- Fields given as formulas of t (EventObject.formulas): the
         // object's place and shape worked out again each frame it shows
         // (ChangingShape), the same way it was built.
@@ -124,40 +154,107 @@ namespace VirtueCore.Events
             }, block.time_ns, block.time_end);
         }
 
+        // A box or bar (the cube primitive, sized by its scale): its 12 edges.
+        private static List<Vector3[]> UnitBox(out List<bool> loops) => EventOutline.Box(EventOutline.UnitCube, out loops);
+
+        private static bool Same(float[] a, float[] b)
+        {
+            if (a == null || b == null) return a == b;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
         private static void HexahedronShape(GameObject go, Hexahedrons hex, float totScale)
         {
             if (!FormulaValues.Any(hex)) return;
             Transform tr = go.transform;
             float[] p = new float[3], r = new float[3];
+            // (a spheroid whose sizes change: its scale set each frame)
+            bool grows = hex.IsSpheroid && FormulaValues.Has(hex, "spheroid_size");
+            float[] s = grows ? new float[3] : null;
+            // (vertices that change: the mesh's 8 corners set again each frame)
+            bool moves = FormulaValues.Has(hex, "corners") && hex.corners != null && hex.corners.Length == 24;
+            Mesh mesh = moves ? go.GetComponent<MeshFilter>().mesh : null;
+            float[] at = moves ? new float[24] : null;
+            Vector3[] corners = moves ? new Vector3[8] : null;
+            // (a tube whose profile or arc changes: its mesh made again when they do)
+            bool bends = hex.IsTube && (FormulaValues.Has(hex, "profile_zr") || FormulaValues.Has(hex, "arc"));
+            if (bends) mesh = go.GetComponent<MeshFilter>().mesh;
+            float[] zr = bends ? (float[])hex.profile_zr.Clone() : null, lastZr = bends ? (float[])zr.Clone() : null;
+            float[] arc = bends && hex.arc != null ? (float[])hex.arc.Clone() : null, lastArc = arc != null ? (float[])arc.Clone() : null;
+            // (its outline follows: drawn from the shape as last made)
+            float[] drawnZr = bends ? (float[])zr.Clone() : null, drawnArc = arc != null ? (float[])arc.Clone() : null;
+            if (bends)
+                EventOutline.Register(go, (out List<bool> loops) =>
+                    VirtueCore.Models.Revolved.Outline(drawnZr, hex.sides, drawnArc, totScale, out loops));
+            else if (moves)
+            {
+                Vector3[] start = go.GetComponent<MeshFilter>().mesh.vertices;
+                Array.Copy(start, corners, Math.Min(8, start.Length));
+                EventOutline.Register(go, (out List<bool> loops) => EventOutline.Box(corners, out loops));
+            }
             ChangingShape.Add(go, t =>
             {
                 tr.localPosition = Place(FormulaValues.At(hex, "position", hex.position, t, p), totScale);
                 tr.localEulerAngles = Euler(FormulaValues.At(hex, "rotation", hex.euler_angles_deg, t, r));
+                if (grows)
+                {
+                    FormulaValues.At(hex, "spheroid_size", hex.spheroid_size, t, s);
+                    tr.localScale = new Vector3(s[0] * totScale, s[1] * totScale, s[2] * totScale);
+                    return;
+                }
+                if (bends)
+                {
+                    FormulaValues.At(hex, "profile_zr", hex.profile_zr, t, zr);
+                    if (arc != null) FormulaValues.At(hex, "arc", hex.arc, t, arc);
+                    if (Same(zr, lastZr) && Same(arc, lastArc)) return;
+                    Array.Copy(zr, lastZr, zr.Length);
+                    if (arc != null) Array.Copy(arc, lastArc, arc.Length);
+                    // (a profile that goes wrong partway, r below 0: kept as it last was)
+                    if (VirtueCore.Models.Revolved.Problem(zr) == null)
+                    {
+                        VirtueCore.Models.Revolved.Fill(mesh, zr, hex.sides, arc, totScale);
+                        Array.Copy(zr, drawnZr, zr.Length);
+                        if (arc != null) Array.Copy(arc, drawnArc, arc.Length);
+                        EventOutline.Refresh(go);
+                    }
+                    return;
+                }
+                if (!moves) return;
+                FormulaValues.At(hex, "corners", hex.corners, t, at);
+                for (int k = 0; k < 8; k++) corners[k] = new Vector3(-totScale * at[3 * k], totScale * at[3 * k + 1], totScale * at[3 * k + 2]);
+                mesh.vertices = corners;
+                mesh.RecalculateBounds();
+                EventOutline.Refresh(go);
             }, hex.time_ns, hex.time_end);
         }
 
-        // A cluster: a bar from its position straight away from the origin,
-        // length long and granularity across.
-        private static void PlaceCluster(Transform tr, float[] position, float length, float granularity, float totScale)
+        // A cluster: a bar from its position along its own z, length long and
+        // granularity across, turned by its rotation -- the unit cube placed
+        // where the hexahedron it was written as would be (its corners
+        // [+-g/2, +-g/2, 0..length] about position, turned as hexahedrons are).
+        private static void PlaceCluster(Transform tr, float[] position, float[] euler, float length, float granularity, float totScale)
         {
-            Vector3 at = Place(position, totScale);
-            Vector3 direction = at.sqrMagnitude > 0f ? at.normalized : Vector3.forward;
-            tr.localPosition = at + direction * (length * totScale / 2f);
+            Quaternion turn = Quaternion.Euler(Euler(euler));
+            tr.localRotation = turn;
+            tr.localPosition = Place(position, totScale) + turn * new Vector3(0f, 0f, length * totScale / 2f);
             tr.localScale = new Vector3(granularity * totScale, granularity * totScale, length * totScale);
-            tr.localRotation = Quaternion.LookRotation(direction);
         }
 
         private static void ClusterShape(GameObject go, Clusters cluster, float totScale)
         {
             if (!FormulaValues.Any(cluster)) return;
             Transform tr = go.transform;
-            float[] p = new float[3];
+            float[] p = new float[3], r = new float[3];
             ChangingShape.Add(go, t => PlaceCluster(tr,
                 FormulaValues.At(cluster, "position", cluster.position, t, p),
+                FormulaValues.At(cluster, "rotation", cluster.euler_angles_deg ?? Zero3, t, r),
                 FormulaValues.At(cluster, "length", cluster.length, t),
                 FormulaValues.At(cluster, "granularity", cluster.granularity, t), totScale),
                 cluster.time_ns, cluster.time_end);
         }
+
+        private static readonly float[] Zero3 = { 0f, 0f, 0f };
 
         // A jet's direction from its angles [theta, phi] (radians).
         private static Vector3 JetDirection(float[] angles) => new Vector3(
@@ -312,9 +409,11 @@ namespace VirtueCore.Events
                 if (JsonHitObject.Glows)
                 {
                     eventHitObjects[j] = GlowHit(JsonHitObject, totScale, j);
+                    EventLabels.Note(eventHitObjects[j], JsonHitObject);
                     continue;
                 }
                 GameObject hitObject = CreateDisplayPrimitive(PrimitiveType.Sphere);
+                EventOutline.Register(hitObject, EventOutline.Sphere, true);
                 hitObject.transform.position = new Vector3(
                     -1f * JsonHitObject.position[0] * totScale,
                     JsonHitObject.position[1] * totScale,
@@ -333,6 +432,7 @@ namespace VirtueCore.Events
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 HitShape(hitObject, JsonHitObject, totScale, false);
                 EventNameTag.Add(hitObject, JsonHitObject, JsonHitObject.color_rgba, JsonHitObject.time_ns, JsonHitObject.time_end);
+                EventLabels.Note(hitObject, JsonHitObject);
                 eventHitObjects[j] = hitObject;
             }
 
@@ -355,6 +455,7 @@ namespace VirtueCore.Events
                 blockTimeData[j] = JsonBlockObject.time_ns;
 
                 eventBlockObjects[j] = CreateDisplayPrimitive(PrimitiveType.Cube);
+                EventOutline.Register(eventBlockObjects[j], UnitBox);
                 eventBlockObjects[j].transform.position = new Vector3(-1f * JsonBlockObject.position[0] * totScale, JsonBlockObject.position[1] * totScale, JsonBlockObject.position[2] * totScale);
                 eventBlockObjects[j].transform.localScale = new Vector3(JsonBlockObject.size[0] * totScale, JsonBlockObject.size[1] * totScale, JsonBlockObject.size[2] * totScale);
                 eventBlockObjects[j].transform.eulerAngles = new Vector3(JsonBlockObject.euler_angles_deg[0], -JsonBlockObject.euler_angles_deg[1], JsonBlockObject.euler_angles_deg[2]);
@@ -365,6 +466,7 @@ namespace VirtueCore.Events
                 ChangingColor.Add(eventBlockObjects[j], ColorFormula.For(JsonBlockObject, JsonBlockObject.color_rgba), JsonBlockObject.time_ns, JsonBlockObject.time_end);
                 BlockShape(eventBlockObjects[j], JsonBlockObject, totScale);
                 EventNameTag.Add(eventBlockObjects[j], JsonBlockObject, JsonBlockObject.color_rgba, JsonBlockObject.time_ns, JsonBlockObject.time_end);
+                EventLabels.Note(eventBlockObjects[j], JsonBlockObject);
             }
             return (eventBlockObjects, blockTimeData);
         }
@@ -372,17 +474,45 @@ namespace VirtueCore.Events
         // An event's blocks followed by its hexahedrons. Both are solid
         // shapes shown at their time, so hexahedrons share the block
         // arrays (and so all of their timing, show/hide and clearing).
-        public static (GameObject[], float[]) CreateBlockObjects(EventData evt, float totScale, Func<float[], Material> makeMaterial)
+        // glows (with glowScale, the display scale EventParticles shows its
+        // glows at): given, the stretched glowing spheroids whose shape never
+        // changes go into it as GlowBatch items instead of objects of their
+        // own, so thousands draw in one batch.
+        public static (GameObject[], float[]) CreateBlockObjects(EventData evt, float totScale, Func<float[], Material> makeMaterial,
+            List<GlowBatch.Item> glows = null, float glowScale = 0f)
         {
             (GameObject[] blocks, float[] blockTimes) = CreateBlockObjects(evt?.blocks, totScale, makeMaterial);
             if (evt?.hexahedrons == null || evt.hexahedrons.Count == 0)
                 return (blocks, blockTimes);
 
+            List<Hexahedrons> hexahedrons = evt.hexahedrons;
+            if (glows != null && glowScale > 0f)
+            {
+                List<Hexahedrons> rest = null;
+                for (int j = 0; j < hexahedrons.Count; j++)
+                {
+                    Hexahedrons data = hexahedrons[j];
+                    if (!Batchable(data))
+                    {
+                        rest?.Add(data);
+                        continue;
+                    }
+                    if (rest == null)
+                    {
+                        rest = new List<Hexahedrons>(hexahedrons.Count);
+                        for (int k = 0; k < j; k++) rest.Add(hexahedrons[k]);
+                    }
+                    glows.Add(GlowItem(data, totScale / glowScale));
+                }
+                if (rest != null) hexahedrons = rest;
+                if (hexahedrons.Count == 0) return (blocks, blockTimes);
+            }
+
             GameObject[] hexes;
             float[] hexTimes;
             try
             {
-                (hexes, hexTimes) = CreateHexahedronObjects(evt.hexahedrons, totScale, makeMaterial, blocks.Length);
+                (hexes, hexTimes) = CreateHexahedronObjects(hexahedrons, totScale, makeMaterial, blocks.Length);
             }
             catch
             {
@@ -399,6 +529,66 @@ namespace VirtueCore.Events
             Array.Copy(blockTimes, times, blockTimes.Length);
             Array.Copy(hexTimes, 0, times, blockTimes.Length, hexTimes.Length);
             return (objects, times);
+        }
+
+        // A glowing spheroid that can join its event's glow batch: one whose
+        // sizes and turn never change (its place, colour and glow may) and
+        // which has no name tag. The others are objects of their own
+        // (StretchedGlow).
+        private static bool Batchable(Hexahedrons data) =>
+            data != null && data.IsSpheroid && data.Glows && string.IsNullOrEmpty(data.name) &&
+            !FormulaValues.Has(data, "spheroid_size") && !FormulaValues.Has(data, "rotation");
+
+        [ThreadStatic] private static float[] placeBuffer;
+
+        // Its GlowBatch item, in metres before display scale (metres: metres
+        // per file unit, totScale over the glows' display scale): S from its
+        // half-axes, turned as its object would be (Unity's x mirrored, as
+        // Place does).
+        private static GlowBatch.Item GlowItem(Hexahedrons data, float metres)
+        {
+            float[] sz = data.spheroid_size;
+            float[] e = data.euler_angles_deg ?? new float[3];
+            Matrix4x4 m = Matrix4x4.Rotate(Quaternion.Euler(e[0], -e[1], e[2]));
+            var h2 = new float[3];
+            float widest = 0f;
+            for (int k = 0; k < 3; k++)
+            {
+                float h = 0.5f * Math.Abs(sz[k]) * metres;
+                h2[k] = h * h;
+                widest = Math.Max(widest, 2f * h);
+            }
+            float S(int a, int b) => m[a, 0] * m[b, 0] * h2[0] + m[a, 1] * m[b, 1] * h2[1] + m[a, 2] * m[b, 2] * h2[2];
+
+            double start = data.time_ns, end = float.IsNaN(data.time_end) ? double.PositiveInfinity : data.time_end;
+            float[] p0 = data.position ?? new float[3];
+            GlowBatch.PlaceAt at;
+            if (FormulaValues.Has(data, "position"))
+                at = (double t, out Vector3 w) =>
+                {
+                    float[] buffer = placeBuffer ??= new float[3];
+                    float[] p = FormulaValues.At(data, "position", p0, Math.Min(Math.Max(t, start), end), buffer);
+                    w = new Vector3(-p[0] * metres, p[1] * metres, p[2] * metres);
+                    return true;
+                };
+            else
+            {
+                var fixedAt = new Vector3(-p0[0] * metres, p0[1] * metres, p0[2] * metres);
+                at = (double t, out Vector3 w) => { w = fixedAt; return true; };
+            }
+            return new GlowBatch.Item
+            {
+                start = start, end = end,
+                at = at,
+                size = widest,
+                axes = new[] { S(0, 0), S(1, 1), S(2, 2), S(0, 1), S(0, 2), S(1, 2) },
+                color = data.color_rgba != null && data.color_rgba.Length >= 4 ? data.color_rgba : new float[] { 1f, 1f, 1f, 1f },
+                colorAt = data.colorAt,
+                glow = data.glow,
+                glowAt = FormulaValues.GlowAt(data, start, end),
+                drawOrder = data.draw_order,
+                label = data.label
+            };
         }
 
         // Hexahedrons: 8 local corners placed by position/euler_angles_deg,
@@ -419,21 +609,59 @@ namespace VirtueCore.Events
             {
                 Hexahedrons data = hexahedrons[j];
 
-                string problem = VirtueCore.Models.ModelGeometry.ValidateHexahedronVertices(data.vertices);
+                string problem = data.IsSpheroid ? null
+                    : data.IsTube
+                    ? VirtueCore.Models.Revolved.Problem(data.profile_zr) ?? (data.sides < 2 ? "needs 2 or more sides" : null)
+                    : VirtueCore.Models.ModelGeometry.ValidateHexahedronVertices(data.vertices);
                 if (problem != null)
                 {
                     // Clean up the ones already made, since the caller gets
                     // nothing back to destroy.
                     for (int k = 0; k < j; k++)
                         UnityEngine.Object.Destroy(objects[k]);
-                    throw new FormatException("hexahedron " + j + " " + problem);
+                    throw new FormatException((data.IsTube ? "tube " : "hexahedron ") + j + " " + problem);
                 }
 
                 times[j] = data.time_ns;
 
-                GameObject hexahedron = new GameObject("Event Hexahedron", typeof(MeshFilter), typeof(MeshRenderer));
-                Vector3[] corners = VirtueCore.Models.ModelGeometry.HexahedronCorners(data.vertices, totScale);
-                hexahedron.GetComponent<MeshFilter>().mesh = VirtueCore.Models.ModelGeometry.BuildHexahedronMesh(corners);
+                GameObject hexahedron;
+                bool glows = data.IsSpheroid && data.Glows;
+                if (glows)
+                {
+                    // (a glowing one: one quad of a round glow, its object's scale and
+                    // rotation shaping it to the spheroid's outline on screen)
+                    hexahedron = StretchedGlow(data, j);
+                    float[] sz = data.spheroid_size;
+                    hexahedron.transform.localScale = new Vector3(sz[0] * totScale, sz[1] * totScale, sz[2] * totScale);
+                }
+                else if (data.IsSpheroid)
+                {
+                    // (a stretched or turned spheroid: the sphere primitive scaled
+                    // by its sizes, outlined by its three circles, as a model's is)
+                    hexahedron = CreateDisplayPrimitive(PrimitiveType.Sphere);
+                    hexahedron.name = "Event Spheroid";
+                    EventOutline.Register(hexahedron, EventOutline.Sphere, true);
+                    float[] sz = data.spheroid_size;
+                    hexahedron.transform.localScale = new Vector3(sz[0] * totScale, sz[1] * totScale, sz[2] * totScale);
+                }
+                else if (data.IsTube)
+                {
+                    hexahedron = new GameObject("Event Tube", typeof(MeshFilter), typeof(MeshRenderer));
+                    var mesh = new Mesh();
+                    VirtueCore.Models.Revolved.Fill(mesh, data.profile_zr, data.sides, data.arc, totScale);
+                    hexahedron.GetComponent<MeshFilter>().mesh = mesh;
+                    float[] zr0 = data.profile_zr, arc0 = data.arc;
+                    int sides0 = data.sides;
+                    EventOutline.Register(hexahedron, (out List<bool> loops) =>
+                        VirtueCore.Models.Revolved.Outline(zr0, sides0, arc0, totScale, out loops));
+                }
+                else
+                {
+                    hexahedron = new GameObject("Event Hexahedron", typeof(MeshFilter), typeof(MeshRenderer));
+                    Vector3[] corners = VirtueCore.Models.ModelGeometry.HexahedronCorners(data.vertices, totScale);
+                    hexahedron.GetComponent<MeshFilter>().mesh = VirtueCore.Models.ModelGeometry.BuildHexahedronMesh(corners);
+                    EventOutline.Register(hexahedron, (out List<bool> loops) => EventOutline.Box(corners, out loops));
+                }
 
                 hexahedron.transform.eulerAngles = new Vector3(data.euler_angles_deg[0], -data.euler_angles_deg[1], data.euler_angles_deg[2]);
                 hexahedron.transform.position = new Vector3(-data.position[0] * totScale, data.position[1] * totScale, data.position[2] * totScale);
@@ -441,12 +669,18 @@ namespace VirtueCore.Events
                 MeshRenderer renderer = hexahedron.GetComponent<MeshRenderer>();
                 renderer.enabled = false;
 
-                SetLook(renderer, data, data.color_rgba, makeMaterial, RenderOrder.EventKind.Block, firstOrder + j);
+                if (glows)
+                    // (a glow that changes: GlowChange, as a glowing hit's)
+                    GlowChange.Add(hexahedron, renderer, GlowChange.SpriteGlow,
+                        FormulaValues.GlowAt(data, data.time_ns, data.time_end), data.time_ns, data.time_end);
+                else
+                    SetLook(renderer, data, data.color_rgba, makeMaterial, RenderOrder.EventKind.Block, firstOrder + j);
 
                 VanishAt.Add(hexahedron, data.time_end);
                 ChangingColor.Add(hexahedron, ColorFormula.For(data, data.color_rgba), data.time_ns, data.time_end);
                 HexahedronShape(hexahedron, data, totScale);
                 EventNameTag.Add(hexahedron, data, data.color_rgba, data.time_ns, data.time_end);
+                EventLabels.Note(hexahedron, data);
                 objects[j] = hexahedron;
             }
 
@@ -467,27 +701,11 @@ namespace VirtueCore.Events
 
                 clusterTimeData[j] = JsonClusterObject.time_ns;
 
-                // Get the cluster's coordinates and size
-                float x = -1f * JsonClusterObject.position[0] * totScale;
-                float y = JsonClusterObject.position[1] * totScale;
-                float z = JsonClusterObject.position[2] * totScale;
-                float granularity = JsonClusterObject.granularity * totScale;
-                float length = JsonClusterObject.length * totScale;
-
                 eventClusterObjects[j] = CreateDisplayPrimitive(PrimitiveType.Cube);
-
-                // Determine the direction vector
-                Vector3 direction = new Vector3(x, y, z).normalized;
-
-                // Position the bar so one end is at the designated coordinates (x, y, z)
-                Vector3 position = new Vector3(x, y, z) + direction * (length / 2f);
-                eventClusterObjects[j].transform.position = position;
-
-                // Scale the cube (make sure its length corresponds to the 'length' value, and its width to 'granularity')
-                eventClusterObjects[j].transform.localScale = new Vector3(granularity, granularity, length);
-
-                // Rotate the cube to face away from the origin (point along the direction vector)
-                eventClusterObjects[j].transform.rotation = Quaternion.LookRotation(direction);
+                EventOutline.Register(eventClusterObjects[j], UnitBox);
+                // (a bar from its position along its own z, turned by its rotation)
+                PlaceCluster(eventClusterObjects[j].transform, JsonClusterObject.position, JsonClusterObject.euler_angles_deg ?? Zero3,
+                             JsonClusterObject.length, JsonClusterObject.granularity, totScale);
 
                 eventClusterObjects[j].GetComponent<Renderer>().enabled = false;
 
@@ -496,6 +714,7 @@ namespace VirtueCore.Events
                 ChangingColor.Add(eventClusterObjects[j], ColorFormula.For(JsonClusterObject, JsonClusterObject.color_rgba), JsonClusterObject.time_ns, JsonClusterObject.time_end);
                 ClusterShape(eventClusterObjects[j], JsonClusterObject, totScale);
                 EventNameTag.Add(eventClusterObjects[j], JsonClusterObject, JsonClusterObject.color_rgba, JsonClusterObject.time_ns, JsonClusterObject.time_end);
+                EventLabels.Note(eventClusterObjects[j], JsonClusterObject);
             }
             return (eventClusterObjects, clusterTimeData);
         }
@@ -531,6 +750,7 @@ namespace VirtueCore.Events
                 Mesh coneMesh = JetChanges(JsonJetObject) ? CreateConeMesh(1f, 1f) : CreateConeMesh(radius, length);
                 MeshFilter meshFilter = eventJetObjects[j].AddComponent<MeshFilter>();
                 meshFilter.mesh = coneMesh;
+                EventOutline.Register(eventJetObjects[j], (out List<bool> loops) => EventOutline.Cone(coneMesh, out loops));
 
                 MeshRenderer renderer = eventJetObjects[j].AddComponent<MeshRenderer>();
 
@@ -544,6 +764,7 @@ namespace VirtueCore.Events
                 ChangingColor.Add(eventJetObjects[j], ColorFormula.For(JsonJetObject, JsonJetObject.color_rgba), JsonJetObject.time_ns, JsonJetObject.time_end);
                 JetShape(eventJetObjects[j], JsonJetObject, totScale);
                 EventNameTag.Add(eventJetObjects[j], JsonJetObject, JsonJetObject.color_rgba, JsonJetObject.time_ns, JsonJetObject.time_end);
+                EventLabels.Note(eventJetObjects[j], JsonJetObject);
             }
 
             return (eventJetObjects, jetTimeData);
@@ -687,6 +908,7 @@ namespace VirtueCore.Events
                 segmentWidth = WidthOf(track, "width", track.width, units, scale);
                 segmentGlowAt = FormulaValues.GlowAt(track, segmentStart, segmentEnd);
                 segmentNamed = !string.IsNullOrEmpty(track.name);
+                segmentLabel = track.label;
                 int firstSegment = eventTracks.Count;
 
                 if (track.path != null)
@@ -694,6 +916,7 @@ namespace VirtueCore.Events
                     AddPathTrack(track.path, units, scale, track.segment, trackSegmentLength, own,
                         lineWidth, color, order, eventTracks, eventTrackTimes);
                     EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
+                    NoteSegments(eventTracks, firstSegment, track);
                     continue;
                 }
 
@@ -728,6 +951,7 @@ namespace VirtueCore.Events
                     AddSegment(eventTracks, eventTrackTimes, startPosition * scale, endPosition * scale, lineWidth, color, order, t + seg + startTime);
                 }
                 EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
+                NoteSegments(eventTracks, firstSegment, track);
             }
 
             segmentGlow = -1f;
@@ -736,6 +960,7 @@ namespace VirtueCore.Events
             segmentWidth = null;
             segmentGlowAt = null;
             segmentNamed = false;
+            segmentLabel = 0;
             return (eventTracks, eventTrackTimes);
         }
 
@@ -758,6 +983,7 @@ namespace VirtueCore.Events
             // per kind (MergeSegments): a LineRenderer apiece makes the frame
             // wait once there are thousands.
             merging = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+            mergingLabels = new List<int>();
             try
             {
             (List<GameObject> objects, List<float> times) = CreateTrackObjects(evt?.tracks, units, scale, trackerGeometry,
@@ -781,6 +1007,7 @@ namespace VirtueCore.Events
                         Start = line.time_ns,
                         End = float.IsNaN(line.time_end) ? float.PositiveInfinity : line.time_end
                     });
+                    mergingLabels.Add(line.label);
                     continue;
                 }
                 GameObject segment = MakeLine(line, units, scale, (evt.tracks?.Count ?? 0) + j);
@@ -789,19 +1016,29 @@ namespace VirtueCore.Events
                 renderer.SetPosition(1, new Vector3(-line.end[0], line.end[1], line.end[2]) * (units * scale));
                 VanishAt.Add(segment, line.time_end);
                 EventNameTag.Add(segment, line, line.color_rgba, line.time_ns, line.time_end);
+                EventLabels.Note(segment, line);
                 objects.Add(segment);
                 times.Add(line.time_ns);
             }
-            MergeSegments(merging, objects, times);
+            MergeSegments(merging, mergingLabels, objects, times);
             return (objects, times);
             }
-            finally { merging = null; }
+            finally { merging = null; mergingLabels = null; }
         }
 
         // Pieces gathered for a line field while an event's tracks and lines
         // are made (null: not gathering).
         private static List<VirtueCore.Models.ModelGeometry.LineSpec> merging;
+        private static List<int> mergingLabels;   // (each piece's EventLabels label)
         private static bool segmentNamed;
+        private static int segmentLabel;      // the track's label
+
+        // A track's own pieces (those not gathered) get its label.
+        private static void NoteSegments(List<GameObject> objects, int first, Tracks track)
+        {
+            if (track.label == 0) return;
+            for (int k = first; k < objects.Count; k++) EventLabels.Note(objects[k], track);
+        }
 
         // A track's piece: gathered if it needs nothing of its own, else an
         // object of its own, shown from showAt.
@@ -815,6 +1052,7 @@ namespace VirtueCore.Events
                     A = a, B = b, Width = lineWidth, Color = color, Glow = segmentGlow,
                     Start = showAt, End = float.PositiveInfinity
                 });
+                mergingLabels?.Add(segmentLabel);
                 return;
             }
             times.Add(showAt);
@@ -826,7 +1064,26 @@ namespace VirtueCore.Events
         // ones, which write depth as solid tracks do, and see-through and
         // glowing ones, drawn back to front (DepthSorter). Each is one object
         // of the event, shown from its first piece's time; never cut away.
-        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<GameObject> objects, List<float> times)
+        // Pieces with labels of their own (EventLabels: what tour stops name
+        // them by) are made into fields of their own, one per label, so a stop
+        // can show or hide them apart.
+        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<int> labels, List<GameObject> objects, List<float> times)
+        {
+            if (pieces == null || pieces.Count == 0) return;
+            bool mixed = false;
+            if (labels != null && labels.Count == pieces.Count)
+                foreach (int l in labels) if (l != 0) { mixed = true; break; }
+            if (!mixed) { MergeSegments(pieces, objects, times, 0); return; }
+            var byLabel = new SortedDictionary<int, List<VirtueCore.Models.ModelGeometry.LineSpec>>();
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                if (!byLabel.TryGetValue(labels[i], out var list)) byLabel[labels[i]] = list = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+                list.Add(pieces[i]);
+            }
+            foreach (var kv in byLabel) MergeSegments(kv.Value, objects, times, kv.Key);
+        }
+
+        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<GameObject> objects, List<float> times, int label)
         {
             if (pieces == null || pieces.Count == 0) return;
             var solid = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
@@ -859,6 +1116,7 @@ namespace VirtueCore.Events
                 if (!opaque) VirtueCore.Models.DepthSorter.Attach(go, true);
                 float first = float.PositiveInfinity;
                 foreach (var p in group) first = Mathf.Min(first, p.Start);
+                EventLabels.Note(go, label);
                 objects.Add(go);
                 times.Add(first);
             }

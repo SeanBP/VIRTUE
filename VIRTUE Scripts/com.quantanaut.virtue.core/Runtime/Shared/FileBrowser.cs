@@ -15,7 +15,7 @@ namespace VirtueCore.Shared
     // as they do from the dropdown.
     //
     // The entries are the dropdown's own: built-in files listed by their path
-    // inside StreamingAssets ("BNL/EIC/ePIC Events") and the user's files by
+    // inside StreamingAssets ("BNL/EIC/ePIC") and the user's files by
     // their path inside the data folder (UserDataFolder), so a folder that is
     // in both shows both sets of files together. The user's files are marked.
     // On Mobile the window also adds files (Add File) and removes the ones

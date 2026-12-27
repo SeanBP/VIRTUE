@@ -69,6 +69,12 @@ namespace VirtueCore.Models
         // position in the included file; nested includes "a/b/<object>"),
         // what a tour's "alias/12" names. Empty for the file's own parts.
         public string include_ref = "";
+        // A still part of an event the file references from an include
+        // (EventModel): the include it came from ("ALIAS", "A/B" nested), and
+        // the reference's tags (see EventObject.referenced).
+        public string event_include = "";
+        public bool referenced;
+        public string[] ref_tags;
         // This entry's position in the file's "components" list, from 0 --
         // what a tour's numbers refer to. Set by ModelFile.FromJson. The
         // members of a collection a component names all share its position.
@@ -81,6 +87,12 @@ namespace VirtueCore.Models
         public float[] length = new float[] { -1f, -1f };
         public float inner_offset = 0f;
         public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
+        // A "revolved" tube (a scene tube that isn't an old toroid or cone):
+        // its profile as z, r pairs (a closed polygon, r >= 0) turned about
+        // local z, and its arc [start, end] in radians from local +x towards
+        // +y (null: a full turn). See ModelGeometry.MakeRevolved.
+        public float[] profile_zr;
+        public float[] arc;
 
         public float[] size = new float[] { 1f, 1f, 1f };
 
@@ -95,6 +107,10 @@ namespace VirtueCore.Models
         // A piece of a bent curve other than its middle one: named as the
         // curve (so it is picked with it) but without a name tag of its own.
         public bool no_tag;
+        // Where its name tag's bubble sits (the bottom of it), [x, y, z] from
+        // its position (a line's middle), in the file's units; null or empty:
+        // up and to the right of its corner, as every tag. ModelGeometry.CreateNameTag.
+        public float[] name_position;
         // ... and its neighbours' points past its ends (null at the curve's
         // own ends), so the pieces join mitred (LineSpec.PrevA, NextB).
         public float[] prev;

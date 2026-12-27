@@ -85,8 +85,8 @@ namespace VirtueCore.Editor
                 pack = "a", passphrase = PlatformerGame.CodePhrase, message = "",
                 paths = new[]
                 {
-                    new[] { "Platformer/Platformer Model.vscene.json", "Platformer/Platformer Model.vscene.json" },
-                    new[] { "Platformer/Platformer Events.vscene.json", "Platformer/Platformer Events.vscene.json" }
+                    new[] { "Platformer/Platformer Model.vworld.json", "Platformer/Platformer Model.vworld.json" },
+                    new[] { "Platformer/Platformer.vworld.json", "Platformer/Platformer.vworld.json" }
                 }
             },
             new Lock
@@ -96,8 +96,8 @@ namespace VirtueCore.Editor
                 paths = new[]
                 {
                     new[] { "Particle Physics/SSC", "Particle Physics/SSC" },
-                    new[] { "Platformer/Platformer Model.vscene.json", "Platformer/Platformer Model.vscene.json" },
-                    new[] { "Platformer/Platformer Events.vscene.json", "Platformer/Platformer Events.vscene.json" },
+                    new[] { "Platformer/Platformer Model.vworld.json", "Platformer/Platformer Model.vworld.json" },
+                    new[] { "Platformer/Platformer.vworld.json", "Platformer/Platformer.vworld.json" },
                     new[] { "SOURCES SSC.txt", "SOURCES SSC.txt" }
                 },
                 extras = new[] { new[] { "Platformer/README.txt", PlatformerReadme.TreeText } }

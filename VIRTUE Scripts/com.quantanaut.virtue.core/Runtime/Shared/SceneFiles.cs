@@ -5,24 +5,24 @@ using UnityEngine;
 
 namespace VirtueCore.Shared
 {
-    // The 4.0.0 one-tree layout: scene files (*.vscene.json) and tours
+    // The 4.0.0 one-tree layout: scene files (*.vworld.json) and tours
     // (*.vtour.json) organised by subject in one tree, in two places -- the
     // app's own (StreamingAssets, "app:/") and the user's data folder
     // (UserDataFolder, "user:/").
     //
     // An include is a path relative to the including file's folder, in that
-    // file's own place: "RHIC.vscene.json", "../EIC/EIC.vscene.json",
-    // "/Particle Physics/CERN/LHC/LHC.vscene.json" (from the root of its own
+    // file's own place: "RHIC.vworld.json", "../EIC/EIC.vworld.json",
+    // "/Particle Physics/CERN/LHC/LHC.vworld.json" (from the root of its own
     // place), or in a named place: "app:/...", "user:/...". ".." stops at the
     // root. A data-folder file looks for an include in the data folder first,
     // then at the same path in the app; an app file looks only in the app.
     //
     // Files are untrusted (anyone can share one), so an include can't leave
     // its place: drive letters, "\\server" and "//server" paths, NUL, links
-    // (reparse points) and anything that isn't a .vscene.json are refused.
+    // (reparse points) and anything that isn't a .vworld.json are refused.
     public static class SceneFiles
     {
-        public const string SceneExtension = ".vscene.json";
+        public const string SceneExtension = ".vworld.json";
         public const string TourExtension = ".vtour.json";
 
         // Set by an edition that uses the one-tree layout (Lite), before its
@@ -56,7 +56,7 @@ namespace VirtueCore.Shared
         public static bool IsTourPath(string path) =>
             path != null && path.EndsWith(TourExtension, StringComparison.OrdinalIgnoreCase);
 
-        // "LHC/ATLAS.vscene.json" -> "LHC/ATLAS"; other names unchanged.
+        // "LHC/ATLAS.vworld.json" -> "LHC/ATLAS"; other names unchanged.
         public static string StripExtension(string path)
         {
             if (IsScenePath(path)) return path.Substring(0, path.Length - SceneExtension.Length);
@@ -83,7 +83,7 @@ namespace VirtueCore.Shared
             if (f.StartsWith("//") || (f.Length >= 2 && f[1] == ':' && char.IsLetter(f[0])))
                 throw new FormatException("include \"" + file + "\": not a path inside VIRTUE's folders");
             if (!IsScenePath(f))
-                throw new FormatException("include \"" + file + "\": only scene files (" + SceneExtension + ") can be included");
+                throw new FormatException("include \"" + file + "\": only world files (" + SceneExtension + ") can be included");
 
             bool fromUser = Under(UserRoot, from, out string fromRel);
             if (!fromUser && !Under(AppRoot, from, out fromRel))
@@ -127,7 +127,7 @@ namespace VirtueCore.Shared
             throw new FormatException("include \"" + file + "\": no such file (" + (tried != null ? tried + ", " : "") + app + ")");
         }
 
-        // Whether path is inside root, and its path there ("a/b.vscene.json").
+        // Whether path is inside root, and its path there ("a/b.vworld.json").
         private static bool Under(string root, string path, out string relative)
         {
             relative = null;

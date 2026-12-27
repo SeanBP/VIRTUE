@@ -25,6 +25,7 @@ namespace VirtueCore.Events
             public Renderer[] renderers = Array.Empty<Renderer>();
             public float[] start = Array.Empty<float>();
             public float[] end = Array.Empty<float>();
+            public int[] labels = Array.Empty<int>();   // each renderer's object's EventLabels label
             public int[] byStart = Array.Empty<int>();
             public int[] byEnd = Array.Empty<int>();
             public ChangingColor[] changing = Array.Empty<ChangingColor>();   // colours that change, with their renderers' index
@@ -49,6 +50,7 @@ namespace VirtueCore.Events
             events = Array.Empty<Ev>();
             sources = Array.Empty<object[]>();
             counts = Array.Empty<int[]>();
+            EventLabels.ForgetObjects();
         }
 
         // Event i's objects of each kind, with their start times (same
@@ -86,21 +88,23 @@ namespace VirtueCore.Events
             var renderers = new List<Renderer>();
             var start = new List<float>();
             var end = new List<float>();
+            var labels = new List<int>();
             var changing = new List<ChangingColor>();
             var changingIndex = new List<int>();
             var shapes = new List<ChangingShape>();
             var shapeIndex = new List<int>();
-            Add(hits, hitTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
-            Add(blocks, blockTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
-            Add(clusters, clusterTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
-            Add(jets, jetTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
-            Add(tracks, trackTimes, renderers, start, end, changing, changingIndex, shapes, shapeIndex);
+            Add(hits, hitTimes, renderers, start, end, labels, changing, changingIndex, shapes, shapeIndex);
+            Add(blocks, blockTimes, renderers, start, end, labels, changing, changingIndex, shapes, shapeIndex);
+            Add(clusters, clusterTimes, renderers, start, end, labels, changing, changingIndex, shapes, shapeIndex);
+            Add(jets, jetTimes, renderers, start, end, labels, changing, changingIndex, shapes, shapeIndex);
+            Add(tracks, trackTimes, renderers, start, end, labels, changing, changingIndex, shapes, shapeIndex);
 
             var ev = new Ev
             {
                 renderers = renderers.ToArray(),
                 start = start.ToArray(),
                 end = end.ToArray(),
+                labels = labels.ToArray(),
                 changing = changing.ToArray(),
                 changingIndex = changingIndex.ToArray(),
                 shapes = shapes.ToArray(),
@@ -117,7 +121,7 @@ namespace VirtueCore.Events
             ReferenceEquals(src[k], list) && cnt[k] == N(list);
 
         private static void Add(IReadOnlyList<GameObject> objects, IReadOnlyList<float> times,
-                                List<Renderer> renderers, List<float> start, List<float> end,
+                                List<Renderer> renderers, List<float> start, List<float> end, List<int> labels,
                                 List<ChangingColor> changing, List<int> changingIndex,
                                 List<ChangingShape> shapes, List<int> shapeIndex)
         {
@@ -138,6 +142,7 @@ namespace VirtueCore.Events
                     shapeIndex.Add(renderers.Count);
                 }
                 renderers.Add(r);
+                labels.Add(EventLabels.Of(go));
                 start.Add(times[k]);
                 end.Add(go.TryGetComponent(out VanishAt v) ? v.end : float.NaN);
             }
@@ -179,14 +184,28 @@ namespace VirtueCore.Events
         {
             Ev ev = At(i);
             if (ev == null) return;
+            int[] byStart = ev.byStart;
+            int[] byEnd = ev.byEnd;
             if (t < ev.lastT)
             {
-                ev.reveal = 0;
-                ev.hide = 0;
+                // The clock gone back (a transition played backward, the
+                // slider): those not started by t hidden again, and those
+                // whose end is now ahead shown again (their start is before
+                // t, as their end is after it).
+                while (ev.reveal > 0 && !(ev.start[byStart[ev.reveal - 1]] <= t))
+                {
+                    Renderer r = ev.renderers[byStart[--ev.reveal]];
+                    if (r != null) r.enabled = false;
+                }
+                while (ev.hide > 0 && !(t > ev.end[byEnd[ev.hide - 1]]))
+                {
+                    int k = byEnd[--ev.hide];
+                    Renderer r = ev.renderers[k];
+                    if (r != null && ev.start[k] <= t && EventLabels.Shows(ev.labels[k])) r.enabled = true;
+                }
             }
             ev.lastT = t;
 
-            int[] byStart = ev.byStart;
             while (ev.reveal < byStart.Length)
             {
                 int k = byStart[ev.reveal];
@@ -194,10 +213,9 @@ namespace VirtueCore.Events
                 ev.reveal++;
                 if (t > ev.end[k]) continue;      // already over (NaN end: never)
                 Renderer r = ev.renderers[k];
-                if (r != null) r.enabled = true;
+                if (r != null && EventLabels.Shows(ev.labels[k])) r.enabled = true;   // (a tour stop's objects.show)
             }
 
-            int[] byEnd = ev.byEnd;
             while (ev.hide < byEnd.Length)
             {
                 int k = byEnd[ev.hide];
@@ -226,11 +244,30 @@ namespace VirtueCore.Events
         {
             Ev ev = At(i);
             if (ev == null) return;
-            foreach (Renderer r in ev.renderers)
-                if (r != null) r.enabled = true;
+            for (int k = 0; k < ev.renderers.Length; k++)
+            {
+                Renderer r = ev.renderers[k];
+                if (r != null && EventLabels.Shows(ev.labels[k])) r.enabled = true;
+            }
             ev.reveal = ev.byStart.Length;
             ev.hide = 0;
             ev.lastT = float.PositiveInfinity;
+        }
+
+        // The event's objects a tour stop outlines (objects.outline) get
+        // their outlines, the rest none.
+        public void ApplyOutlines(int i)
+        {
+            Ev ev = At(i);
+            if (ev == null) return;
+            for (int k = 0; k < ev.renderers.Length; k++)
+            {
+                Renderer r = ev.renderers[k];
+                if (r == null) continue;
+                GameObject go = r.gameObject;
+                bool on = EventLabels.Outlines(ev.labels[k]);
+                if (on || EventOutline.Has(go)) EventOutline.Set(go, on);
+            }
         }
 
         // Hides up to `batch` of the event's objects from `next` on; true

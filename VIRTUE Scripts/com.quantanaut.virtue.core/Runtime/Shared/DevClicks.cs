@@ -81,6 +81,11 @@ namespace VirtueCore.Shared
             {
                 System.IO.Directory.CreateDirectory(folder);
                 tex = ScreenCapture.CaptureScreenshotAsTexture();
+                // (opaque, as on screen: see-through parts leave the frame's
+                // alpha near 0, so they vanish wherever a viewer uses it)
+                Color32[] px = tex.GetPixels32();
+                for (int i = 0; i < px.Length; i++) px[i].a = 255;
+                tex.SetPixels32(px);
                 System.IO.File.WriteAllBytes(path, tex.EncodeToPNG());
                 Debug.Log("DevClicks: shot " + path);
             }

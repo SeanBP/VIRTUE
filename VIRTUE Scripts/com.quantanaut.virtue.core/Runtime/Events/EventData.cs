@@ -120,6 +120,24 @@ namespace VirtueCore.Events
         // Optional, as on model components: a name tag shown over the object
         // while it shows, following it (see EventNameTags).
         public string name = "";
+        // What a tour stop's objects.show / objects.outline name it by
+        // (SceneFormat; see EventLabels): its tags, whether it is one of the
+        // top file's top-level objects rather than an event's own, and the
+        // include it came from ("ALIAS", or "A/B" nested; "" for none).
+        public string[] tags;
+        public bool top;
+        public string include = "";
+        // An object of an event the file references from an include
+        // ({"event": "ALIAS/Name"}): what the top file's "*" shows, and the
+        // reference's own tags, which name it from the top file as well.
+        public bool referenced;
+        public string[] ref_tags;
+        // A top-level object's place in its file's "objects", from 0, static
+        // and moving objects counted together (a collection instance is one):
+        // what a tour's "12" / "ALIAS/12" names. -1 for others.
+        public int list_position = -1;
+        // (its EventLabels label, set when it is read)
+        [System.NonSerialized] public int label;
         // Optional: its draw order among event objects (lower drawn later,
         // on top); NaN, not given, is 0. See EventMaterials' bands.
         public float draw_order = float.NaN;
@@ -134,6 +152,9 @@ namespace VirtueCore.Events
         // degrees). The fields themselves hold the values at the start. Null
         // when there are none. See FormulaValues.
         [System.NonSerialized] public System.Collections.Generic.Dictionary<string, System.Func<double, double>[]> formulas;
+
+        // (a copy sharing its lists: EventFile changes what it replaces)
+        public EventObject ShallowCopy() => (EventObject)MemberwiseClone();
     }
 
     [System.Serializable]
@@ -153,6 +174,16 @@ namespace VirtueCore.Events
         public float time_after = -1f;
         public float speed = -1f;
         public int show_time = -1;
+        // Optional: the event's own units and display scale (a scene
+        // event's "units" and "scale"), over the header's for this event:
+        // its objects are in them, its clock runs in its time unit, and the
+        // grid and figures follow them while it plays. "" / not above 0 =
+        // the header's.
+        public string length_unit = "";
+        public string time_unit = "";
+        public string energy_unit = "";
+        public float scale = -1f;
+        public bool OwnUnits => !string.IsNullOrEmpty(length_unit) || scale > 0f;
     }
 
     [System.Serializable]
@@ -174,6 +205,10 @@ namespace VirtueCore.Events
         public float[] position;
         public float granularity;
         public float length;
+        // A bar from position along its own z (length long, granularity
+        // across), turned by its rotation ("rotation" in the file), as the
+        // hexahedron it was written as (SceneFormat).
+        public float[] euler_angles_deg = new float[] { 0f, 0f, 0f };
         // When it shows, in the header's time_unit ("time"; "time_ns" is its
         // older name). EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
@@ -264,6 +299,28 @@ namespace VirtueCore.Events
         // Nested array -- JsonUtility can't read it, so EventFile.FromJson
         // fills it in with a second pass.
         [System.NonSerialized] public float[][] vertices;
+        // Vertices that change: the 8 corners' x, y, z in one list of 24,
+        // some formulas of t (EventObject.formulas "corners"); vertices then
+        // hold their values at the start, and the mesh follows each frame.
+        public float[] corners;
+        // A tube instead (SceneFormat's event tubes other than jets), when
+        // profile_zr is given: its profile's z, r pairs, its arc [start, end]
+        // in radians (none: a full turn) and its sides (see Models.Revolved).
+        // Either may be formulas of t ("profile_zr", "arc"): the mesh is then
+        // made again when they change.
+        public float[] profile_zr;
+        public float[] arc;
+        public int sides;
+        // A stretched or turned spheroid instead (SceneFormat's solid event
+        // spheroids with three sizes or a rotation), when spheroid_size is
+        // given: a sphere's mesh scaled by its x, y, z sizes (as a model
+        // spheroid's), placed by position and rotation as a hexahedron is.
+        // Its sizes may be formulas of t ("spheroid_size"): its scale is then
+        // set again each frame.
+        public float[] spheroid_size;
+
+        public bool IsTube => profile_zr != null && profile_zr.Length > 0;
+        public bool IsSpheroid => spheroid_size != null && spheroid_size.Length == 3;
     }
 
     // One straight segment between two ends. Between two points ("start" and

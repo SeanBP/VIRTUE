@@ -91,10 +91,9 @@ namespace VirtueCore.Shared
                     case "time" when time: header["time_unit"] = s; break;
                     case "energy" when energy: header["energy_unit"] = s; break;
                     case "angle":
+                        // (a name VIRTUE doesn't know: radians)
                         string a = s.Trim().ToLowerInvariant();
-                        if (a == "deg" || a == "degree" || a == "degrees") radiansPerAngle = Math.PI / 180.0;
-                        else if (a == "rad" || a == "radian" || a == "radians") radiansPerAngle = 1.0;
-                        else throw new FormatException(where + ": units.angle must be \"deg\" or \"rad\"");
+                        radiansPerAngle = a == "deg" || a == "degree" || a == "degrees" ? Math.PI / 180.0 : 1.0;
                         break;
                     default:
                         throw new FormatException(where + ": unknown unit \"" + kv.Key + "\"");
@@ -112,6 +111,9 @@ namespace VirtueCore.Shared
         {
             if (!obj.TryGetValue("color", out object c)) return;
             obj.Remove("color");
+            // (the whole colour keyed, {"keys": [[t, r, g, b(, a)], ...]}: read
+            // as one keyed channel each, as [{"keys": [[t, r], ...]}, ...])
+            if (formulas && VirtueCore.Events.Keyframes.Is(c)) c = ColorKeyChannels((Dictionary<string, object>)c, where);
             if (c is List<object> list)
             {
                 if (list.Count != 4 && list.Count != 3)
@@ -154,6 +156,32 @@ namespace VirtueCore.Shared
                 }
             }
             throw new FormatException(where + ": \"color\" must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a]");
+        }
+
+        private static List<object> ColorKeyChannels(Dictionary<string, object> keyed, string where)
+        {
+            if (!(keyed["keys"] is List<object> rows) || rows.Count == 0)
+                throw new FormatException(where + ": \"color\" keys must be [[t, r, g, b, a], ...]");
+            int width = rows[0] is List<object> r0 ? r0.Count - 1 : 0;
+            if (width != 3 && width != 4)
+                throw new FormatException(where + ": \"color\" keys must be [t, r, g, b] or [t, r, g, b, a]");
+            var channels = new List<object>(4);
+            for (int k = 0; k < width; k++)
+            {
+                var one = new List<object>(rows.Count);
+                foreach (object r in rows)
+                {
+                    if (!(r is List<object> row) || row.Count != width + 1)
+                        throw new FormatException(where + ": every \"color\" key needs the same " + (width + 1) + " numbers");
+                    one.Add(new List<object> { row[0], row[k + 1] });
+                }
+                var channel = new Dictionary<string, object>();
+                foreach (var kv in keyed) if (kv.Key != "keys") channel[kv.Key] = kv.Value;
+                channel["keys"] = one;
+                channels.Add(channel);
+            }
+            if (width == 3) channels.Add(1.0);
+            return channels;
         }
 
         private static void Rename(Dictionary<string, object> obj, string from, string to)
@@ -292,8 +320,27 @@ namespace VirtueCore.Shared
                         }
                         evt.Remove("playback");
                     }
+                    // The event's own units and scale (a scene's, from
+                    // SceneFormat): its objects are in them.
+                    double evRad = rad;
+                    if (evt.TryGetValue("units", out object eu))
+                    {
+                        var own2 = new Dictionary<string, object> { { "units", eu } };
+                        evRad = ReadUnits(own2, where, true, true);
+                        data["length_unit"] = own2.TryGetValue("length_unit", out object lu) ? lu : header.TryGetValue("length_unit", out object hl) ? hl : "mm";
+                        data["time_unit"] = own2.TryGetValue("time_unit", out object tu) ? tu : header.TryGetValue("time_unit", out object ht) ? ht : "ns";
+                        data["energy_unit"] = own2.TryGetValue("energy_unit", out object enu) ? enu : header.TryGetValue("energy_unit", out object he) ? he : "GeV";
+                        evt.Remove("units");
+                    }
+                    if (evt.TryGetValue("scale", out object esc))
+                    {
+                        if (!(esc is double sd) || !(sd > 0) || double.IsInfinity(sd))
+                            throw new FormatException(where + ": \"scale\" must be a number above 0");
+                        data["scale"] = sd;
+                        evt.Remove("scale");
+                    }
                     if (data.Count > 0) evt["event_data"] = data;
-                    NormalizeObjectLists(evt, where, typeDefaults, rad, collections);
+                    NormalizeObjectLists(evt, where, typeDefaults, evRad, collections);
                 }
             }
         }
@@ -345,13 +392,20 @@ namespace VirtueCore.Shared
         private static void NormalizeEventObject(Dictionary<string, object> obj, string type, string where,
             Dictionary<string, object> defaults, double rad)
         {
+            // (an included scene's object, in its own file's angle unit)
+            if (obj.TryGetValue(SceneFormat.IncludeRad, out object ir) && ir is double ird)
+            {
+                rad = ird;
+                obj.Remove(SceneFormat.IncludeRad);
+            }
             // (after the defaults, which may have brought an old name in)
             Fill(obj, defaults);
             foreach (string key in obj.Keys)
                 if (OldObjectFields.Contains(key))
                     Reject(obj, where, key);
 
-            ReadGlow(obj, where, type == "particles" || type == "hits" || type == "tracks" || type == "lines", true);
+            ReadGlow(obj, where, type == "particles" || type == "hits" || type == "tracks" || type == "lines" ||
+                                 (type == "hexahedrons" && obj.ContainsKey("spheroid_size")), true);
             ReadFormulaFields(obj, type, where, rad);
             ReadColor(obj, where, true);
             Angles(obj, "angles", "angle_rad", rad, false, where);
@@ -414,8 +468,8 @@ namespace VirtueCore.Shared
             { "hits", new[] { "position", "size", "glow" } },
             { "particles", new[] { "size", "glow" } },
             { "blocks", new[] { "position", "size", "rotation" } },
-            { "hexahedrons", new[] { "position", "rotation" } },
-            { "clusters", new[] { "position", "length", "granularity" } },
+            { "hexahedrons", new[] { "position", "rotation", "corners", "profile_zr", "arc", "spheroid_size", "glow" } },
+            { "clusters", new[] { "position", "length", "granularity", "rotation" } },
             { "jets", new[] { "position", "length", "angles", "R" } },
             { "tracks", new[] { "width", "glow" } },
             { "lines", new[] { "thickness", "glow" } },
@@ -435,6 +489,9 @@ namespace VirtueCore.Shared
         {
             if (!FormulaFields.TryGetValue(type, out string[] fields)) return;
             Dictionary<string, object> formulas = null;
+            // (keyframes, {"keys": [[t, ...], ...]}, read as formulas: the
+            // whole value keyed, or values in its list)
+            const bool keys = true;
             foreach (string key in fields)
             {
                 if (!obj.TryGetValue(key, out object v)) continue;
@@ -443,11 +500,21 @@ namespace VirtueCore.Shared
                     (formulas ??= new Dictionary<string, object>())[key] = new List<object> { v };
                     obj[key] = 1.0;
                 }
-                else if (v is List<object> list && list.Exists(x => x is string))
+                else if (keys && VirtueCore.Events.Keyframes.Is(v))
+                {
+                    // (the whole value keyed: its keys' values in place of the numbers)
+                    var rows = ((Dictionary<string, object>)v)["keys"] as List<object>;
+                    int w = rows != null && rows.Count > 0 && rows[0] is List<object> r0 ? r0.Count - 1 : 1;
+                    (formulas ??= new Dictionary<string, object>())[key] = v;
+                    var ones = new List<object>(w);
+                    for (int k = 0; k < w; k++) ones.Add(1.0);
+                    obj[key] = w == 1 ? (object)1.0 : ones;
+                }
+                else if (v is List<object> list && list.Exists(x => x is string || (keys && VirtueCore.Events.Keyframes.Is(x))))
                 {
                     foreach (object x in list)
-                        if (!(x is string) && !(x is double))
-                            throw new FormatException(where + ": \"" + key + "\" values must be numbers or formulas of t");
+                        if (!(x is string) && !(x is double) && !(keys && VirtueCore.Events.Keyframes.Is(x)))
+                            throw new FormatException(where + ": \"" + key + "\" values must be numbers, formulas of t or keyframes");
                     (formulas ??= new Dictionary<string, object>())[key] = list;
                     obj[key] = list.ConvertAll(x => x is double ? x : (object)1.0);
                 }
@@ -638,7 +705,7 @@ namespace VirtueCore.Shared
             double value;
             if (g is bool b) value = b ? 1.0 : -1.0;
             else if (g is double d && d >= 0.0 && d <= 1.0) value = d;
-            else if (formula && g is string)
+            else if (formula && (g is string || VirtueCore.Events.Keyframes.Is(g)))
             {
                 if (!allowed) throw new FormatException(where + ": " + GlowOnlyMessage);
                 return;

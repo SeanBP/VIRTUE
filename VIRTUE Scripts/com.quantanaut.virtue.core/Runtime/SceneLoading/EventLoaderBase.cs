@@ -121,7 +121,7 @@ namespace VirtueCore.SceneLoading
         private float[] trackerGeometry;
 
         // (also read by DevProbe, by name)
-        public string filename = "Particle Physics/BNL/EIC/ePIC Events.vscene.json";
+        public string filename = "Particle Physics/BNL/EIC/ePIC.vworld.json";
         protected string lastFilename = null;
         private string targetVersion = VirtueCore.Shared.FileFormat.Version;
         // Only format FileFormat.Version is read: no older versions.
@@ -135,6 +135,10 @@ namespace VirtueCore.SceneLoading
         private float fileSpeed = 5f;
         private float fileBefore = 10f;
         private float fileAfter = 50f;
+        // (as the header gives them, negative or out of range: not given)
+        private float headerBefore = -1f, headerAfter = -1f, headerSpeed = -1f;
+        private string headerTimeUnit = "ns", headerEnergyUnit = "GeV", headerLengthUnit = "mm";
+        private float longestTime = 0f;
         private float speedScale = 1f;
         protected Slider speedSlider;
         private UnityEngine.UI.Text speedCaption;
@@ -162,15 +166,31 @@ namespace VirtueCore.SceneLoading
         private void PlannedPlayback(int i, out float startAt, out float rate)
         {
             Event_Data own = eventPlayback != null && i >= 0 && i < eventPlayback.Length ? eventPlayback[i] : null;
-            float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, fileSpeed, EventHeaderMath.MaxSpeed) : fileSpeed;
+            float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, FileSpeedOf(i), EventHeaderMath.MaxSpeed) : FileSpeedOf(i);
             float s = Mathf.Min(evtSpeed * speedScale, EventHeaderMath.MaxSpeed);
-            float before = own != null ? EventHeaderMath.Own(own.time_before, fileBefore, EventHeaderMath.MaxTime) : fileBefore;
+            float before = own != null ? EventHeaderMath.Own(own.time_before, FileBeforeOf(i), EventHeaderMath.MaxTime) : FileBeforeOf(i);
             OverridePlayback(ref s, ref before);
             startAt = -before;
             rate = inTour ? 0f : s / LightSpeed;
         }
 
-        private float EventClock() => clockBase + (VirtueCore.Events.EventClock.PlayTime - clockStart) * clockSpeed / LightSpeed;
+        private float EventClock() => sceneClocked ? sceneSeconds * clockSpeed / LightSpeed
+                                                   : clockBase + (VirtueCore.Events.EventClock.PlayTime - clockStart) * clockSpeed / LightSpeed;
+
+        // A tour transition's collision runs on the transition's clock
+        // (seconds since it began, set each frame by the tour; backward when
+        // Back plays the transition in reverse) rather than on real time. An
+        // event that loops wraps round its span on it.
+        private bool sceneClocked;
+        private float sceneSeconds;
+
+        public void SetSceneClock(float seconds)
+        {
+            sceneClocked = true;
+            sceneSeconds = seconds;
+        }
+
+        public void ReleaseSceneClock() => sceneClocked = false;
         protected List<string> fileNames = new List<string>();
         protected List<string> displayNames = new List<string>();
         // Event files whose header has "hidden": true -- kept out of the
@@ -503,6 +523,8 @@ namespace VirtueCore.SceneLoading
             loadingTour = false;
             inTour = false;
             VirtueCore.Events.NameTagLabel.InTour = false;
+            ApplyStop(null);
+            VirtueCore.Models.EventModel.SetNoEvent(false);
 
             if (!tourReturnState.HasValue)
                 return;
@@ -569,8 +591,16 @@ namespace VirtueCore.SceneLoading
         // Starts a tour scene's event. Replaces any scene event that hasn't
         // started yet, so skipping through scenes only ever plays the one the
         // user lands on.
+        // clocked: a transition's collision, on the clock SetSceneClock sets.
+        public void AnimateEvent(EventSettings settings, bool clocked)
+        {
+            AnimateEvent(settings);
+            sceneClocked = clocked;
+        }
+
         public void AnimateEvent(EventSettings settings)
         {
+            sceneClocked = false;
             if (animateEventCoroutine != null) StopCoroutine(animateEventCoroutine);
             animateEventCoroutine = StartCoroutine(AnimateEventCoroutine(settings));
         }
@@ -580,6 +610,7 @@ namespace VirtueCore.SceneLoading
         // event only starts once the camera has arrived.
         public void ClearTourEvent()
         {
+            sceneClocked = false;
             if (animateEventCoroutine != null) StopCoroutine(animateEventCoroutine);
             animateEventCoroutine = StartCoroutine(ClearTourEventCoroutine());
         }
@@ -589,7 +620,28 @@ namespace VirtueCore.SceneLoading
             yield return new WaitUntil(() => activeCoroutines == 0);
             tourAfter = float.NaN;
             StartClearHits();
+            ApplyStop(null);
             animateEventCoroutine = null;
+        }
+
+        // What a tour stop shows of the event's objects and outlines
+        // (EventLabels); null: everything shows, nothing is outlined.
+        private bool stopOutlined;
+        private void ApplyStop(EventSettings settings)
+        {
+            if (settings == null && !EventLabels.Filtering) return;
+            if (settings == null) EventLabels.SetStop(null, null, false);
+            else EventLabels.SetStop(settings.show, settings.outline, true);
+            particles.StopChanged();
+            VirtueCore.Models.EventModel.StopChanged();
+            // (outlines on the objects the stop names, off on the last stop's)
+            if (EventLabels.AnyOutline || stopOutlined)
+            {
+                if (stopOutlined) EventOutline.SetAll(false);
+                SyncPlayback(iEvt);
+                if (EventLabels.AnyOutline) playback.ApplyOutlines(iEvt);
+                stopOutlined = EventLabels.AnyOutline;
+            }
         }
 
         private IEnumerator AnimateEventCoroutine(EventSettings settings)
@@ -609,12 +661,18 @@ namespace VirtueCore.SceneLoading
             {
                 iEvt = settings.index;
 
+                // (a 4.0.0 tour's stop: its objects.show / objects.outline for the event's objects)
+                ApplyStop(settings.filtered ? settings : null);
+                if (inTour) VirtueCore.Models.EventModel.SetNoEvent(false);
                 AnimateHits();
             }
             else
             {
                 looping = false;
                 animating = false;
+                // (a tour stop with no event shows no event objects: the last
+                // event's still parts go with it)
+                if (inTour) VirtueCore.Models.EventModel.SetNoEvent(true);
             }
         }
 
@@ -635,6 +693,7 @@ namespace VirtueCore.SceneLoading
         {
             // (a tour started again before its file loaded: only the last one)
             if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
+            tourBar = null;   // (each scene sets its own)
             VirtueCore.Events.NameTagLabel.InTour = true;   // (so its events are built without tags)
             tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
         }
@@ -701,10 +760,7 @@ namespace VirtueCore.SceneLoading
             {
                 EventInfo.text = "";
                 Experiment.text = "";
-                MaxText.text = "";
-                MinText.text = "";
-                LogColorbar.SetActive(false);
-                LinColorbar.SetActive(false);
+                TourColorBar();
             }
         }
 
@@ -939,8 +995,8 @@ namespace VirtueCore.SceneLoading
             catch (Exception ex)
             {
                 bar?.Hide();
-                errorText.text = "Error reading scene file: " + ex.Message;
-                UnityEngine.Debug.LogError("Error reading scene file: " + ex.Message);
+                errorText.text = "Error reading world file: " + ex.Message;
+                UnityEngine.Debug.LogError("Error reading world file: " + ex.Message);
                 // Finish the load as "nothing loaded" -- leaving loadingEvent set
                 // here used to leave anything waiting for the load (starting or
                 // leaving a tour, the next file) waiting forever.
@@ -961,6 +1017,7 @@ namespace VirtueCore.SceneLoading
                 // buttons index the per-event arrays at iEvt every frame.
                 int numEvents = eventDataWrapper.events != null ? eventDataWrapper.events.Count : 0;
                 InitializeEventArrays(Math.Max(numEvents, 1));
+                for (int i = 0; i < numEvents; i++) SetEventUnits(i, eventDataWrapper.events[i]?.event_data);
 
                 try { particles.AddHeader(eventDataWrapper.header.particles, EventGeometry.MakeMaterial); }
                 catch (Exception ex)
@@ -985,7 +1042,7 @@ namespace VirtueCore.SceneLoading
                     try
                     {
                         ParseEnergyScale(eventDataWrapper.events[i].event_data, i);
-                        (hitObjects[i], hitTime[i]) = EventGeometry.CreateHitObjects(eventDataWrapper.events[i].hits, totScale, EventGeometry.MakeMaterial);
+                        (hitObjects[i], hitTime[i]) = EventGeometry.CreateHitObjects(eventDataWrapper.events[i].hits, TotScaleOf(i), EventGeometry.MakeMaterial);
                     }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                     yield return null;
@@ -993,7 +1050,15 @@ namespace VirtueCore.SceneLoading
 
                     if (eventOk)
                     {
-                        try { (blockObjects[i], blockTime[i]) = EventGeometry.CreateBlockObjects(eventDataWrapper.events[i], totScale, EventGeometry.MakeMaterial); }
+                        // (stretched glows whose shape never changes go into
+                        // the event's glow batches, EventParticles.AddGlows)
+                        var batchedGlows = new List<GlowBatch.Item>();
+                        try
+                        {
+                            (blockObjects[i], blockTime[i]) = EventGeometry.CreateBlockObjects(eventDataWrapper.events[i], TotScaleOf(i),
+                                EventGeometry.MakeMaterial, batchedGlows, particles.Scale);
+                            particles.AddGlows(i, batchedGlows);
+                        }
                         catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                     }
                     yield return null;
@@ -1001,7 +1066,7 @@ namespace VirtueCore.SceneLoading
 
                     if (eventOk)
                     {
-                        try { (clusterObjects[i], clusterTime[i]) = EventGeometry.CreateClusterObjects(eventDataWrapper.events[i].clusters, totScale, EventGeometry.MakeMaterial); }
+                        try { (clusterObjects[i], clusterTime[i]) = EventGeometry.CreateClusterObjects(eventDataWrapper.events[i].clusters, TotScaleOf(i), EventGeometry.MakeMaterial); }
                         catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                     }
                     yield return null;
@@ -1009,7 +1074,7 @@ namespace VirtueCore.SceneLoading
 
                     if (eventOk)
                     {
-                        try { (jetObjects[i], jetTime[i]) = EventGeometry.CreateJetObjects(eventDataWrapper.events[i].jets, totScale, EventGeometry.MakeMaterial); }
+                        try { (jetObjects[i], jetTime[i]) = EventGeometry.CreateJetObjects(eventDataWrapper.events[i].jets, TotScaleOf(i), EventGeometry.MakeMaterial); }
                         catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                     }
                     yield return null;
@@ -1017,7 +1082,7 @@ namespace VirtueCore.SceneLoading
 
                     if (eventOk)
                     {
-                        try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i], units, scale, trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, eScale, nsPerTimeUnit); }
+                        try { (trackObjects[i], trackTime[i]) = EventGeometry.CreateTrackObjects(eventDataWrapper.events[i], UnitsOf(i), ScaleOf(i), trackerGeometry, trackSegmentLength, headerBField, bFieldDirection, EScaleOf(i), NsOf(i)); }
                         catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
                     }
                     yield return null;
@@ -1057,6 +1122,9 @@ namespace VirtueCore.SceneLoading
                 }
 
                 // The events' still objects, as model parts (see EventModel).
+                var ownScales = new float[numEvents];
+                for (int i = 0; i < numEvents; i++) ownScales[i] = EventHasOwnUnits(i) ? TotScaleOf(i) : 0f;
+                VirtueCore.Models.EventModel.UseEventScales(ownScales);
                 VirtueCore.Models.EventModel.Use(eventDataWrapper, totScale);
             }
             else
@@ -1094,10 +1162,14 @@ namespace VirtueCore.SceneLoading
             headerExperiment = LegacyField.Resolve(eventDataWrapper.header.title, eventDataWrapper.header.experiment);
             headerBField = eventDataWrapper.header.tracker_settings.B_field_T;
 
-            energy_unit = eventDataWrapper.header.energy_unit;
-            timeUnit = eventDataWrapper.header.time_unit;
+            energy_unit = headerEnergyUnit = eventDataWrapper.header.energy_unit;
+            timeUnit = headerTimeUnit = eventDataWrapper.header.time_unit;
+            headerLengthUnit = eventDataWrapper.header.length_unit;
+            longestTime = EventHeaderMath.LongestTime(eventDataWrapper);
             // The clock stays on one line, however long its unit's readings.
-            VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, EventHeaderMath.LongestTime(eventDataWrapper)));
+            VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, longestTime));
+            // (the grid and figures: the file's until an event of its own units plays)
+            VirtueCore.Models.ModelScale.FromPlayingEvent(1f, "m", false);
             showTime = eventDataWrapper.header.show_time;
             nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
             color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
@@ -1127,7 +1199,7 @@ namespace VirtueCore.SceneLoading
                 }
                 // A scene is one file: its static objects (and its includes')
                 // are the Model menu's side of the same file.
-                else if (componentMaker != null && filename.EndsWith(".vscene.json", StringComparison.OrdinalIgnoreCase))
+                else if (componentMaker != null && filename.EndsWith(".vworld.json", StringComparison.OrdinalIgnoreCase))
                 {
                     componentMaker.LoadModelFile(filename);
                 }
@@ -1149,6 +1221,7 @@ namespace VirtueCore.SceneLoading
         // for the file's scale, rather than keeping the previous file's.
         private void ApplyTimingSettings(float timeBefore, float timeAfter, float newSpeed)
         {
+            headerBefore = timeBefore; headerAfter = timeAfter; headerSpeed = newSpeed;
             fileSpeed = newSpeed >= 0f && newSpeed <= EventHeaderMath.MaxSpeed ? newSpeed : 0.001f * 5f / totScale;
             fileBefore = timeBefore >= 0f && timeBefore <= EventHeaderMath.MaxTime ? timeBefore : 0.001f * 15f / totScale;
             fileAfter = timeAfter >= 0f && timeAfter <= EventHeaderMath.MaxTime ? timeAfter : 0.001f * 60f / totScale;
@@ -1211,7 +1284,79 @@ namespace VirtueCore.SceneLoading
             adoptedEvents = 0;
 
             particles.Reset(numEvents, units, scale, nsPerTimeUnit, eScale, headerBField, bFieldDirection);
+            evOwn = new bool[numEvents];
+            evUnits = new float[numEvents];
+            evScale = new float[numEvents];
+            evNs = new double[numEvents];
+            evEScale = new double[numEvents];
+            evLengthUnit = new string[numEvents];
+            evTimeUnit = new string[numEvents];
+            evEnergyUnit = new string[numEvents];
+            for (int i = 0; i < numEvents; i++) SetEventUnits(i, null);
+            appliedUnits = -2;
         }
+
+        // ---- Events in units of their own ----
+        // A scene event may give its own "units" and "scale" (Event_Data
+        // length_unit, ..., scale): it is built in them, its clock runs in its
+        // time unit, its playback defaults are worked out at its scale, and
+        // while it plays the grid and figures follow it (ModelScale). The
+        // file's apply to everything else.
+        private bool[] evOwn = new bool[0];
+        private float[] evUnits = new float[0], evScale = new float[0];
+        private double[] evNs = new double[0], evEScale = new double[0];
+        private string[] evLengthUnit = new string[0], evTimeUnit = new string[0], evEnergyUnit = new string[0];
+        private int appliedUnits = -2;   // the event whose units the clock and grid show (-1: the file's)
+
+        private bool EventHasOwnUnits(int i) => i >= 0 && i < evOwn.Length && evOwn[i];
+        private float UnitsOf(int i) => EventHasOwnUnits(i) ? evUnits[i] : units;
+        private float ScaleOf(int i) => EventHasOwnUnits(i) ? evScale[i] : scale;
+        private float TotScaleOf(int i) => UnitsOf(i) * ScaleOf(i);
+        private double NsOf(int i) => EventHasOwnUnits(i) ? evNs[i] : nsPerTimeUnit;
+        private double EScaleOf(int i) => EventHasOwnUnits(i) ? evEScale[i] : eScale;
+        private string TimeUnitOf(int i) => EventHasOwnUnits(i) ? evTimeUnit[i] : headerTimeUnit;
+        private string EnergyUnitOf(int i) => EventHasOwnUnits(i) ? evEnergyUnit[i] : headerEnergyUnit;
+
+        private void SetEventUnits(int i, Event_Data own)
+        {
+            evOwn[i] = false;
+            if (own == null || !own.OwnUnits) return;
+            evOwn[i] = true;
+            evLengthUnit[i] = string.IsNullOrEmpty(own.length_unit) ? headerLengthUnit : own.length_unit;
+            evTimeUnit[i] = string.IsNullOrEmpty(own.time_unit) ? headerTimeUnit : own.time_unit;
+            evEnergyUnit[i] = string.IsNullOrEmpty(own.energy_unit) ? headerEnergyUnit : own.energy_unit;
+            evUnits[i] = EventHeaderMath.LengthUnitToScale(evLengthUnit[i]);
+            evScale[i] = own.scale > 0f ? own.scale : scale;
+            evNs[i] = EventHeaderMath.NsPerTimeUnit(new Header { time_unit = evTimeUnit[i] });
+            evEScale[i] = EventHeaderMath.EnergyUnitToScale(evEnergyUnit[i].ToLowerInvariant());
+            // (particles are shown at the file's scale: theirs as a ratio)
+            particles.SetEventUnits(i, evUnits[i], scale > 0f ? evScale[i] / scale : 1f, evNs[i], evEScale[i]);
+        }
+
+        // The playing event's units on the clock, the energy labels, the
+        // grid and the figures (the file's for an event without its own).
+        private void ApplyEventUnits(int i)
+        {
+            int want = EventHasOwnUnits(i) ? i : -1;
+            if (want == appliedUnits) return;
+            appliedUnits = want;
+            timeUnit = TimeUnitOf(i);
+            energy_unit = EnergyUnitOf(i);   // (the labels follow: EnergyLabels)
+            VirtueCore.Shared.ClockFit.Fit(timeText, timeUnit, Mathf.Max(9999f, longestTime));
+            if (want >= 0)
+                VirtueCore.Models.ModelScale.FromPlayingEvent(TotScaleOf(i), evLengthUnit[i], true);
+            else
+                VirtueCore.Models.ModelScale.FromPlayingEvent(1f, "m", false);
+        }
+
+        // The file's speed and times before and after for event i: the
+        // header's if it gives them, else the defaults for the event's scale.
+        private float FileSpeedOf(int i) =>
+            EventHasOwnUnits(i) && !(headerSpeed >= 0f && headerSpeed <= EventHeaderMath.MaxSpeed) ? 0.001f * 5f / TotScaleOf(i) : fileSpeed;
+        private float FileBeforeOf(int i) =>
+            EventHasOwnUnits(i) && !(headerBefore >= 0f && headerBefore <= EventHeaderMath.MaxTime) ? 0.001f * 15f / TotScaleOf(i) : fileBefore;
+        private float FileAfterOf(int i) =>
+            EventHasOwnUnits(i) && !(headerAfter >= 0f && headerAfter <= EventHeaderMath.MaxTime) ? 0.001f * 60f / TotScaleOf(i) : fileAfter;
 
         private void EmptyEventArrays(int i)
         {
@@ -1256,6 +1401,8 @@ namespace VirtueCore.SceneLoading
             VirtueCore.Models.EventModel.Select(iEvt);
             if (loadingEvent == false)
             {
+                // Its units (an event of its own units) on the clock and grid.
+                ApplyEventUnits(iEvt);
                 // Another file loaded since the platformer's: no longer quiet.
                 if (quietFile != null && !Quiet) quietFile = null;
                 if (!inTour)
@@ -1287,12 +1434,12 @@ namespace VirtueCore.SceneLoading
                 Event_Data own = OwnPlayback;
                 if (!inTour)
                 {
-                    float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, fileSpeed, EventHeaderMath.MaxSpeed) : fileSpeed;
+                    float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, FileSpeedOf(iEvt), EventHeaderMath.MaxSpeed) : FileSpeedOf(iEvt);
                     speed = Mathf.Min(evtSpeed * speedScale, EventHeaderMath.MaxSpeed);
-                    timeBeforeCollision = own != null ? EventHeaderMath.Own(own.time_before, fileBefore, EventHeaderMath.MaxTime) : fileBefore;
+                    timeBeforeCollision = own != null ? EventHeaderMath.Own(own.time_before, FileBeforeOf(iEvt), EventHeaderMath.MaxTime) : FileBeforeOf(iEvt);
                     OverridePlayback(ref speed, ref timeBeforeCollision);
                 }
-                float evtAfter = own != null ? EventHeaderMath.Own(own.time_after, fileAfter, EventHeaderMath.MaxTime) : fileAfter;
+                float evtAfter = own != null ? EventHeaderMath.Own(own.time_after, FileAfterOf(iEvt), EventHeaderMath.MaxTime) : FileAfterOf(iEvt);
                 timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : evtAfter;
 
                 // The speed changed (the slider moved): the clock carries on
@@ -1323,7 +1470,14 @@ namespace VirtueCore.SceneLoading
                             ? EventHeaderMath.FormatTime(LoopClock(elapsedTime) - timeBeforeCollision, timeUnit)
                             : "";
 
-                        if (looping)
+                        if (sceneClocked)
+                        {
+                            // (a transition's: wrapped, not restarted, so it
+                            // can run either way)
+                            float span = timeBeforeCollision + timeAfterCollision;
+                            if (EventRepeats && span > 0f) elapsedTime = Mathf.Repeat(elapsedTime, span);
+                        }
+                        else if (looping)
                         {
                             if ((activeCoroutines == 0) && (elapsedTime > timeBeforeCollision + timeAfterCollision) &&
                                 VirtueCore.Events.EventClock.PlayTime - start_time >= EventHeaderMath.MinLoopSeconds)
@@ -1370,11 +1524,55 @@ namespace VirtueCore.SceneLoading
             {
                 EventInfo.text = "";
                 Experiment.text = "";
+                timeText.text = "";
+                TourColorBar();
+            }
+        }
+
+        // A tour scene's color bar (its "color_bar"): in a tour the bar shows
+        // only for a scene that asks for it, in its scale (else the event
+        // file's), labelled with its range (else the event's).
+        private VirtueCore.Tours.TourColorBar tourBar;
+        private float?[] tourMin = new float?[1], tourMax = new float?[1];
+        private readonly VirtueCore.Shared.EnergyLabels tourMinLabel = new VirtueCore.Shared.EnergyLabels();
+        private readonly VirtueCore.Shared.EnergyLabels tourMaxLabel = new VirtueCore.Shared.EnergyLabels();
+
+        public void SetTourColorBar(VirtueCore.Tours.TourColorBar bar)
+        {
+            tourBar = bar != null && bar.show ? bar : null;
+            // (new arrays, so the labels are made again)
+            bool ranged = tourBar != null && tourBar.range != null && tourBar.range.Length == 2;
+            tourMin = new float?[] { ranged ? tourBar.range[0] : (float?)null };
+            tourMax = new float?[] { ranged ? tourBar.range[1] : (float?)null };
+        }
+
+        private void TourColorBar()
+        {
+            if (tourBar == null)
+            {
                 MaxText.text = "";
                 MinText.text = "";
-                timeText.text = "";
                 LogColorbar.SetActive(false);
                 LinColorbar.SetActive(false);
+                return;
+            }
+            bool log = !string.IsNullOrEmpty(tourBar.scale) ? tourBar.scale == "log" : color_bar != null && color_bar.Contains("log");
+            LogColorbar.SetActive(log);
+            LinColorbar.SetActive(!log);
+            if (tourMin[0] != null)
+            {
+                MinText.text = tourMinLabel.Get(tourMin, 0, energy_unit);
+                MaxText.text = tourMaxLabel.Get(tourMax, 0, energy_unit);
+            }
+            else if (maxTexts != null && iEvt >= 0 && iEvt < maxTexts.Length && maxTexts[iEvt] != null && minTexts[iEvt] != null)
+            {
+                MaxText.text = maxLabels.Get(maxTexts, iEvt, energy_unit);
+                MinText.text = minLabels.Get(minTexts, iEvt, energy_unit);
+            }
+            else
+            {
+                MaxText.text = "";
+                MinText.text = "";
             }
         }
 
@@ -1425,6 +1623,16 @@ namespace VirtueCore.SceneLoading
         }
 
 #if VIRTUE_DEV
+        // DEV builds only, for probes: every moving solid's outline in the
+        // current objects on or off ("EventLoader.DevOutlines=1"). Moving
+        // objects get outlines only through tour stops (objects.outline).
+        public void DevOutlines(string arg)
+        {
+            bool on = arg.Trim() == "1";
+            EventOutline.SetAll(on);
+            particles.SetOutlines(on);
+        }
+
         // DEV builds: the current event as it is at event time t (the clock's
         // reading), paused there, for DevProbe dumps ("EventLoader.DevAt=2.5";
         // "2.5@1": event 1 at 2.5).
@@ -1455,7 +1663,10 @@ namespace VirtueCore.SceneLoading
             playback.Advance(iEvt, t);
             Shader.SetGlobalFloat(EventNowId, t);
             particles.Animate(iEvt, t);
-            UnityEngine.Debug.Log("DevAt " + arg + " event " + iEvt);
+            // (the clock as playing would show it, in the event's units)
+            ApplyEventUnits(iEvt);
+            timeText.text = hasEventContent && ShowsTime && !Quiet ? EventHeaderMath.FormatTime(t, timeUnit) : "";
+            UnityEngine.Debug.Log("DevAt " + arg + " event " + iEvt + ", clock " + timeText.text);
         }
 #endif
 
@@ -1553,7 +1764,7 @@ namespace VirtueCore.SceneLoading
             }
 
             // Every scene file in the tree, as paths relative to StreamingAssets
-            // ("Particle Physics/CERN/LHC/CMS Events.vscene.json"), then those in
+            // ("Particle Physics/CERN/LHC/CMS.vworld.json"), then those in
             // the user's data folder, by full path (see UserDataFolder). Which
             // ones have events is only known on opening them (FileMenu).
             List<UserDataFolder.Entry> files = UserDataFolder.List(path, "", SceneFiles.IsScenePath);

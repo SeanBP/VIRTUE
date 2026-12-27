@@ -61,7 +61,6 @@ namespace VirtueCore.Tours
             Directory.CreateDirectory(Path.GetDirectoryName(target));
             string read = File.Exists(target) ? target : sourcePath;
             string text = File.ReadAllText(read);
-            bool stops = SceneFiles.IsTourPath(sourcePath);
 
             // Positions are in metres; the file may give them in another unit.
             TourFile before = TourFile.FromJson(text, read);
@@ -69,7 +68,7 @@ namespace VirtueCore.Tours
             position /= metres;
             focus /= metres;
 
-            int sceneStart = FindScene(text, sceneIndex, stops ? "stops" : "scenes");
+            int sceneStart = FindScene(text, sceneIndex, "scenes");
             if (sceneStart < 0)
                 throw new InvalidOperationException("the tour file has no scene " + sceneIndex);
             int sceneEnd = MatchBrace(text, sceneStart);

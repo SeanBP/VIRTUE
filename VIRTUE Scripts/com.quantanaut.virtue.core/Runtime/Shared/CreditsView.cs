@@ -37,6 +37,7 @@ namespace VirtueCore.Shared
         // this wide, so lines stay readable on wide screens.
         private const float CanvasHeight = 720f;
         private const float MaxPanelWidth = 1120f;
+        private const float MaxMessageWidth = 820f;   // a message: a narrower panel
         private const float Margin = 28f;
 
         // Logo order along the top, by the scene's image names (others after).
@@ -178,6 +179,96 @@ namespace VirtueCore.Shared
             Attach(controls, "Controls", ControlsResource, false, new[] { edition }, menuPanel, rowButton);
         }
 
+        // ---- Messages ----
+        // The shared error text (every loader, the tour maker and the pause
+        // menu write to one Text) shown as the same kind of panel: a title
+        // ("Error", or "Message" for other notices), the message, Close.
+        // The Text stays where messages are written and read; while it holds
+        // a dismissible message (ErrorMessage.IsDismissible: not a "Loading"
+        // progress line) the panel shows it and the Text itself is hidden.
+        // Close, a click outside, or Escape (ErrorMessage.TryDismiss) clear
+        // it, as clicking the Text did. On a screen, the panel is centred over
+        // everything, as the controls are; in VR (a Text on a world canvas)
+        // it takes the Text's own place, where messages have always shown.
+        public static void AttachMessage(Text source)
+        {
+            if (source == null || source.GetComponent<MessageWatcher>() != null) return;
+            var go = new GameObject("Message", typeof(RectTransform));
+            go.layer = source.gameObject.layer;
+            go.transform.SetParent(source.transform.parent, false);
+            go.SetActive(false);
+            Attach(go, "Error", null, true, null, null, null, source);
+            CreditsView view = go.GetComponent<CreditsView>();
+            if (view == null) { Destroy(go); return; }
+            source.gameObject.AddComponent<MessageWatcher>().view = view;
+        }
+
+        private Text messageSource, messageText, messageTitle;
+        private bool inPlace;          // in the source Text's own place (VR)
+        private float maxWidth = MaxPanelWidth;
+
+        // Shows `message` (or hides the panel for null).
+        internal void ShowMessage(string message)
+        {
+            if (message == null) { if (gameObject.activeSelf) gameObject.SetActive(false); return; }
+            // ("Error loading scene file: what went wrong": the first part is
+            // the title, the rest the text)
+            string title = TitleOf(message), body = message.Trim();
+            int colon = body.IndexOf(": ", System.StringComparison.Ordinal);
+            int newline = body.IndexOf('\n');
+            if (body.StartsWith("Error") && colon > 0 && colon <= 48 && (newline < 0 || newline > colon))
+            {
+                title = body.Substring(0, colon);
+                body = body.Substring(colon + 2);
+                if (body.Length > 0) body = char.ToUpperInvariant(body[0]) + body.Substring(1);
+            }
+            if (messageTitle != null) messageTitle.text = title;
+            if (messageText != null) messageText.text = body;
+            if (!gameObject.activeSelf) gameObject.SetActive(true);
+            else if (scroll != null) { Canvas.ForceUpdateCanvases(); scroll.verticalNormalizedPosition = 1f; }
+        }
+
+        private static string TitleOf(string message)
+        {
+            string m = message.TrimStart();
+            return m.StartsWith("Error") || m.IndexOf(" error", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   m.IndexOf("not found", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   m.IndexOf("is not version", System.StringComparison.Ordinal) >= 0 ||
+                   m.IndexOf("old format", System.StringComparison.OrdinalIgnoreCase) >= 0
+                ? "Error" : "Message";
+        }
+
+        // On the shared Text: opens the panel for each new message, closes it
+        // when the Text is cleared, and hides the Text while it's open.
+        private sealed class MessageWatcher : MonoBehaviour
+        {
+            public CreditsView view;
+            private Text text;
+            private string shown;
+
+            private void Awake() => text = GetComponent<Text>();
+
+            private void LateUpdate()
+            {
+                if (view == null || text == null) return;
+                string now = text.text;
+                bool message = ErrorMessage.IsDismissible(now);
+                if (text.enabled == message) text.enabled = !message;
+                if (message && now != shown)
+                {
+                    shown = now;
+                    view.ShowMessage(now);
+                }
+                else if (!message && shown != null)
+                {
+                    shown = null;
+                    view.ShowMessage(null);
+                }
+            }
+
+            private void OnDestroy() { if (view != null) Destroy(view.canvasRect != null ? view.canvasRect.gameObject : view.gameObject); }
+        }
+
         private const float RowUnits = 60f;   // the panel's canvas units in a menu row
         private RectTransform gridMenu, gridRow;
         private bool OnGrid => gridMenu != null;
@@ -239,14 +330,16 @@ namespace VirtueCore.Shared
         }
 
         private static void Attach(GameObject credits, string title, string resource, bool fitHeight, string[] tags,
-            RectTransform gridMenu = null, RectTransform gridRow = null)
+            RectTransform gridMenu = null, RectTransform gridRow = null, Text messageSource = null)
         {
             if (credits == null || credits.GetComponent<CreditsView>() != null) return;
+            Canvas sourceCanvas = messageSource != null ? messageSource.canvas : null;
+            bool inPlace = sourceCanvas != null && sourceCanvas.rootCanvas.renderMode == RenderMode.WorldSpace;
 
             // What to keep from the old panel: its font and its logo sprites.
-            Font font = null;
+            Font font = messageSource != null ? messageSource.font : null;
             foreach (Text t in credits.GetComponentsInChildren<Text>(true))
-                if (t.font != null) { font = t.font; break; }
+                if (font == null && t.font != null) { font = t.font; break; }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             var logos = new List<(string name, Sprite sprite)>();
             foreach (Image im in credits.GetComponentsInChildren<Image>(true))
@@ -266,7 +359,31 @@ namespace VirtueCore.Shared
             var root = new GameObject(title + " Canvas", typeof(RectTransform));
             Canvas canvas = root.AddComponent<Canvas>();
             Canvas menus = gridMenu != null ? gridMenu.GetComponentInParent<Canvas>()?.rootCanvas : null;
-            if (menus != null)
+            if (inPlace)
+            {
+                // In the message Text's own rectangle, on its world canvas,
+                // drawn over it and taking the same pointers.
+                gridMenu = null;
+                var srcRect = (RectTransform)messageSource.transform;
+                root.layer = messageSource.gameObject.layer;
+                var rr = (RectTransform)root.transform;
+                rr.SetParent(srcRect.parent, false);
+                rr.anchorMin = srcRect.anchorMin;
+                rr.anchorMax = srcRect.anchorMax;
+                rr.pivot = srcRect.pivot;
+                rr.anchoredPosition = srcRect.anchoredPosition;
+                rr.sizeDelta = srcRect.sizeDelta;
+                rr.localRotation = srcRect.localRotation;
+                rr.localScale = srcRect.localScale;
+                canvas.overrideSorting = true;
+                canvas.sortingLayerID = sourceCanvas.sortingLayerID;
+                canvas.sortingOrder = sourceCanvas.sortingOrder + 90;
+                foreach (BaseRaycaster raycaster in sourceCanvas.rootCanvas.GetComponents<BaseRaycaster>())
+                    root.AddComponent(raycaster.GetType());
+                if (root.GetComponent<BaseRaycaster>() == null) root.AddComponent<GraphicRaycaster>();
+                // (as tall as its text, centred where the Text is: see Update)
+            }
+            else if (menus != null)
             {
                 root.layer = menus.gameObject.layer;
                 root.transform.SetParent(menus.transform.parent, false);
@@ -284,7 +401,7 @@ namespace VirtueCore.Shared
             {
                 gridMenu = null;
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                canvas.sortingOrder = 500;
+                canvas.sortingOrder = messageSource != null ? 510 : 500;   // (a message over the credits)
                 CanvasScaler scaler = root.AddComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
@@ -311,6 +428,10 @@ namespace VirtueCore.Shared
             view.fitHeight = fitHeight;
             view.gridMenu = gridMenu;
             view.gridRow = gridRow;
+            view.messageSource = messageSource;
+            view.inPlace = inPlace;
+            if (messageSource != null) view.maxWidth = inPlace ? float.MaxValue : MaxMessageWidth;
+            if (inPlace) view.margin = 0f;
             if (view.OnGrid) { view.margin = 0f; view.PlaceOnGrid(); }
             view.Build(font, title, resource, logos, tags ?? new string[0]);
             credits.SetActive(wasActive);
@@ -326,14 +447,24 @@ namespace VirtueCore.Shared
         {
             bool mobile = Application.isMobilePlatform || OnGrid;   // (VR: the phone's sizes, in any headset)
             int body = mobile ? 24 : 18;
-            int heading = Mathf.RoundToInt(body * 1.5f);
+            // (in a message Text's own place: its size for the text, and the
+            // desktop panel's measures scaled to it)
+            float s = 1f;
+            if (inPlace)
+            {
+                body = Mathf.Max(6, messageSource.fontSize);
+                s = body / 18f;
+                mobile = false;
+            }
+            // (a message's title, often a phrase: a little smaller, to stay on one line)
+            int heading = Mathf.RoundToInt(body * (messageSource != null ? 1.25f : 1.5f));
             int entry = Mathf.RoundToInt(body * 1.08f);
 
             // Dimmed backdrop: blocks the menus and closes the panel when
             // clicked. A sibling of the panel, not its parent, so clicks on
             // the panel don't reach it. (Not in VR, where the panel is its
             // whole canvas.)
-            if (!OnGrid)
+            if (!OnGrid && !inPlace)
             {
                 RectTransform backdrop = Rect("Backdrop", transform);
                 Fill(backdrop, 0f, 0f, 0f, 0f);
@@ -348,12 +479,18 @@ namespace VirtueCore.Shared
             panel.anchorMax = new Vector2(0.5f, fitHeight ? 0.5f : 1f);
             panel.offsetMin = new Vector2(0f, fitHeight ? 0f : margin);
             panel.offsetMax = new Vector2(0f, fitHeight ? 0f : -margin);
+            if (inPlace)
+            {
+                // (from the top of the Text's place, where its lines began, growing down)
+                panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 1f);
+                panel.anchoredPosition = Vector2.zero;
+            }
             Image bg = panel.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.05f, 0.06f, 0.09f, OnGrid ? 1f : 0.97f);   // on the grid, over the menus: opaque
+            bg.color = new Color(0.05f, 0.06f, 0.09f, OnGrid || inPlace ? 1f : 0.97f);   // on the grid, over the menus: opaque
             panel.gameObject.AddComponent<Outline>().effectColor = new Color(0.4f, 0.55f, 0.75f, 0.45f);
 
             // Top bar: title and Close.
-            float bar = barHeight = mobile ? 56f : 44f;
+            float bar = barHeight = (mobile ? 56f : 44f) * s;
             RectTransform top = Rect("Top", panel);
             top.anchorMin = new Vector2(0f, 1f);
             top.anchorMax = new Vector2(1f, 1f);
@@ -362,8 +499,9 @@ namespace VirtueCore.Shared
             top.anchoredPosition = Vector2.zero;
             Text title = Label(top, font, heading1, heading, FontStyle.Bold, Color.white);
             title.alignment = TextAnchor.MiddleLeft;
-            Fill((RectTransform)title.transform, 28f, 140f, 0f, 0f);
-            MakeClose(top, font, mobile ? 22 : 17, bar);
+            Fill((RectTransform)title.transform, 28f * s, 140f * s, 0f, 0f);
+            if (messageSource != null) messageTitle = title;
+            MakeClose(top, font, Mathf.RoundToInt((mobile ? 22 : 17) * s), bar, s);
 
             // The scroll view below it.
             RectTransform view = Rect("Scroll View", panel);
@@ -375,7 +513,7 @@ namespace VirtueCore.Shared
             scroll.decelerationRate = 0.12f;
 
             RectTransform viewport = Rect("Viewport", view);
-            Fill(viewport, 0f, mobile ? 22f : 16f, 0f, 0f);
+            Fill(viewport, 0f, (mobile ? 22f : 16f) * s, 0f, 0f);
             viewport.gameObject.AddComponent<RectMask2D>();
             // Something to drag on between the lines.
             viewport.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
@@ -387,7 +525,7 @@ namespace VirtueCore.Shared
             content.pivot = new Vector2(0.5f, 1f);
             content.sizeDelta = Vector2.zero;
             VerticalLayoutGroup column = content.gameObject.AddComponent<VerticalLayoutGroup>();
-            column.padding = new RectOffset(28, 24, 6, 28);
+            column.padding = new RectOffset(Mathf.RoundToInt(28 * s), Mathf.RoundToInt(24 * s), Mathf.RoundToInt(6 * s), Mathf.RoundToInt(28 * s));
             column.spacing = Mathf.Round(body * 0.35f);
             column.childControlWidth = column.childControlHeight = true;
             column.childForceExpandWidth = true;
@@ -395,8 +533,15 @@ namespace VirtueCore.Shared
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             scroll.content = content;
 
-            scroll.verticalScrollbar = MakeScrollbar(view, mobile ? 14f : 10f);
+            scroll.verticalScrollbar = MakeScrollbar(view, (mobile ? 14f : 10f) * s);
             scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+
+            // A message: its text, set as each one arrives (ShowMessage).
+            if (messageSource != null)
+            {
+                messageText = Label(content, font, "", body, FontStyle.Normal, Body);
+                return;
+            }
 
             // What the logo row loses from the panel's width: the column's
             // padding and the viewport's inset for the scrollbar.
@@ -447,13 +592,13 @@ namespace VirtueCore.Shared
             }
         }
 
-        private void MakeClose(RectTransform top, Font font, int size, float bar)
+        private void MakeClose(RectTransform top, Font font, int size, float bar, float s = 1f)
         {
             RectTransform b = Rect("Close", top);
             b.anchorMin = b.anchorMax = new Vector2(1f, 0.5f);
             b.pivot = new Vector2(1f, 0.5f);
-            b.sizeDelta = new Vector2(size * 5.2f, bar - 14f);
-            b.anchoredPosition = new Vector2(-14f, 0f);
+            b.sizeDelta = new Vector2(size * 5.2f, bar - 14f * s);
+            b.anchoredPosition = new Vector2(-14f * s, 0f);
             Image im = b.gameObject.AddComponent<Image>();
             im.color = new Color(1f, 1f, 1f, 0.12f);
             Button button = b.gameObject.AddComponent<Button>();
@@ -674,7 +819,7 @@ namespace VirtueCore.Shared
         {
             // The panel's width follows the screen's (rotation, window size).
             if (canvasRect == null || panel == null) return;
-            float w = Mathf.Min(MaxPanelWidth, canvasRect.rect.width - 2f * margin);
+            float w = Mathf.Min(maxWidth, canvasRect.rect.width - 2f * margin);
             if (!Mathf.Approximately(w, lastWidth))
             {
                 lastWidth = w;
@@ -683,7 +828,9 @@ namespace VirtueCore.Shared
             }
             if (fitHeight && scroll != null)
             {
-                float h = Mathf.Min(canvasRect.rect.height - 2f * margin, scroll.content.rect.height + barHeight);
+                // (in a Text's own place: it may grow past the Text, to 14 lines)
+                float most = inPlace ? Mathf.Max(canvasRect.rect.height, messageSource.fontSize * 14f) : canvasRect.rect.height - 2f * margin;
+                float h = Mathf.Min(most, scroll.content.rect.height + barHeight);
                 if (Mathf.Abs(h - panel.sizeDelta.y) > 0.5f)
                     panel.sizeDelta = new Vector2(panel.sizeDelta.x, h);
             }
@@ -691,6 +838,8 @@ namespace VirtueCore.Shared
 
         public void Close()
         {
+            // (a message: cleared where it was written, as clicking it did)
+            if (messageSource != null) ErrorMessage.TryDismiss(messageSource);
             gameObject.SetActive(false);
         }
     }

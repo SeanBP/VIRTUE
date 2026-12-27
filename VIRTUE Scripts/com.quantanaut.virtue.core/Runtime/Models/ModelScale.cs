@@ -27,7 +27,7 @@ namespace VirtueCore.Models
             PerUnit = PerMetre = 1f;
             Unit = "m";
             Changed = null;
-            model = events = default;
+            model = events = playing = default;
             scaled.Clear();
         }
 
@@ -55,9 +55,21 @@ namespace VirtueCore.Models
             Resolve();
         }
 
+        // The playing event's, when it has units or a scale of its own (a
+        // scene event's "units" / "scale"): over both files' while it plays.
+        // given false: none (the files' again).
+        private static Source playing;
+
+        public static void FromPlayingEvent(float perUnit, string unit, bool given)
+        {
+            playing = new Source { given = given, perUnit = perUnit, unit = unit };
+            Resolve();
+        }
+
         private static void Resolve()
         {
-            if (model.given) Set(model.perUnit, model.unit);
+            if (playing.given) Set(playing.perUnit, playing.unit);
+            else if (model.given) Set(model.perUnit, model.unit);
             else if (events.given) Set(events.perUnit, events.unit);
             else Set(1f, "m");
         }

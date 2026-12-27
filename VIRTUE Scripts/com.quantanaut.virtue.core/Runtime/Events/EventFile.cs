@@ -44,6 +44,9 @@ namespace VirtueCore.Events
 
         // Header objects appear with every event: append them to each event's
         // own lists (the same instances; nothing changes them after loading).
+        // An event in units or a scale of its own gets copies in its units
+        // instead, so they keep the header's size and their times convert:
+        // they look and move the same with every event.
         private static void SpreadHeaderObjects(EventDataWrapper wrapper)
         {
             Header h = wrapper.header;
@@ -51,14 +54,283 @@ namespace VirtueCore.Events
             foreach (EventData e in wrapper.events)
             {
                 if (e == null) continue;
-                e.hits = Append(e.hits, h.hits);
-                e.clusters = Append(e.clusters, h.clusters);
-                e.tracks = Append(e.tracks, h.tracks);
-                e.jets = Append(e.jets, h.jets);
-                e.blocks = Append(e.blocks, h.blocks);
-                e.hexahedrons = Append(e.hexahedrons, h.hexahedrons);
-                e.lines = Append(e.lines, h.lines);
+                HeaderInEvent(h, e.event_data, out double per, out double by);
+                e.hits = Append(e.hits, Converted(h.hits, per, by));
+                e.clusters = Append(e.clusters, Converted(h.clusters, per, by));
+                e.tracks = Append(e.tracks, Converted(h.tracks, per, by));
+                e.jets = Append(e.jets, Converted(h.jets, per, by));
+                e.blocks = Append(e.blocks, Converted(h.blocks, per, by));
+                e.hexahedrons = Append(e.hexahedrons, Converted(h.hexahedrons, per, by));
+                e.lines = Append(e.lines, Converted(h.lines, per, by));
             }
+        }
+
+        // The header's units in an event's: a header time is `per` event time
+        // units, a header length `by` event length units at the event's scale
+        // (both 1 for an event in the file's units).
+        public static void HeaderInEvent(Header h, Event_Data own, out double per, out double by)
+        {
+            per = by = 1.0;
+            if (h == null || own == null || !own.OwnUnits) return;
+            // (as EventLoaderBase works out the file's and the event's scales)
+            string hl = h.length_unit;
+            string el = string.IsNullOrEmpty(own.length_unit) ? hl : own.length_unit;
+            double hs = h.scale, es = own.scale > 0f ? own.scale : hs;
+            double eTot = EventHeaderMath.LengthUnitToScale(el) * es;
+            if (eTot > 0) by = EventHeaderMath.LengthUnitToScale(hl) * hs / eTot;
+            double hNs = EventHeaderMath.NsPerTimeUnit(h);
+            double eNs = EventHeaderMath.NsPerTimeUnit(new Header { time_unit = string.IsNullOrEmpty(own.time_unit) ? h.time_unit : own.time_unit });
+            if (eNs > 0) per = hNs / eNs;
+        }
+
+        // Formula fields that are lengths (the others: angles, glow).
+        private static readonly HashSet<string> LengthFields = new HashSet<string>
+            { "position", "size", "length", "granularity", "width", "thickness", "corners", "profile_zr", "spheroid_size" };
+
+        private static List<T> Converted<T>(List<T> list, double per, double by) where T : EventObject
+        {
+            if (list == null || list.Count == 0 || (per == 1.0 && by == 1.0)) return list;
+            var o = new List<T>(list.Count);
+            foreach (T x in list) o.Add(x == null ? null : (T)Converted(x, per, by));
+            return o;
+        }
+
+        private static EventObject Converted(EventObject x, double per, double by)
+        {
+            EventObject c = x.ShallowCopy();
+            float P(float t) => float.IsNaN(t) || float.IsInfinity(t) || Math.Abs(t) > 1e20f ? t : (float)(t * per);
+            float L(float v) => (float)(v * by);
+            float[] Ls(float[] v) { if (v == null) return null; var r = new float[v.Length]; for (int i = 0; i < r.Length; i++) r[i] = L(v[i]); return r; }
+            float[] Ps(float[] v) { if (v == null) return null; var r = new float[v.Length]; for (int i = 0; i < r.Length; i++) r[i] = P(v[i]); return r; }
+            Func<double, double> Wrap(Func<double, double> f, bool length) =>
+                f == null ? null : length ? (t => f(t / per) * by) : (Func<double, double>)(t => f(t / per));
+            if (x.colorAt != null) c.colorAt = Array.ConvertAll(x.colorAt, f => Wrap(f, false));
+            if (x.formulas != null)
+            {
+                c.formulas = new Dictionary<string, Func<double, double>[]>();
+                foreach (var kv in x.formulas)
+                    c.formulas[kv.Key] = Array.ConvertAll(kv.Value, f => Wrap(f, LengthFields.Contains(kv.Key)));
+            }
+            switch (c)
+            {
+                case Hits o:
+                    o.position = Ls(o.position); o.size = L(o.size);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+                case Clusters o:
+                    o.position = Ls(o.position); o.granularity = L(o.granularity); o.length = L(o.length);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+                case Tracks o:
+                    o.path = o.path?.Scaled(per, by);
+                    o.vertex = Ls(o.vertex); o.boundary = Ls(o.boundary);
+                    if (o.width > 0f) o.width = L(o.width);
+                    if (o.segment > 0f) o.segment = L(o.segment);
+                    o.time = Ps(o.time); o.duration_ns = Ps(o.duration_ns);
+                    break;
+                case Jets o:
+                    o.vertex = Ls(o.vertex); o.length = L(o.length);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+                case Blocks o:
+                    o.position = Ls(o.position); o.size = Ls(o.size);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+                case Hexahedrons o:
+                    o.position = Ls(o.position); o.corners = Ls(o.corners); o.profile_zr = Ls(o.profile_zr); o.spheroid_size = Ls(o.spheroid_size);
+                    if (o.vertices != null) o.vertices = Array.ConvertAll(o.vertices, Ls);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+                case Lines o:
+                    o.start = Ls(o.start); o.end = Ls(o.end);
+                    o.startPath = o.startPath?.Scaled(per, by); o.endPath = o.endPath?.Scaled(per, by);
+                    if (o.middlePaths != null) o.middlePaths = Array.ConvertAll(o.middlePaths, p => p?.Scaled(per, by));
+                    if (o.thickness > 0f) o.thickness = L(o.thickness);
+                    o.time = P(o.time); o.time_ns = P(o.time_ns); o.time_end = P(o.time_end);
+                    break;
+            }
+            return c;
+        }
+
+        // Moving objects of a placed include (in the header, each with
+        // SceneFormat.IncludePlace): moved, turned and scaled as the include
+        // places its still objects, their times in the includer's unit.
+        // (and an event's own, when the file references it from an include:
+        // SceneFormat.Referenced)
+        private static void PlaceIncluded(EventDataWrapper wrapper, Dictionary<string, object> root)
+        {
+            void Each<T>(Dictionary<string, object> raw, string key, List<T> list, string where) where T : EventObject
+            {
+                if (list == null || !(raw.TryGetValue(key, out object v) && v is List<object> rl)) return;
+                int n = Math.Min(list.Count, rl.Count);
+                for (int j = 0; j < n; j++)
+                    if (list[j] != null && rl[j] is Dictionary<string, object> o &&
+                        o.TryGetValue(SceneFormat.IncludePlace, out object pv) && Place.From(pv as Dictionary<string, object>) is Place p)
+                        list[j] = (T)Placed(list[j], p, where + key + " " + j);
+            }
+            void All(Dictionary<string, object> raw, Header h, EventData e, string where)
+            {
+                Each(raw, "particles", h != null ? h.particles : e.particles, where);
+                Each(raw, "hits", h != null ? h.hits : e.hits, where);
+                Each(raw, "clusters", h != null ? h.clusters : e.clusters, where);
+                Each(raw, "tracks", h != null ? h.tracks : e.tracks, where);
+                Each(raw, "jets", h != null ? h.jets : e.jets, where);
+                Each(raw, "blocks", h != null ? h.blocks : e.blocks, where);
+                Each(raw, "hexahedrons", h != null ? h.hexahedrons : e.hexahedrons, where);
+                Each(raw, "lines", h != null ? h.lines : e.lines, where);
+            }
+            if (wrapper.header != null && root.TryGetValue("header", out object hv) && hv is Dictionary<string, object> rawHeader)
+                All(rawHeader, wrapper.header, null, "");
+            if (wrapper.events != null && root.TryGetValue("events", out object ev) && ev is List<object> rawEvents)
+                for (int i = 0; i < Math.Min(wrapper.events.Count, rawEvents.Count); i++)
+                    if (wrapper.events[i] != null && rawEvents[i] is Dictionary<string, object> re)
+                        All(re, null, wrapper.events[i], "event " + i + ": ");
+        }
+
+        private static EventObject Placed(EventObject x, Place pl, string label)
+        {
+            EventObject c = x.ShallowCopy();
+            double per = pl.per, s = pl.s;
+            float P(float t) => float.IsNaN(t) || float.IsInfinity(t) || Math.Abs(t) > 1e20f ? t : (float)(t * per);
+            float[] Ps(float[] v) { if (v == null) return null; var r = new float[v.Length]; for (int i = 0; i < r.Length; i++) r[i] = P(v[i]); return r; }
+            float S(float v) => (float)(v * s);
+            float[] Ss(float[] v) { if (v == null) return null; var r = new float[v.Length]; for (int i = 0; i < r.Length; i++) r[i] = S(v[i]); return r; }
+            Func<double, double> Late(Func<double, double> f) => f == null || per == 1.0 ? f : (t => f(t / per));
+            Dictionary<string, Func<double, double>[]> fs = null;
+            if (x.colorAt != null) c.colorAt = Array.ConvertAll(x.colorAt, Late);
+            if (x.formulas != null)
+            {
+                fs = new Dictionary<string, Func<double, double>[]>();
+                foreach (var kv in x.formulas) fs[kv.Key] = Array.ConvertAll(kv.Value, Late);
+                c.formulas = fs;
+            }
+            Func<double, double>[] F(string key) => fs != null && fs.TryGetValue(key, out var a) ? a : null;
+            // (a length that changes: times s)
+            void Length(string key)
+            {
+                var a = F(key);
+                if (a == null) return;
+                fs[key] = Array.ConvertAll(a, f => f == null ? null : (Func<double, double>)(t => f(t) * s));
+            }
+            // (a point that changes: all three moved and turned together)
+            float[] Point(string key, float[] v)
+            {
+                var a = F(key);
+                if (a != null && v != null && v.Length >= 3)
+                {
+                    var f = (Func<double, double>[])a.Clone();
+                    double v0 = v[0], v1 = v[1], v2 = v[2];
+                    double At(int k, double t) => k < f.Length && f[k] != null ? f[k](t) : (k == 0 ? v0 : k == 1 ? v1 : v2);
+                    var g = new Func<double, double>[3];
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int r = i;
+                        g[i] = t => pl.off[r] + pl.m[3 * r] * At(0, t) + pl.m[3 * r + 1] * At(1, t) + pl.m[3 * r + 2] * At(2, t);
+                    }
+                    fs[key] = g;
+                }
+                return pl.Point(v);
+            }
+            // (a rotation that changes: degrees, turned together)
+            float[] Turn(string key, float[] e)
+            {
+                var a = F(key);
+                if (a != null && e != null && e.Length >= 3)
+                {
+                    var f = (Func<double, double>[])a.Clone();
+                    double e0 = e[0], e1 = e[1], e2 = e[2];
+                    double At(int k, double t) => k < f.Length && f[k] != null ? f[k](t) : (k == 0 ? e0 : k == 1 ? e1 : e2);
+                    var g = new Func<double, double>[3];
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int r = i;
+                        g[i] = t =>
+                        {
+                            pl.Turned(At(0, t), At(1, t), At(2, t), out double tx, out double ty, out double tz);
+                            return r == 0 ? tx : r == 1 ? ty : tz;
+                        };
+                    }
+                    fs[key] = g;
+                }
+                return pl.Turned(e);
+            }
+            void Times(ref float time, ref float timeNs, ref float timeEnd) { time = P(time); timeNs = P(timeNs); timeEnd = P(timeEnd); }
+            switch (c)
+            {
+                case Particle o:
+                    if (o.path == null) throw new FormatException(label + ": a particle without a path can't be placed by an include");
+                    o.path = o.path.Placed(per, pl.m, pl.off);
+                    o.size = S(o.size); Length("size");
+                    o.time = Ps(o.time);
+                    break;
+                case Hits o:
+                    o.position = Point("position", o.position);
+                    o.size = S(o.size); Length("size");
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+                case Clusters o:
+                    o.position = Point("position", o.position);
+                    o.euler_angles_deg = Turn("rotation", o.euler_angles_deg ?? new float[3]);
+                    o.granularity = S(o.granularity); o.length = S(o.length); Length("granularity"); Length("length");
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+                case Tracks o:
+                    if (o.path == null) throw new FormatException(label + ": a track without a path can't be placed by an include");
+                    o.path = o.path.Placed(per, pl.m, pl.off);
+                    if (o.width > 0f) o.width = S(o.width);
+                    if (o.segment > 0f) o.segment = S(o.segment);
+                    Length("width");
+                    o.time = Ps(o.time); o.duration_ns = Ps(o.duration_ns);
+                    break;
+                case Jets o:
+                {
+                    o.vertex = Point("position", o.vertex);
+                    o.length = S(o.length); Length("length");
+                    var a = F("angles");
+                    if (o.angle_rad != null && o.angle_rad.Length >= 2)
+                    {
+                        double th0 = o.angle_rad[0], ph0 = o.angle_rad[1];
+                        if (a != null)
+                        {
+                            var f = (Func<double, double>[])a.Clone();
+                            double At(int k, double t) => k < f.Length && f[k] != null ? f[k](t) : (k == 0 ? th0 : ph0);
+                            fs["angles"] = new Func<double, double>[]
+                            {
+                                t => { pl.Direction(At(0, t), At(1, t), out double th, out _); return th; },
+                                t => { pl.Direction(At(0, t), At(1, t), out _, out double ph); return ph; },
+                            };
+                        }
+                        pl.Direction(th0, ph0, out double th2, out double ph2);
+                        o.angle_rad = new[] { (float)th2, (float)ph2 };
+                    }
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+                }
+                case Blocks o:
+                    o.position = Point("position", o.position);
+                    o.euler_angles_deg = Turn("rotation", o.euler_angles_deg);
+                    o.size = Ss(o.size); Length("size");
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+                case Hexahedrons o:
+                    o.position = Point("position", o.position);
+                    o.euler_angles_deg = Turn("rotation", o.euler_angles_deg);
+                    if (o.vertices != null) o.vertices = Array.ConvertAll(o.vertices, Ss);
+                    o.corners = Ss(o.corners); Length("corners");
+                    o.profile_zr = Ss(o.profile_zr); Length("profile_zr");
+                    o.spheroid_size = Ss(o.spheroid_size); Length("spheroid_size");
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+                case Lines o:
+                    o.start = pl.Point(o.start); o.end = pl.Point(o.end);
+                    o.startPath = o.startPath?.Placed(per, pl.m, pl.off); o.endPath = o.endPath?.Placed(per, pl.m, pl.off);
+                    if (o.middlePaths != null) o.middlePaths = Array.ConvertAll(o.middlePaths, q => q?.Placed(per, pl.m, pl.off));
+                    if (o.thickness > 0f) o.thickness = S(o.thickness);
+                    Length("thickness");
+                    Times(ref o.time, ref o.time_ns, ref o.time_end);
+                    break;
+            }
+            return c;
         }
 
         private static List<T> Append<T>(List<T> own, List<T> shared)
@@ -80,7 +352,11 @@ namespace VirtueCore.Events
         // problem.
         // path: the file's own path; a scene file's model (its include) is
         // then given by its full path, found the way includes are.
-        public static EventDataWrapper FromJson(string json, string path = null)
+        public static EventDataWrapper FromJson(string json, string path = null) =>
+            FromJson(json, path, path != null ? SceneFiles.ReadInclude : (SceneFormat.IncludeReader)null);
+
+        // (read: how its includes are read; tests give their own)
+        public static EventDataWrapper FromJson(string json, string path, SceneFormat.IncludeReader read)
         {
 #if VIRTUE_DEV
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -88,7 +364,7 @@ namespace VirtueCore.Events
             string Lap() { double now = clock.Elapsed.TotalSeconds, d = now - lap; lap = now; return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " s"; }
 #endif
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
-                throw new FormatException("not a scene file (no JSON object)");
+                throw new FormatException("not a world file (no JSON object)");
 #if VIRTUE_DEV
             string parse = Lap();
 #endif
@@ -101,7 +377,7 @@ namespace VirtueCore.Events
                 if (source != null) root = SceneFormat.ToOldEvents(root, source, DevSceneFiles.ReadInclude);
                 else
 #endif
-                root = SceneFormat.ToOldEvents(root, path, path != null ? SceneFiles.ReadInclude : (SceneFormat.IncludeReader)null);
+                root = SceneFormat.ToOldEvents(root, path, read);
             }
 #if VIRTUE_DEV
             string translate = scene ? Lap() : "-";
@@ -128,10 +404,16 @@ namespace VirtueCore.Events
             string names = Lap();
 #endif
             ReadSecondPass(json, wrapper, root, scene);
+            PathExpression.ForgetTemplates();
 #if VIRTUE_DEV
             string second = Lap();
             UnityEngine.Debug.Log("[LoadLog] second pass: time names " + names + ", read " + second + "; " + EventPath.DevReport());
 #endif
+            if (scene)
+            {
+                PlaceIncluded(wrapper, root);
+                EventLabels.Label(wrapper);   // (what tour stops name them by)
+            }
             SpreadHeaderObjects(wrapper);
             if (models != null)
             {
@@ -161,8 +443,8 @@ namespace VirtueCore.Events
                 owner.Remove(SceneFormat.ModelParts);
                 if (!(v is List<object> parts) || parts.Count == 0) return null;
                 var mh = new Dictionary<string, object> { { "version", header.TryGetValue("version", out object ver) ? ver : FileFormat.Version } };
-                // (a model's units: length and angle only)
-                if (header.TryGetValue("units", out object u) && u is Dictionary<string, object> units)
+                // (a model's units: length and angle only; an event's own, if it has them)
+                if ((owner.TryGetValue("units", out object u) || header.TryGetValue("units", out u)) && u is Dictionary<string, object> units)
                 {
                     var mu = new Dictionary<string, object>();
                     foreach (string k in new[] { "length", "angle" }) if (units.TryGetValue(k, out object x)) mu[k] = x;
@@ -238,30 +520,59 @@ namespace VirtueCore.Events
                 if (events != null && wrapper.events != null)
                 {
                     int eventCount = Math.Min(events.Count, wrapper.events.Count);
+                    double fileC = c;
+                    EventPath.Cache fileCompiled = compiled;
+                    // Events in the file's units share its compiled paths; an
+                    // event in units of its own has its own c and compiled
+                    // paths. The events are read at once, each on a core of
+                    // its own (a big file's events took most of its loading);
+                    // the results are the same as read in turn.
+                    var todo = new List<(int i, double c, EventPath.Cache cache)>();
                     for (int i = 0; i < eventCount; i++)
                     {
-                        if (!(events[i] is Dictionary<string, object> evt) || wrapper.events[i] == null)
+                        if (!(events[i] is Dictionary<string, object>) || wrapper.events[i] == null)
                             continue;
+                        double ec = EventC(wrapper.header, wrapper.events[i].event_data, fileC);
+                        todo.Add((i, ec, ec == fileC ? fileCompiled : new EventPath.Cache()));
+                    }
+                    if (todo.Count == 1) ReadEvent(todo[0].i, todo[0].c, todo[0].cache);
+                    else if (todo.Count > 1)
+                    {
+                        var failed = new Exception[todo.Count];
+                        System.Threading.Tasks.Parallel.For(0, todo.Count, j =>
+                        {
+                            try { ReadEvent(todo[j].i, todo[j].c, todo[j].cache); }
+                            catch (Exception ex) { failed[j] = ex; }
+                            finally { PathExpression.ForgetThreadTemplates(); }
+                        });
+                        // (the first event's problem, as when read in turn)
+                        foreach (Exception ex in failed)
+                            if (ex != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+                    }
+
+                    void ReadEvent(int i, double ec, EventPath.Cache cache)
+                    {
+                        var evt = (Dictionary<string, object>)events[i];
                         if (wrapper.events[i].particles != null &&
                             evt.TryGetValue("particles", out object pv) && pv is List<object> particles)
                         {
-                            ReadPaths(particles, wrapper.events[i].particles, c, compiled, "event " + i + ", particle",
+                            ReadPaths(particles, wrapper.events[i].particles, ec, cache, "event " + i + ", particle",
                                 (p, path) => p.path = path);
                         }
-                        ReadLineEnds(evt, wrapper.events[i].lines, c, "event " + i + ", line", compiled);
+                        ReadLineEnds(evt, wrapper.events[i].lines, ec, "event " + i + ", line", cache);
                         if (hasColorLists)
                         {
-                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, c, compiled, "event " + i + ", particle");
-                            ReadColorFormulas(evt, wrapper.events[i], c, compiled, "event " + i + ", ");
+                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, ec, cache, "event " + i + ", particle");
+                            ReadColorFormulas(evt, wrapper.events[i], ec, cache, "event " + i + ", ");
                         }
                         if (wrapper.events[i].tracks != null &&
                             evt.TryGetValue("tracks", out object tv) && tv is List<object> tracks)
-                            ReadPaths(tracks, wrapper.events[i].tracks, c, compiled, "event " + i + ", track",
+                            ReadPaths(tracks, wrapper.events[i].tracks, ec, cache, "event " + i + ", track",
                                 (tr, path) => tr.path = path);
                         if (hasFormulas)
                         {
-                            ReadFormulas(evt, "particles", wrapper.events[i].particles, c, "event " + i + ", particle");
-                            ReadFormulas(evt, wrapper.events[i], c, "event " + i + ", ");
+                            ReadFormulas(evt, "particles", wrapper.events[i].particles, ec, "event " + i + ", particle");
+                            ReadFormulas(evt, wrapper.events[i], ec, "event " + i + ", ");
                         }
                     }
                 }
@@ -302,6 +613,16 @@ namespace VirtueCore.Events
                     }
                 }
             }
+        }
+
+        // The speed of light in an event's length unit per its time unit
+        // (fileC: the file's), for an event in units of its own.
+        private static double EventC(Header header, Event_Data own, double fileC)
+        {
+            if (own == null || (string.IsNullOrEmpty(own.length_unit) && string.IsNullOrEmpty(own.time_unit))) return fileC;
+            string length = string.IsNullOrEmpty(own.length_unit) ? header?.length_unit ?? "mm" : own.length_unit;
+            var h = new Header { time_unit = string.IsNullOrEmpty(own.time_unit) ? header?.time_unit ?? "ns" : own.time_unit };
+            return EventHeaderMath.SpeedOfLightMPerUnit(EventHeaderMath.NsPerTimeUnit(h)) / EventHeaderMath.LengthUnitToScale(length);
         }
 
         // A line point's path that is numbers only (it never moves).
@@ -406,9 +727,11 @@ namespace VirtueCore.Events
                 {
                     // An angle's formula gives the file's angle unit: radians
                     // here, rotation in degrees.
-                    double scale = kv.Key == "angles" || kv.Key == "R" ? rad
+                    double scale = kv.Key == "angles" || kv.Key == "R" || kv.Key == "arc" ? rad
                                  : kv.Key == "rotation" ? rad * 180.0 / Math.PI : 1.0;
-                    formulas[kv.Key] = EventPath.Formulas(obj, kv.Key, kv.Value as List<object>, scale, c, label + " " + j);
+                    formulas[kv.Key] = Keyframes.Is(kv.Value)
+                        ? EventPath.KeyedFormulas(kv.Value, kv.Key, scale, label + " " + j)
+                        : EventPath.Formulas(obj, kv.Key, kv.Value as List<object>, scale, c, label + " " + j);
                 }
                 T o = parsed[j];
                 o.formulas = formulas;
@@ -461,9 +784,19 @@ namespace VirtueCore.Events
                 case Hexahedrons hx:
                     hx.position = Many("position", hx.position);
                     hx.euler_angles_deg = Many("rotation", hx.euler_angles_deg);
+                    if (FormulaValues.Has(o, "corners") && hx.corners != null && hx.corners.Length == 24)
+                    {
+                        float[] at = Many("corners", hx.corners);
+                        hx.vertices = new float[8][];
+                        for (int k = 0; k < 8; k++) hx.vertices[k] = new[] { at[3 * k], at[3 * k + 1], at[3 * k + 2] };
+                    }
+                    hx.profile_zr = Many("profile_zr", hx.profile_zr);
+                    hx.arc = Many("arc", hx.arc);
+                    hx.spheroid_size = Many("spheroid_size", hx.spheroid_size);
                     break;
                 case Clusters cl:
                     cl.position = Many("position", cl.position);
+                    cl.euler_angles_deg = Many("rotation", cl.euler_angles_deg);
                     cl.length = One("length", cl.length);
                     cl.granularity = One("granularity", cl.granularity);
                     break;

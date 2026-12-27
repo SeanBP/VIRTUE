@@ -28,12 +28,15 @@ namespace VirtueCore.Shared
             return true;
         }
 
-        // Makes clicking/tapping the message clear it.
+        // Makes clicking/tapping the message clear it, and shows each message
+        // in a panel like the controls' and credits' (CreditsView.AttachMessage),
+        // with a Close button.
         public static void EnableClickToDismiss(Text text)
         {
             if (text == null) return;
             if (text.GetComponent<DismissOnClick>() == null)
                 text.gameObject.AddComponent<DismissOnClick>();
+            CreditsView.AttachMessage(text);
         }
     }
 }

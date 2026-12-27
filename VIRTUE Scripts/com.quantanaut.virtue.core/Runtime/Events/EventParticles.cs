@@ -46,6 +46,7 @@ namespace VirtueCore.Events
             public float[] color;                  // with colorAt: the channels without a formula
             public Func<double, double>[] colorAt; // null = its look's colour
             public Func<double, double> grows;     // size as a multiple of its look's; null = the look's
+            public int label;                      // its particle's EventLabels label
         }
 
         // One list's glow particles, in file order, and the batch drawing
@@ -53,22 +54,34 @@ namespace VirtueCore.Events
         private sealed class Glow
         {
             public readonly List<GlowBatch.Item> items = new List<GlowBatch.Item>();
-            private GlowBatch batch;
-            // (one more batch per draw order band its items use: a batch
-            // sorts as one unit, in its band)
-            private List<GlowBatch> banded;
+            // One set of batches per label (EventLabels: a tour stop shows
+            // or hides each apart); most lists have only label 0.
+            private List<Set> sets;
+
+            private sealed class Set
+            {
+                public int label;
+                public GlowBatch batch;
+                // (one more batch per draw order band its items use: a batch
+                // sorts as one unit, in its band)
+                public List<GlowBatch> banded;
+            }
 
             public void Show(float t, float scale)
             {
                 if (items.Count == 0) return;
 #if VIRTUE_DEV
                 long clock = System.Diagnostics.Stopwatch.GetTimestamp();
-                if (batch == null && banded == null) { Make(scale); Part("glow make", ref clock); }
+                if (sets == null) { Make(scale); Part("glow make", ref clock); }
 #else
-                if (batch == null && banded == null) Make(scale);
+                if (sets == null) Make(scale);
 #endif
-                batch?.Show(t);
-                if (banded != null) foreach (GlowBatch b in banded) b.Show(t);
+                foreach (Set s in sets)
+                {
+                    if (!EventLabels.Shows(s.label)) { Hide(s); continue; }
+                    s.batch?.Show(t);
+                    if (s.banded != null) foreach (GlowBatch b in s.banded) b.Show(t);
+                }
             }
 
             // The batches made and readied behind the loading bar
@@ -76,52 +89,94 @@ namespace VirtueCore.Events
             public IEnumerator Prepare(float scale, double t, double rate)
             {
                 if (items.Count == 0) yield break;
-                if (batch == null && banded == null) Make(scale);
+                if (sets == null) Make(scale);
                 yield return null;
-                if (batch != null) yield return batch.Prepare(t, rate);
-                if (banded != null)
-                    foreach (GlowBatch b in banded.ToArray()) yield return b.Prepare(t, rate);
+                foreach (Set s in sets.ToArray())
+                {
+                    if (s.batch != null) yield return s.batch.Prepare(t, rate);
+                    if (s.banded != null)
+                        foreach (GlowBatch b in s.banded.ToArray()) yield return b.Prepare(t, rate);
+                }
             }
 
             private void Make(float scale)
             {
-                var plain = new List<GlowBatch.Item>(items.Count);
-                Dictionary<float, List<GlowBatch.Item>> bands = null;
+                sets = new List<Set>();
+                bool mixed = false;
+                foreach (GlowBatch.Item item in items) if (item.label != 0) { mixed = true; break; }
+                if (!mixed) { sets.Add(Make(items, 0, scale)); return; }
+                var byLabel = new SortedDictionary<int, List<GlowBatch.Item>>();
                 foreach (GlowBatch.Item item in items)
                 {
-                    if (!VirtueCore.Shared.EventMaterials.InBand(item.drawOrder)) { plain.Add(item); continue; }
-                    bands ??= new Dictionary<float, List<GlowBatch.Item>>();
-                    if (!bands.TryGetValue(item.drawOrder, out var list)) bands[item.drawOrder] = list = new List<GlowBatch.Item>();
+                    if (!byLabel.TryGetValue(item.label, out var list)) byLabel[item.label] = list = new List<GlowBatch.Item>();
                     list.Add(item);
                 }
-                if (plain.Count > 0) batch = new GlowBatch(plain, scale);
-                banded = new List<GlowBatch>();
+                foreach (var kv in byLabel) sets.Add(Make(kv.Value, kv.Key, scale));
+            }
+
+            private static Set Make(List<GlowBatch.Item> items, int label, float scale)
+            {
+                var s = new Set { label = label };
+                var plain = new List<GlowBatch.Item>(items.Count);
+                List<GlowBatch.Item> plainStretched = null;
+                Dictionary<float, List<GlowBatch.Item>> bands = null, bandsStretched = null;
+                foreach (GlowBatch.Item item in items)
+                {
+                    // (stretched glows, GlowBatch.Item.axes, go in batches of
+                    // their own: another vertex layout and shader variant)
+                    bool stretched = item.axes != null;
+                    if (!VirtueCore.Shared.EventMaterials.InBand(item.drawOrder))
+                    {
+                        if (stretched) (plainStretched ??= new List<GlowBatch.Item>()).Add(item);
+                        else plain.Add(item);
+                        continue;
+                    }
+                    var into = stretched ? (bandsStretched ??= new Dictionary<float, List<GlowBatch.Item>>())
+                                         : (bands ??= new Dictionary<float, List<GlowBatch.Item>>());
+                    if (!into.TryGetValue(item.drawOrder, out var list)) into[item.drawOrder] = list = new List<GlowBatch.Item>();
+                    list.Add(item);
+                }
+                if (plain.Count > 0) s.batch = new GlowBatch(plain, scale);
+                s.banded = new List<GlowBatch>();
                 if (bands != null)
-                    foreach (var kv in bands) banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
+                    foreach (var kv in bands) s.banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
+                if (plainStretched != null) s.banded.Add(new GlowBatch(plainStretched, scale));
+                if (bandsStretched != null)
+                    foreach (var kv in bandsStretched) s.banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
+                return s;
+            }
+
+            private static void Hide(Set s)
+            {
+                s.batch?.Hide();
+                if (s.banded != null) foreach (GlowBatch b in s.banded) b.Hide();
             }
 
             public void Hide()
             {
-                batch?.Hide();
-                if (banded != null) foreach (GlowBatch b in banded) b.Hide();
+                if (sets != null) foreach (Set s in sets) Hide(s);
             }
 
             public void Destroy()
             {
-                batch?.Destroy();
-                batch = null;
-                if (banded != null) foreach (GlowBatch b in banded) b.Destroy();
-                banded = null;
+                if (sets != null)
+                    foreach (Set s in sets)
+                    {
+                        s.batch?.Destroy();
+                        if (s.banded != null) foreach (GlowBatch b in s.banded) b.Destroy();
+                    }
+                sets = null;
             }
         }
 
         private sealed class Look
         {
-            public float size;
+            public float size;    // metres across, before display scale
             public float[] color;
             public Func<float[], Material> makeMaterial;
             public readonly List<GameObject> pool = new List<GameObject>();
             public readonly List<Renderer> renderers = new List<Renderer>();
+            public readonly List<bool> lineOn = new List<bool>();   // each sphere's outline, as last set
             public int used;      // spheres placed this frame
             public int shown;     // spheres left enabled last frame
             public bool grows;    // some of its spheres change size (see Item.grows)
@@ -142,6 +197,7 @@ namespace VirtueCore.Events
             public Vector3[] points;        // a bent curve's, as last placed
             public bool still;              // a bent curve none of whose points move
             public bool placed;             // (still, and placed)
+            public float units = 1f;        // metres per its event's length unit (EventParticles.Units)
         }
 
         // A particle given a "name": its tag follows it while it shows.
@@ -170,6 +226,34 @@ namespace VirtueCore.Events
         private float scale = 1f;   // display scale
         private float lightSpeed = 0.299792458f;   // metres per file time unit
         private double eScale = 1.0;
+
+        // The units a list's particles and lines are read in: the file's, or
+        // an event's own (SetEventUnits). An event at another display scale
+        // has its metres scaled by its scale over the file's, so everything
+        // is shown at the file's `scale`.
+        // (toFile: a time on the event's clock in the file's time unit, for
+        // the header's particles, which keep the file's units in every event)
+        private struct Units { public float units, light; public double eScale, toFile; }
+        private Units[] eventUnits = new Units[0];
+        private double fileNs = 1.0;
+        private Units FileUnits => new Units { units = units, light = lightSpeed, eScale = eScale, toFile = 1.0 };
+        private Units UnitsOf(int eventIndex) =>
+            eventIndex >= 0 && eventIndex < eventUnits.Length && eventUnits[eventIndex].units > 0f ? eventUnits[eventIndex] : FileUnits;
+
+        // Event eventIndex in units of its own (after Reset, before its
+        // particles are added): metres per its length unit, its display
+        // scale over the file's, ns per its time unit, its energy unit.
+        public void SetEventUnits(int eventIndex, float metresPerUnit, float scaleRatio, double nsPerTimeUnit, double energyScale)
+        {
+            if (eventIndex < 0 || eventIndex >= eventUnits.Length) return;
+            eventUnits[eventIndex] = new Units
+            {
+                units = metresPerUnit * scaleRatio,
+                light = (float)(EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit) * scaleRatio),
+                eScale = energyScale,
+                toFile = fileNs > 0 ? nsPerTimeUnit / fileNs : 1.0
+            };
+        }
         private float legacyB = 0f;
         private Vector3 legacyBDirection = Vector3.forward;
 
@@ -197,6 +281,7 @@ namespace VirtueCore.Events
             double eScale = 1.0, float legacyB = 0f, Vector3? legacyBDirection = null)
         {
             lightSpeed = (float)EventHeaderMath.SpeedOfLightMPerUnit(nsPerTimeUnit);
+            fileNs = nsPerTimeUnit;
             DestroyAll();
             perEvent = new List<Item>[Math.Max(numEvents, 0)];
             for (int i = 0; i < perEvent.Length; i++)
@@ -210,6 +295,7 @@ namespace VirtueCore.Events
             perEventTags = new List<Tagged>[perEvent.Length];
             for (int i = 0; i < perEventTags.Length; i++)
                 perEventTags[i] = new List<Tagged>();
+            eventUnits = new Units[perEvent.Length];
             this.units = units;
             this.scale = scale;
             this.eScale = eScale;
@@ -219,22 +305,34 @@ namespace VirtueCore.Events
 
         public void AddHeader(List<Particle> particles, Func<float[], Material> makeMaterial)
         {
-            Build(particles, header, headerGlow, headerTags, "header particle", makeMaterial);
+            Build(particles, header, headerGlow, headerTags, "header particle", makeMaterial, FileUnits);
+        }
+
+        // The display scale (Reset's): GlowBatch.Item places and sizes are
+        // in metres before it.
+        public float Scale => scale;
+
+        // Glows made elsewhere (EventGeometry's stretched glowing spheroids
+        // whose shape never changes), drawn in event eventIndex's batches.
+        public void AddGlows(int eventIndex, List<GlowBatch.Item> items)
+        {
+            if (eventIndex < 0 || eventIndex >= perEventGlow.Length || items == null || items.Count == 0) return;
+            perEventGlow[eventIndex].items.AddRange(items);
         }
 
         public void AddEvent(int eventIndex, List<Particle> particles, Func<float[], Material> makeMaterial)
         {
             if (eventIndex < 0 || eventIndex >= perEvent.Length) return;
             Build(particles, perEvent[eventIndex], perEventGlow[eventIndex], perEventTags[eventIndex],
-                "event " + eventIndex + ", particle", makeMaterial);
+                "event " + eventIndex + ", particle", makeMaterial, UnitsOf(eventIndex));
         }
 
-        private Tagged TagFor(Particle p, Item item)
+        private static Tagged TagFor(Particle p, Item item, Units u)
         {
             if (string.IsNullOrEmpty(p.name)) return null;
             return new Tagged
             {
-                item = item, name = p.name, radius = 0.5f * p.size * units, colorAt = p.colorAt,
+                item = item, name = p.name, radius = 0.5f * p.size * u.units, colorAt = p.colorAt,
                 peak = NameTagLabel.PeakAlpha(p.colorAt, p.color_rgba, item.start, item.end)
             };
         }
@@ -290,25 +388,26 @@ namespace VirtueCore.Events
         private void AddLines(int eventIndex, EventData evt)
         {
             if (evt?.lines == null || eventIndex < 0 || eventIndex >= perEventLines.Length) return;
+            float u = UnitsOf(eventIndex).units;
             for (int j = 0; j < evt.lines.Count; j++)
                 if (evt.lines[j]?.startPath != null)
                     perEventLines[eventIndex].Add(new MovingLine
-                        { line = evt.lines[j], index = (evt.tracks?.Count ?? 0) + j, still = evt.lines[j].stillCurve });
+                        { line = evt.lines[j], index = (evt.tracks?.Count ?? 0) + j, still = evt.lines[j].stillCurve, units = u });
         }
 
         private void ShowLines(List<MovingLine> lines, double t)
         {
             foreach (MovingLine m in lines)
             {
-                if (!m.line.startPath.Covers(t) ||
+                if (!EventLabels.Shows(m.line.label) || !m.line.startPath.Covers(t) ||
                     !m.line.startPath.TryEvaluate(t, out Vector3 a) || !m.line.endPath.TryEvaluate(t, out Vector3 b))
                 {
                     Hide(m);
                     continue;
                 }
                 if (m.renderer == null) MakeRenderer(m);
-                Vector3 la = new Vector3(-a.x, a.y, a.z) * (units * scale);   // file -> Unity: x mirrored
-                Vector3 lb = new Vector3(-b.x, b.y, b.z) * (units * scale);
+                Vector3 la = new Vector3(-a.x, a.y, a.z) * (m.units * scale);   // file -> Unity: x mirrored
+                Vector3 lb = new Vector3(-b.x, b.y, b.z) * (m.units * scale);
                 EventPath[] middle = m.line.middlePaths;
                 if (middle == null)
                 {
@@ -345,7 +444,7 @@ namespace VirtueCore.Events
             if (m.points == null || m.points.Length != n) m.points = new Vector3[n];
             m.points[0] = la;
             m.points[n - 1] = lb;
-            float k = units * scale;
+            float k = m.units * scale;
             for (int i = 0; i < middle.Length; i++)
             {
                 if (!middle[i].TryEvaluate(t, out Vector3 p)) return false;
@@ -362,7 +461,7 @@ namespace VirtueCore.Events
         private void MakeRenderer(MovingLine m)
         {
             if (lineRoot == null) lineRoot = VirtueCore.Shared.WorldOrigin.CreateRoot("Event Moving Lines");
-            GameObject go = EventGeometry.MakeLine(m.line, units, scale, m.index);
+            GameObject go = EventGeometry.MakeLine(m.line, m.units, scale, m.index);
             go.transform.SetParent(lineRoot, false);
             m.renderer = go.GetComponent<LineRenderer>();
             m.renderer.useWorldSpace = false;   // data space, under the root
@@ -380,7 +479,7 @@ namespace VirtueCore.Events
         }
 
         private void Build(List<Particle> particles, List<Item> into, Glow glow, List<Tagged> tags, string label,
-            Func<float[], Material> makeMaterial)
+            Func<float[], Material> makeMaterial, Units u)
         {
             if (particles == null) return;
             var made = new List<Item>();
@@ -389,16 +488,16 @@ namespace VirtueCore.Events
             {
                 Particle p = particles[j];
                 if (p == null) continue;
-                Item item = MakeItem(p, label + " " + j);
+                Item item = MakeItem(p, label + " " + j, u);
                 if (item == null) continue;   // never inside its boundary
-                Tagged tagged = TagFor(p, item);
+                Tagged tagged = TagFor(p, item, u);
                 if (tagged != null) tags.Add(tagged);
                 if (p.Glows)
                 {
-                    glowing.Add(GlowItem(p, item));
+                    glowing.Add(GlowItem(p, item, u));
                     continue;
                 }
-                item.look = LookFor(p, item, makeMaterial);
+                item.look = LookFor(p, item, makeMaterial, u);
                 made.Add(item);
             }
             into.AddRange(made);
@@ -407,16 +506,17 @@ namespace VirtueCore.Events
             into.Sort((a, b) => a.start.CompareTo(b.start));
         }
 
-        private GlowBatch.Item GlowItem(Particle p, Item item) => new GlowBatch.Item
+        private static GlowBatch.Item GlowItem(Particle p, Item item, Units u) => new GlowBatch.Item
         {
             start = item.start, end = item.end,
             at = new GlowBatch.PlaceAt(item.at),
             colorAt = p.colorAt,
-            size = p.size * units,
+            size = p.size * u.units,
             glow = p.glow,
             glowAt = FormulaValues.GlowAt(p, item.start, item.end),
             drawOrder = p.draw_order,
             grows = GrowthOf(p),
+            label = p.label,
             color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f }
         };
 
@@ -436,16 +536,18 @@ namespace VirtueCore.Events
             };
         }
 
-        private Item MakeItem(Particle p, string label)
+        private Item MakeItem(Particle p, string label, Units units)
         {
             bool hasTime = p.time != null && p.time.Length >= 2;
             bool hasAngle = p.angle_rad != null && p.angle_rad.Length >= 2;
             var item = new Item();
+            float lightSpeed = units.light;
+            double eScale = units.eScale;
 
             if (p.path != null)
             {
                 EventPath path = p.path;
-                float u = units;
+                float u = units.units;
                 item.start = path.Start;
                 item.end = path.End;
                 item.at = (double t, out Vector3 w) =>
@@ -462,7 +564,7 @@ namespace VirtueCore.Events
                 Func<float, Vector3> motion = EventGeometry.HelixMotion(p.qOverP, p.angle_rad, p.vertex,
                     EventGeometry.FieldOf(p.B_field_T, legacyB),
                     EventGeometry.FieldDirectionOf(p.B_field_direction, legacyBDirection),
-                    eScale, units, lightSpeed);
+                    eScale, units.units, lightSpeed);
                 double t0 = p.time[0];
                 item.start = p.time[0];
                 item.end = p.time[1];
@@ -475,9 +577,10 @@ namespace VirtueCore.Events
             else
                 throw new FormatException(label + ": needs \"time\" and either a \"path\" or a helix (qOverP, angles, position)");
 
-            EventGeometry.Boundary? boundary = EventGeometry.Boundary.From(p.boundary, units);
+            EventGeometry.Boundary? boundary = EventGeometry.Boundary.From(p.boundary, units.units);
             if (boundary.HasValue && !ClipToBoundary(item, boundary.Value, lightSpeed))
                 return null;
+            item.label = p.label;
             return item;
         }
 
@@ -514,10 +617,12 @@ namespace VirtueCore.Events
             !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) ||
               float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
 
-        private int LookFor(Particle p, Item item, Func<float[], Material> makeMaterial)
+        private int LookFor(Particle p, Item item, Func<float[], Material> makeMaterial, Units u)
         {
             float[] color = p.color_rgba != null && p.color_rgba.Length >= 4 ? p.color_rgba : new float[] { 1f, 1f, 1f, 1f };
-            string key = p.size.ToString("R") + "|" + color[0].ToString("R") + "," + color[1].ToString("R") + "," +
+            // (its size in metres: events in other units share a look only at the same size)
+            float metres = p.size * u.units;
+            string key = metres.ToString("R") + "|" + color[0].ToString("R") + "," + color[1].ToString("R") + "," +
                          color[2].ToString("R") + "," + color[3].ToString("R");
             if (p.colorAt != null)
             {
@@ -526,19 +631,42 @@ namespace VirtueCore.Events
                 // (one look for all of a size: the colour is set per sphere)
                 bool fades = p.colorAt.Length > 3 && p.colorAt[3] != null;
                 color = new float[] { 1f, 1f, 1f, fades ? 0.5f : 1f };
-                key = p.size.ToString("R") + "|changing" + (fades ? ", fading" : "");
+                key = metres.ToString("R") + "|changing" + (fades ? ", fading" : "");
             }
             item.grows = GrowthOf(p);
             bool banded = VirtueCore.Shared.EventMaterials.InBand(p.draw_order);
             if (banded) key += "|band " + p.draw_order.ToString("R");
             if (!lookIndex.TryGetValue(key, out int index))
             {
-                looks.Add(new Look { size = p.size, color = color, makeMaterial = makeMaterial,
+                looks.Add(new Look { size = metres, color = color, makeMaterial = makeMaterial,
                     drawOrder = banded ? p.draw_order : float.NaN });
                 index = lookIndex[key] = looks.Count - 1;
             }
             if (item.grows != null) looks[index].grows = true;
             return index;
+        }
+
+        // Every solid particle's outline (spheres made later too).
+        private bool outlined;
+
+        // A tour stop's objects.outline names particles (EventLabels): each
+        // frame, a sphere is outlined as the particle that takes it is.
+        private bool byLabel;
+
+        // A tour stop has started or ended (EventLabels.SetStop).
+        public void StopChanged()
+        {
+            byLabel = EventLabels.AnyOutline;
+            if (byLabel) return;
+            foreach (Look look in looks)
+                for (int k = 0; k < look.pool.Count; k++)
+                    if (look.lineOn[k] != outlined) { EventOutline.Set(look.pool[k], outlined); look.lineOn[k] = outlined; }
+        }
+        public void SetOutlines(bool on)
+        {
+            outlined = on;
+            foreach (Look look in looks)
+                for (int k = 0; k < look.pool.Count; k++) { EventOutline.Set(look.pool[k], on); look.lineOn[k] = on; }
         }
 
         private Renderer Take(Look look)
@@ -552,9 +680,18 @@ namespace VirtueCore.Events
         {
             GameObject sphere = look.pool.Count == 0
                 ? EventGeometry.CreateParticleSphere(new Particle { size = look.size, color_rgba = look.color },
-                    units * scale, look.makeMaterial)
+                    scale, look.makeMaterial)
                 : UnityEngine.Object.Instantiate(look.pool[0]);   // shares the look's material
             sphere.name = "Event Particle";
+            if (look.pool.Count > 0 && sphere.TryGetComponent(out EventOutline copied))
+            {
+                // (a copy of an outlined sphere: its own outline, not the copied lines)
+                UnityEngine.Object.DestroyImmediate(copied);
+                for (int i = sphere.transform.childCount - 1; i >= 0; i--)
+                    if (sphere.transform.GetChild(i).name == "Line") UnityEngine.Object.DestroyImmediate(sphere.transform.GetChild(i).gameObject);
+            }
+            EventOutline.Register(sphere, EventOutline.Sphere, true);
+            if (outlined) EventOutline.Set(sphere, true);
             Renderer r = sphere.GetComponent<Renderer>();
             if (r != null) r.enabled = false;
             if (look.pool.Count == 0) look.scale = sphere.transform.localScale;
@@ -563,6 +700,7 @@ namespace VirtueCore.Events
                     VirtueCore.Shared.EventMaterials.IsOpaque(new Color(1f, 1f, 1f, look.color[3])));
             look.pool.Add(sphere);
             look.renderers.Add(r);
+            look.lineOn.Add(outlined);
         }
 
         // AddEvent a slice at a time, for files with thousands of particles
@@ -577,6 +715,7 @@ namespace VirtueCore.Events
         {
             if (particles == null || eventIndex < 0 || eventIndex >= perEvent.Length) yield break;
             List<Item> into = perEvent[eventIndex];
+            Units u = UnitsOf(eventIndex);
             var made = new List<Item>(particles.Count);
             Glow glow = perEventGlow[eventIndex];
             var glowing = new List<GlowBatch.Item>();
@@ -593,11 +732,11 @@ namespace VirtueCore.Events
                     Item item = null;
                     try
                     {
-                        item = MakeItem(p, "event " + eventIndex + ", particle " + j);
-                        Tagged g = item != null ? TagFor(p, item) : null;
+                        item = MakeItem(p, "event " + eventIndex + ", particle " + j, u);
+                        Tagged g = item != null ? TagFor(p, item, u) : null;
                         if (g != null) tagged.Add(g);
-                        if (item != null && p.Glows) glowing.Add(GlowItem(p, item));
-                        else if (item != null) item.look = LookFor(p, item, makeMaterial);
+                        if (item != null && p.Glows) glowing.Add(GlowItem(p, item, u));
+                        else if (item != null) item.look = LookFor(p, item, makeMaterial, u);
                     }
                     catch (Exception ex)
                     {
@@ -700,7 +839,10 @@ namespace VirtueCore.Events
             long clock = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
             foreach (Look look in looks) look.used = 0;
-            Place(header, t);
+            // (the header's particles on the file's clock: the same in every event)
+            double toFile = UnitsOf(eventIndex).toFile;
+            float ht = toFile == 1.0 ? t : (float)(t * toFile);
+            Place(header, ht);
             if (eventIndex >= 0 && eventIndex < perEvent.Length)
                 Place(perEvent[eventIndex], t);
             foreach (Look look in looks)
@@ -713,7 +855,7 @@ namespace VirtueCore.Events
             Part("spheres", ref clock);
 #endif
 
-            ShowGlow(headerGlow, t);
+            ShowGlow(headerGlow, ht);
             for (int i = 0; i < perEventGlow.Length; i++)
                 if (i == eventIndex) ShowGlow(perEventGlow[i], t);
                 else perEventGlow[i].Hide();
@@ -726,7 +868,7 @@ namespace VirtueCore.Events
 #if VIRTUE_DEV
             Part("lines", ref clock);
 #endif
-            ShowTags(headerTags, t);
+            ShowTags(headerTags, ht);
             for (int i = 0; i < perEventTags.Length; i++)
                 if (i == eventIndex) ShowTags(perEventTags[i], t);
                 else HideTags(perEventTags[i]);
@@ -764,11 +906,19 @@ namespace VirtueCore.Events
             {
                 if (item.start > t) break;
                 if (t > item.end) continue;
+                if (!EventLabels.Shows(item.label)) continue;   // (a tour stop's objects.show)
                 if (!item.at(t, out Vector3 world)) continue;
 
                 Look look = looks[item.look];
                 Renderer r = Take(look);
                 if (r == null) continue;
+                if (byLabel)
+                {
+                    // (a tour stop's objects.outline: the sphere it takes this frame outlined or not)
+                    int k = look.used - 1;
+                    bool want = outlined || EventLabels.Outlines(item.label);
+                    if (look.lineOn[k] != want) { EventOutline.Set(look.pool[k], want); look.lineOn[k] = want; }
+                }
                 // (world is data space; the sphere lives in render space, see WorldOrigin)
                 r.transform.position = VirtueCore.Shared.WorldOrigin.ToRender(world * scale);
                 // (a look's spheres are shared: one that grew is set back for the next)

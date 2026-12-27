@@ -6,7 +6,7 @@ using VirtueCore.Shared;
 
 // Mobile's files in the 4.0.0 one-tree layout (SceneFiles): the built-in
 // ones in StreamingAssets (inside the APK on a phone: AppFiles), listed by
-// their path in the tree ("Particle Physics/BNL/EIC/ePIC Events.vscene.json"),
+// their path in the tree ("Particle Physics/BNL/EIC/ePIC.vworld.json"),
 // and the ones the user added (AddedFiles), by full path.
 public static class TreeFiles
 {
@@ -27,15 +27,15 @@ public static class TreeFiles
     // Whether a file is marked hidden (read from its start only).
     public static bool IsHidden(string name) => FileHeaderFlags.IsHidden(Full(name));
 
-    // The name without folders or extension ("ePIC Events").
+    // The name without folders or extension ("ePIC").
     public static string Bare(string name)
     {
         string file = Path.GetFileName((name ?? "").Replace('\\', '/'));
         return SceneFiles.StripExtension(file) ?? Path.GetFileNameWithoutExtension(file);
     }
 
-    // The dropdown label: the innermost folder and the name ("EIC/ePIC
-    // Events"), so names fit the phone's narrow fields; an added file's
+    // The dropdown label: the innermost folder and the name ("EIC/ePIC"),
+    // so names fit the phone's narrow fields; an added file's
     // own name.
     public static string Label(string name)
     {
@@ -49,7 +49,7 @@ public static class TreeFiles
     }
 
     // The order key: the path without the extension ("Particle Physics/BNL/
-    // EIC/ePIC Events"), for ResourceFolders.CompareDisplayNames; the
+    // EIC/ePIC"), for ResourceFolders.CompareDisplayNames; the
     // browser shows files by it.
     public static string Key(string name)
     {

@@ -123,7 +123,7 @@ public class EventLoader : VirtueCore.SceneLoading.EventLoaderBase
 
         if (files.Count == 0)
         {
-            errorText.text = "No scene files found.";
+            errorText.text = "No world files found.";
             return;
         }
 
@@ -132,8 +132,8 @@ public class EventLoader : VirtueCore.SceneLoading.EventLoaderBase
         displayNames.Clear();
         hiddenFileNames.Clear();
 
-        // Labeled with their name only and ordered by subfolder ("CERN/ATLAS
-        // Events") like the desktop editions list them.
+        // Labeled with their name only and ordered by subfolder ("CERN/ATLAS")
+        // like the desktop editions list them.
         List<(string name, string key)> listed = new List<(string, string)>();
         foreach (string fileName in files)
         {
