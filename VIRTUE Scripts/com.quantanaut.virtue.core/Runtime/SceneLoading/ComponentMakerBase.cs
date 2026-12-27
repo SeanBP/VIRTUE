@@ -334,6 +334,7 @@ namespace VirtueCore.SceneLoading
         {
             if (tourLoadCoroutine != null) { StopCoroutine(tourLoadCoroutine); tourLoadCoroutine = null; }
             PreparingTour = false;
+            VirtueCore.Events.NameTagLabel.InTour = false;   // (the rebuild below makes the user's tags again)
             if (activateComponentsCoroutine != null) { StopCoroutine(activateComponentsCoroutine); activateComponentsCoroutine = null; }
 
             if (!tourReturnState.HasValue)
@@ -382,6 +383,7 @@ namespace VirtueCore.SceneLoading
 
         public void LoadTourFile(string newFilename)
         {
+            VirtueCore.Events.NameTagLabel.InTour = true;   // (so the tour's model is built without tags)
             PreparingTour = true;
             TourProgress = 0f;
             // (a second call replaces the first, rather than both running)
@@ -1176,8 +1178,9 @@ namespace VirtueCore.SceneLoading
             // Name tags face the camera -- only worth doing while they're shown
             // (a large model has thousands of them).
             // Name tags (model and event) have one switch, NameTagLabel.Shown:
-            // the model's are shown or hidden to match, once it's built.
-            if (!loadingModel && tagsActive != VirtueCore.Events.NameTagLabel.Shown)
+            // the model's are shown or hidden to match, once it's built (and
+            // hidden during tours, NameTagLabel.Visible).
+            if (!loadingModel && tagsActive != VirtueCore.Events.NameTagLabel.Visible)
                 ApplyTagsToggle();
 
             if (!tagsActive || Camera.main == null)

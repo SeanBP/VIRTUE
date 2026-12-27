@@ -100,7 +100,7 @@ Events
 
 == Particle Physics ==
 Events
-  Partons in a Polarized Proton: parton densities from CT18NNLO, T.-J. Hou et al., Phys. Rev. D 103 (2021) 014013; quark positions from M. Diehl and P. Kroll, Eur. Phys. J. C 73 (2013) 2397; gluon spread from H1, Eur. Phys. J. C 73 (2013) 2466; transverse momenta from A. Bacchetta et al. (MAPTMD24), JHEP 08 (2024) 232; Sivers shift from M. Anselmino et al., JHEP 04 (2017) 046
+  Inside Protons and Nuclei: proton events: parton densities from CT18NNLO, T.-J. Hou et al., Phys. Rev. D 103 (2021) 014013; quark positions from M. Diehl and P. Kroll, Eur. Phys. J. C 73 (2013) 2397; gluon spread from H1, Eur. Phys. J. C 73 (2013) 2466; transverse momenta from A. Bacchetta et al. (MAPTMD24), JHEP 08 (2024) 232; Sivers shift from M. Anselmino et al., JHEP 04 (2017) 046; Au+Au events: AMPT (cited under RHIC above)
 
 == Astrophysics ==
 Models
@@ -116,6 +116,7 @@ Events
   Neutron Star Merger: simplified model of two neutron star mergers; GW170817's masses from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 119 (2017) 161101; its kilonova debris from V. A. Villar et al., ApJL 851 (2017) L21; black hole ringdown from E. Berti, V. Cardoso and C. M. Will, Phys. Rev. D 73 (2006) 064030; the collapse and jet shown early
   RBH-1 Superkick: simplified model of a black hole merger and its recoil; superkick from J. A. González et al., Phys. Rev. Lett. 98 (2007) 231101, and M. Campanelli et al., Phys. Rev. Lett. 98 (2007) 231102; RBH-1's speed and mass from P. van Dokkum et al., arXiv:2512.04166; its progenitor's spin from T. Islam, T. Venumadhav and D. Wadekar, arXiv:2601.18986; ring distortions and their one-sidedness amplified
   Rose Galaxy: simplified simulation of the encounter, starting from the model of C. A. M. Coelho, "Dinâmica de braços espirais na interação galáctica simulada de Arp 273", bachelor's thesis, Universidade de São Paulo (2025), and C. A. M. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991); the simulated stars hand over to the picture's in the last 210 million years
+  Sky from the North Pole: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991); positions of the Sun, Moon and planets from the JPL Horizons system, with the DE441 ephemeris of R. S. Park et al., AJ 161 (2021) 105; the Milky Way band is a simplified model
 
 == Biochemistry ==
 Events

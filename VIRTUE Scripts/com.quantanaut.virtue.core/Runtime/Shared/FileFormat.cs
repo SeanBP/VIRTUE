@@ -213,7 +213,8 @@ namespace VirtueCore.Shared
         {
             Dictionary<string, object> header = Header(root);
             RequireVersion(header);
-            root.Remove(SceneFormat.Translated);
+            // (a translated scene's members may carry a path_offset: SceneFormat sets it)
+            fromScene = root.Remove(SceneFormat.Translated);
             HadFormulas = false;
             Reject(header, "header", "length_unit", "time_unit", "energy_unit", "tracker_settings",
                 "time_before", "time_after", "speed", "show_time", "experiment");
@@ -474,6 +475,24 @@ namespace VirtueCore.Shared
             }
             if (obj.ContainsKey("path"))
                 throw new FormatException(where + ": a line's paths go in \"start\" and \"end\", one for each end");
+            // (a bent curve's points between its ends, from SceneFormat: drawn
+            // through them as a moving line, even when none of them moves)
+            List<object> middle = null;
+            if (obj.TryGetValue("middle", out object mv))
+            {
+                middle = mv as List<object>;
+                if (middle == null) throw new FormatException(where + ": \"middle\" must be a list of points or paths");
+                for (int i = 0; i < middle.Count; i++)
+                {
+                    object v = middle[i];
+                    if (v is List<object> p && p.Count == 3 && p.TrueForAll(x => x is double))
+                        middle[i] = new Dictionary<string, object> { { "x", p[0] }, { "y", p[1] }, { "z", p[2] } };
+                    else if (v is Dictionary<string, object> path) Reject(path, where + ", middle " + i, "from");
+                    else throw new FormatException(where + ": \"middle\" must be a list of points or paths");
+                }
+                obj.Remove("middle");
+                if (middle.Count > 0) { obj["middle_paths"] = middle; moves = true; }
+            }
 
             obj.TryGetValue("time", out object time);
             if (time is List<object> r)
@@ -803,9 +822,11 @@ namespace VirtueCore.Shared
         // shares with the others of its collection (see EventPath).
         public const string PathOffset = "path_offset";
 
+        [ThreadStatic] private static bool fromScene;
+
         private static void NoPathOffset(Dictionary<string, object> obj, string where)
         {
-            if (obj.ContainsKey(PathOffset))
+            if (!fromScene && obj.ContainsKey(PathOffset))
                 throw new FormatException(where + ": \"" + PathOffset + "\" isn't a file field (give a collection member a position instead)");
         }
 

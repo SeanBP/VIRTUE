@@ -124,7 +124,14 @@ namespace VirtueCore.Events
             if (wrapper.header != null)
                 wrapper.header.units_given = FileFormat.GivesUnits(root);
             UseTimeNames(wrapper);
+#if VIRTUE_DEV
+            string names = Lap();
+#endif
             ReadSecondPass(json, wrapper, root, scene);
+#if VIRTUE_DEV
+            string second = Lap();
+            UnityEngine.Debug.Log("[LoadLog] second pass: time names " + names + ", read " + second + "; " + EventPath.DevReport());
+#endif
             SpreadHeaderObjects(wrapper);
             if (models != null)
             {
@@ -135,7 +142,7 @@ namespace VirtueCore.Events
             }
 #if VIRTUE_DEV
             UnityEngine.Debug.Log("[LoadLog] event file: parse " + parse + ", scene " + translate + ", normalize " + normalize + ", objects " + tree +
-                ", formulas " + Lap() + "; managed memory " + (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
+                ", formulas " + names + " + " + second + " + spread " + Lap() + "; managed memory " + (GC.GetTotalMemory(false) / 1e6).ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " MB");
             if (scene) UnityEngine.Debug.Log("[LoadLog] scene kinds: " + SceneFormat.DevReport());
 #endif
             return wrapper;
@@ -224,8 +231,8 @@ namespace VirtueCore.Events
                 }
                 if (hasColorLists && wrapper.header != null)
                 {
-                    ReadColorFormulas(rawHeader, "particles", wrapper.header.particles, c, "header particle");
-                    ReadColorFormulas(rawHeader, HeaderObjects(wrapper.header), c, "header ");
+                    ReadColorFormulas(rawHeader, "particles", wrapper.header.particles, c, compiled, "header particle");
+                    ReadColorFormulas(rawHeader, HeaderObjects(wrapper.header), c, compiled, "header ");
                 }
 
                 if (events != null && wrapper.events != null)
@@ -244,8 +251,8 @@ namespace VirtueCore.Events
                         ReadLineEnds(evt, wrapper.events[i].lines, c, "event " + i + ", line", compiled);
                         if (hasColorLists)
                         {
-                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, c, "event " + i + ", particle");
-                            ReadColorFormulas(evt, wrapper.events[i], c, "event " + i + ", ");
+                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, c, compiled, "event " + i + ", particle");
+                            ReadColorFormulas(evt, wrapper.events[i], c, compiled, "event " + i + ", ");
                         }
                         if (wrapper.events[i].tracks != null &&
                             evt.TryGetValue("tracks", out object tv) && tv is List<object> tracks)
@@ -297,6 +304,14 @@ namespace VirtueCore.Events
             }
         }
 
+        // A line point's path that is numbers only (it never moves).
+        private static bool Still(object path)
+        {
+            if (!(path is Dictionary<string, object> d)) return false;
+            foreach (object v in d.Values) if (!(v is double)) return false;
+            return true;
+        }
+
         // The moving lines' paths, from an event's (or the header's) raw object.
         private static void ReadLineEnds(Dictionary<string, object> owner, List<Lines> parsed, double c, string label,
             EventPath.Cache compiled)
@@ -309,34 +324,56 @@ namespace VirtueCore.Events
                 if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj)) continue;
                 parsed[j].startPath = EventPath.LineEnd(obj, "start_path", c, label + " " + j, compiled);
                 parsed[j].endPath = EventPath.LineEnd(obj, "end_path", c, label + " " + j, compiled);
+                if (parsed[j].startPath != null && obj.TryGetValue("middle_paths", out object mv) && mv is List<object> middle)
+                {
+                    var paths = new EventPath[middle.Count];
+                    for (int i = 0; i < paths.Length; i++)
+                        paths[i] = EventPath.LinePoint(obj, middle[i], c, label + " " + j + ", middle " + i, compiled);
+                    parsed[j].middlePaths = paths;
+                    bool still = Still(obj["start_path"]) && Still(obj["end_path"]);
+                    foreach (object p in middle) still &= Still(p);
+                    parsed[j].stillCurve = still;
+                }
             }
         }
 
         // Colours with formulas of t (see EventObject.colorAt): every list
         // but particles of an event (or the header), then one list.
-        private static void ReadColorFormulas(Dictionary<string, object> owner, EventData parsed, double c, string label)
+        private static void ReadColorFormulas(Dictionary<string, object> owner, EventData parsed, double c,
+            EventPath.Cache compiled, string label)
         {
             if (parsed == null) return;
-            ReadColorFormulas(owner, "hits", parsed.hits, c, label + "hit");
-            ReadColorFormulas(owner, "clusters", parsed.clusters, c, label + "cluster");
-            ReadColorFormulas(owner, "tracks", parsed.tracks, c, label + "track");
-            ReadColorFormulas(owner, "jets", parsed.jets, c, label + "jet");
-            ReadColorFormulas(owner, "blocks", parsed.blocks, c, label + "block");
-            ReadColorFormulas(owner, "hexahedrons", parsed.hexahedrons, c, label + "hexahedron");
-            ReadColorFormulas(owner, "lines", parsed.lines, c, label + "line");
+            ReadColorFormulas(owner, "hits", parsed.hits, c, compiled, label + "hit");
+            ReadColorFormulas(owner, "clusters", parsed.clusters, c, compiled, label + "cluster");
+            ReadColorFormulas(owner, "tracks", parsed.tracks, c, compiled, label + "track");
+            ReadColorFormulas(owner, "jets", parsed.jets, c, compiled, label + "jet");
+            ReadColorFormulas(owner, "blocks", parsed.blocks, c, compiled, label + "block");
+            ReadColorFormulas(owner, "hexahedrons", parsed.hexahedrons, c, compiled, label + "hexahedron");
+            ReadColorFormulas(owner, "lines", parsed.lines, c, compiled, label + "line");
         }
 
-        private static void ReadColorFormulas<T>(Dictionary<string, object> owner, string key, List<T> parsed, double c, string label)
+        // (objects with the same colour formulas share their compiled channels)
+        private static void ReadColorFormulas<T>(Dictionary<string, object> owner, string key, List<T> parsed, double c,
+            EventPath.Cache compiled, string label)
             where T : EventObject
         {
             if (parsed == null || owner == null || !owner.TryGetValue(key, out object v) || !(v is List<object> raw)) return;
+#if VIRTUE_DEV
+            long devT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             int count = Math.Min(raw.Count, parsed.Count);
             for (int j = 0; j < count; j++)
             {
                 if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj) || !obj.ContainsKey("color_formula"))
                     continue;
-                parsed[j].colorAt = EventPath.ColorChannels(obj, c, label + " " + j);
+                parsed[j].colorAt = EventPath.ColorChannels(obj, c, label + " " + j, compiled);
+#if VIRTUE_DEV
+                EventPath.DevColors++;
+#endif
             }
+#if VIRTUE_DEV
+            EventPath.DevColorTicks += System.Diagnostics.Stopwatch.GetTimestamp() - devT0;
+#endif
         }
 
         // Fields given as formulas of t (see EventObject.formulas): every list

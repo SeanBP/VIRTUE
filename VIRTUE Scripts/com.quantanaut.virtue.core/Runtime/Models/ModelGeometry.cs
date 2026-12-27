@@ -168,7 +168,7 @@ namespace VirtueCore.Models
             prism.transform.position = new Vector3(-scale * position[0], scale * position[1], scale * position[2]);
 
             NameTagResult? nameTag = null;
-            if (!String.Equals(name, ""))
+            if (Tagged(name))
             {
                 nameTag = CreateNameTag(prism, name, eulerAngle, renderQueue, lineThickness);
             }
@@ -300,7 +300,7 @@ namespace VirtueCore.Models
             hexahedron.transform.position = new Vector3(-scale * position[0], scale * position[1], scale * position[2]);
 
             NameTagResult? nameTag = null;
-            if (!String.Equals(name, ""))
+            if (Tagged(name))
             {
                 nameTag = CreateNameTag(hexahedron, name, eulerAngle, renderQueue, lineThickness);
             }
@@ -400,7 +400,7 @@ namespace VirtueCore.Models
             rod.transform.position = 0.5f * (start + end);
 
             NameTagResult? nameTag = null;
-            if (!String.IsNullOrEmpty(name))
+            if (Tagged(name))
                 nameTag = CreateNameTag(rod, name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness);
 
             return new PieceResult { Piece = rod, Lines = new List<GameObject>(), NameTag = nameTag };
@@ -650,7 +650,7 @@ namespace VirtueCore.Models
             for (int i = 0; i < n; i++)
             {
                 Components c = members[i];
-                if (string.IsNullOrEmpty(c.name) || c.no_tag) continue;
+                if (!Tagged(c.name) || c.no_tag) continue;   // (the anchor is only for the tag)
                 Vector3 a = specs[i].A, b = specs[i].B;
                 float width = specs[i].Width;
                 var anchor = new GameObject("Line Anchor", typeof(MeshFilter));
@@ -1138,7 +1138,7 @@ namespace VirtueCore.Models
             gameObject.transform.position = new Vector3(-scale * position[0], scale * position[1], scale * position[2]);
 
             NameTagResult? nameTag = null;
-            if (!String.Equals(name, ""))
+            if (Tagged(name))
             {
                 nameTag = CreateNameTag(gameObject, name, eulerAngle, renderQueue, lineThickness);
             }
@@ -1156,6 +1156,12 @@ namespace VirtueCore.Models
 
         private static int TagSideOf(Components c, int place, int count)
             => count - (c.index == -1 && !c.draw_order_given ? place : DrawPlace(c));
+
+        // Whether a piece named `name` gets a name tag: any name, except while
+        // a tour loads or plays (tours never show tags; the model is rebuilt,
+        // tags and all, after the tour).
+        private static bool Tagged(string name) =>
+            !string.IsNullOrEmpty(name) && !VirtueCore.Events.NameTagLabel.InTour;
 
         public static NameTagResult CreateNameTag(GameObject gameObject, string name, float[] rot, int renderQueue, float lineThickness)
         {

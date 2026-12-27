@@ -270,6 +270,8 @@ namespace VirtueCore.Events
     // "end") it stays in place and shows at its time, like a block; if either
     // end is a path it moves while the event plays, like a particle (both
     // ends are then in startPath and endPath, read by EventFile.FromJson).
+    // A bent curve also has points between its ends ("middle"): it is then
+    // drawn through them, always as a moving line (middlePaths, in order).
     [System.Serializable]
     public class Lines : EventObject
     {
@@ -277,6 +279,8 @@ namespace VirtueCore.Events
         public float[] end;
         [System.NonSerialized] public EventPath startPath;
         [System.NonSerialized] public EventPath endPath;
+        [System.NonSerialized] public EventPath[] middlePaths;
+        [System.NonSerialized] public bool stillCurve;   // bent, and none of its points moves
         // In the header's time_unit; EventFile.FromJson copies time into time_ns.
         public float time = float.NaN;
         public float time_ns = 0f;

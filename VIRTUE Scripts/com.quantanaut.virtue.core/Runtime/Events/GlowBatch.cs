@@ -138,6 +138,7 @@ namespace VirtueCore.Events
         // too long at the start shows as pulsing until it has shrunk)
         private double realStep = 0.05;
         private double lastT = double.NaN, lastRate, rate;
+        private int lastFrame = -10;
 
         // The longest step, in event time, that colors and sizes changing
         // within a short showing can take: a sixth of the shortest showings
@@ -482,6 +483,95 @@ namespace VirtueCore.Events
             if (renderer != null && renderer.enabled) renderer.enabled = false;
         }
 
+        // Behind the loading bar, what a first showing would otherwise do in
+        // its frame (a stutter of up to a second in a large batch):
+        //  - each of the three meshes drawn once, a frame apiece, with the
+        //    clock where no sprite shows: the graphics card gets their
+        //    buffers, and the glow shader is readied for this batch's
+        //    material, as for the real thing;
+        //  - with the time the event starts at and how fast it will play
+        //    (event time per second of real time; 0 if not known), the keys
+        //    it starts with, worked out on background threads while the bar
+        //    shows: the first frames then need no key worked out. Played at
+        //    another speed (a tour scene's, the slider moved), a jump works
+        //    them out again, as before.
+        public System.Collections.IEnumerator Prepare(double t, double expectedRate)
+        {
+            if (material == null || go == null) yield break;
+            for (int m = 0; m < meshes.Length; m++)
+            {
+                for (int stream = 1; stream <= 2; stream++)
+                {
+                    try { buffers[2 * m + stream - 1] ??= meshes[m].GetVertexBuffer(stream); }
+                    catch (Exception) { }
+                }
+                try { indexBuffers[m] ??= meshes[m].GetIndexBuffer(); }
+                catch (Exception) { }
+                filter.sharedMesh = meshes[m];
+                material.SetFloat("_Now", -3e38f);   // (no sprite shows: all are off screen)
+                renderer.enabled = true;
+                yield return null;
+                if (go == null || material == null) yield break;   // (destroyed meanwhile)
+            }
+            renderer.enabled = false;
+            filter.sharedMesh = meshes[current];
+
+            if (!(expectedRate > 0.0) || double.IsNaN(t) || double.IsInfinity(t) || items.Length <= EveryFrame || started)
+                yield break;
+            rate = expectedRate;
+            // The step learned here too: started short, it grows a key at a
+            // time while the curves stay close, and each key in that first
+            // second sends the whole batch to the graphics card (a stutter
+            // every other frame in a large one). Here it doubles while the
+            // curves of the start keys stay close (as FinishWork would grow
+            // it), and steps back once if it went too far.
+            double step = 0.0, seconds = 0.0, error = double.NaN, lastGood = realStep;
+            bool steppedBack = false;
+            for (int tries = 0; ; tries++)
+            {
+                step = rate * Math.Max(realStep, 1.5 / 60.0);
+                if (step > spanCeiling) step = Math.Max(spanCeiling, rate * 1.5 / 60.0);
+                // (from t itself: the clock starts there and counts up)
+                for (int i = 0; i < JumpKeys; i++) jump[i].time = t + (i - 1) * step;
+                jumpKept = false;
+                Task<double> task = Task.Run(() =>
+                {
+                    double e = double.NaN;
+                    InBackground(() =>
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        for (int i = 0; i < JumpKeys; i++) Fill(jump[i]);
+                        seconds = clock.Elapsed.TotalSeconds;
+                        // (the curve after the first: the one before the
+                        // start has nothing showing at its first key yet)
+                        e = Error(jump[1], jump[2], jump[3], jump[4]);
+                    });
+                    return e;
+                });
+                while (!task.IsCompleted) yield return null;
+                if (go == null || material == null || started) yield break;   // (destroyed, or shown meanwhile)
+                try { error = task.Result; }
+                catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); yield break; }
+                bool tooFar = error > 0.2;
+                if (tooFar && !steppedBack && realStep > lastGood) { realStep = lastGood; steppedBack = true; continue; }   // (back to the last close one)
+                if (steppedBack || tooFar || double.IsNaN(error) || error >= 0.05 || tries >= 6 ||
+                    realStep >= LongestStep || step >= spanCeiling) break;
+                lastGood = realStep;
+                realStep = Math.Min(LongestStep, 2.0 * realStep);
+            }
+#if VIRTUE_DEV
+            if (Log) Debug.Log(string.Format("[GlowLog] prepared from t={0:F4} step={1:F4} realStep={2:F3} error={3:F3} fill={4:F3}s",
+                t, step, realStep, error, seconds / JumpKeys));
+#endif
+            jumpSeconds = seconds;
+            fillSeconds = seconds / JumpKeys;
+            jumpKept = true;
+            started = true;
+            jumpFrom = t;
+            UseJumpKeys(step);
+            renderer.enabled = false;   // (until shown)
+        }
+
         public void Destroy()
         {
             try { working?.Wait(); } catch (Exception) { }
@@ -504,17 +594,29 @@ namespace VirtueCore.Events
         }
 
         // Event time per second of real time: the smaller of the last two
-        // frames', so one jump doesn't count.
+        // frames', so one jump doesn't count -- the first frame moving after
+        // a still one included (a jump of the slider, or to a time, while
+        // paused: taken as the speed it would send the keys far ahead of the
+        // clock, where the particles don't show).
         private void FollowRate(double t)
         {
             double dt = Time.unscaledDeltaTime;
-            double now = !double.IsNaN(lastT) && t > lastT && dt > 0.0 ? (t - lastT) / dt : 0.0;
+            // (only from one frame to the next: shown again after frames
+            // without -- jumps while paused -- the time between says nothing)
+            if (Time.frameCount == lastFrame) return;   // (shown twice in a frame: once counts)
+            bool next = Time.frameCount == lastFrame + 1;
+            lastFrame = Time.frameCount;
+            double now = next && !double.IsNaN(lastT) && t > lastT && dt > 0.0 ? (t - lastT) / dt : 0.0;
             if (now > 0.0)
             {
-                double smaller = lastRate > 0.0 ? Math.Min(now, lastRate) : now;
-                rate = rate > 0.0 ? rate + 0.2 * (smaller - rate) : smaller;
+                if (lastRate > 0.0)
+                {
+                    double smaller = Math.Min(now, lastRate);
+                    rate = rate > 0.0 ? rate + 0.2 * (smaller - rate) : smaller;
+                }
                 lastRate = now;
             }
+            else lastRate = 0.0;
             lastT = t;
         }
 
@@ -530,6 +632,15 @@ namespace VirtueCore.Events
         // KeepStartKeys.)
         private void Jump(double t, double step)
         {
+#if VIRTUE_DEV
+            long clock = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { JumpTimed(t, step); }
+            finally { EventParticles.Part("glow jump", ref clock); }
+        }
+
+        private void JumpTimed(double t, double step)
+        {
+#endif
             FinishWork();
             FinishJump();
             FinishRefresh();

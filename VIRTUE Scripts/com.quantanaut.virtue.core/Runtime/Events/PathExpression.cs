@@ -51,7 +51,10 @@ namespace VirtueCore.Events
 
             public Func<double, double>[] Compile()
             {
-                var shared = new Shared(trees);
+                // (only costly parts are shared: none, nothing to look for)
+                bool costly = false;
+                foreach (Node tree in trees) costly |= Shared.Costly(tree);
+                Shared shared = costly ? new Shared(trees) : null;
                 var made = new Func<double, double>[trees.Count];
                 for (int i = 0; i < made.Length; i++) made[i] = Make(trees[i], shared);
                 return made;
@@ -88,6 +91,7 @@ namespace VirtueCore.Events
         private abstract class Node { }
         private sealed class Const : Node { public double Value; }
         private sealed class TimeNode : Node { }
+        private static readonly TimeNode Time = new TimeNode();   // (it holds nothing: one for all)
         private sealed class Neg : Node { public Node A; }
         private sealed class Bin : Node { public char Op; public Node A, B; }       // + - * / ^
         private sealed class Fn1 : Node { public int Fn; public Node A; }           // sin, cos, ...
@@ -397,14 +401,19 @@ namespace VirtueCore.Events
                 public double[] memoValue = Array.Empty<double>(), memoTime = Array.Empty<double>();
             }
             [ThreadStatic] private static Scratch scratch;
+            [ThreadStatic] private static List<int> emitCode;
+            [ThreadStatic] private static List<double> emitConstants;
             private readonly int stackSize, keptSize;
             private readonly bool remembers;   // has Recall steps
 
             public Program(Node tree, Shared shared)
             {
                 keptSize = shared != null ? shared.Values.Length : 0;
-                var c = new List<int>();
-                var ks = new List<double>();
+                // (each thread's lists, used again for every formula it compiles)
+                var c = emitCode ??= new List<int>();
+                var ks = emitConstants ??= new List<double>();
+                c.Clear();
+                ks.Clear();
                 int depth = 0, max = 0;
                 Emit(tree, shared, c, ks, ref depth, ref max);
                 code = c.ToArray();
@@ -749,6 +758,15 @@ namespace VirtueCore.Events
                 {
                     int start = pos;
                     while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_')) pos++;
+                    // (t, the commonest name by far: no string made for it)
+                    if (pos - start == 1 && c == 't')
+                    {
+                        int after = pos;
+                        SkipSpace();
+                        bool call = pos < text.Length && text[pos] == '(';
+                        pos = after;
+                        if (!call) return Time;
+                    }
                     string name = text.Substring(start, pos - start);
                     // "Math.sin", "Math.PI", as written in JavaScript: the same.
                     if (name == "Math" && pos + 1 < text.Length && text[pos] == '.' && (char.IsLetter(text[pos + 1]) || text[pos + 1] == '_'))
@@ -761,7 +779,7 @@ namespace VirtueCore.Events
                     if (Accept('('))
                         return ParseCall(name, start);
 
-                    if (name == "t") return new TimeNode();
+                    if (name == "t") return Time;
                     if (constants != null && constants.TryGetValue(name, out double k)) return new Const { Value = k };
                     if (MathConstants.TryGetValue(name, out double m)) return new Const { Value = m };
                     pos = start;
@@ -828,8 +846,60 @@ namespace VirtueCore.Events
                 throw Error("unknown function '" + written + "'" + Language);
             }
 
+            // Powers of ten a double holds exactly.
+            private static readonly double[] Tens =
+                { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+                  1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+
             private double ReadNumber()
             {
+                // Most numbers in one pass with no string made: up to 15
+                // digits and a power of ten up to 22 are both exact doubles,
+                // so one multiply or divide rounds as parsing the text would.
+                int at = pos;
+                long digits = 0;
+                int count = 0, scale = 0, dots = 0;
+                bool any = false;
+                while (at < text.Length)
+                {
+                    char ch = text[at];
+                    if (ch >= '0' && ch <= '9')
+                    {
+                        any = true;
+                        if (count > 0 || ch != '0') count++;
+                        if (count > 15) break;
+                        digits = digits * 10 + (ch - '0');
+                        if (dots == 1) scale--;
+                    }
+                    else if (ch == '.') { if (++dots > 1) break; }
+                    else break;
+                    at++;
+                }
+                if (any && count <= 15 && dots <= 1 && (at >= text.Length || !char.IsDigit(text[at]) && text[at] != '.'))
+                {
+                    int end = at;
+                    if (at < text.Length && (text[at] == 'e' || text[at] == 'E'))
+                    {
+                        int p = at + 1;
+                        bool negative = false;
+                        if (p < text.Length && (text[p] == '+' || text[p] == '-')) { negative = text[p] == '-'; p++; }
+                        if (p < text.Length && char.IsDigit(text[p]))
+                        {
+                            int e = 0;
+                            while (p < text.Length && char.IsDigit(text[p]) && e < 1000) e = e * 10 + (text[p++] - '0');
+                            if (p < text.Length && char.IsDigit(text[p])) e = 100000;   // (too long: the slow way)
+                            scale += negative ? -e : e;
+                            end = p;
+                        }
+                    }
+                    if (scale >= -22 && scale <= 22)
+                    {
+                        pos = end;
+                        double v = digits;
+                        return scale >= 0 ? v * Tens[scale] : v / Tens[-scale];
+                    }
+                }
+
                 int start = pos;
                 while (pos < text.Length && (char.IsDigit(text[pos]) || text[pos] == '.')) pos++;
                 // An exponent only when 'e'/'E' is followed by a digit (or a

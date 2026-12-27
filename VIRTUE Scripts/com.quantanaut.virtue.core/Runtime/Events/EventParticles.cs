@@ -61,9 +61,26 @@ namespace VirtueCore.Events
             public void Show(float t, float scale)
             {
                 if (items.Count == 0) return;
+#if VIRTUE_DEV
+                long clock = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (batch == null && banded == null) { Make(scale); Part("glow make", ref clock); }
+#else
                 if (batch == null && banded == null) Make(scale);
+#endif
                 batch?.Show(t);
                 if (banded != null) foreach (GlowBatch b in banded) b.Show(t);
+            }
+
+            // The batches made and readied behind the loading bar
+            // (GlowBatch.Prepare), rather than in the frame they first show.
+            public IEnumerator Prepare(float scale, double t, double rate)
+            {
+                if (items.Count == 0) yield break;
+                if (batch == null && banded == null) Make(scale);
+                yield return null;
+                if (batch != null) yield return batch.Prepare(t, rate);
+                if (banded != null)
+                    foreach (GlowBatch b in banded.ToArray()) yield return b.Prepare(t, rate);
             }
 
             private void Make(float scale)
@@ -122,6 +139,9 @@ namespace VirtueCore.Events
             public ChangingShape shape;     // its, if its thickness changes
             public NameTagLabel tag;        // made when it first shows, if it has a name
             public float peak = -1f;        // its alpha formula's highest value (NameTagLabel.PeakAlpha)
+            public Vector3[] points;        // a bent curve's, as last placed
+            public bool still;              // a bent curve none of whose points move
+            public bool placed;             // (still, and placed)
         }
 
         // A particle given a "name": its tag follows it while it shows.
@@ -272,7 +292,8 @@ namespace VirtueCore.Events
             if (evt?.lines == null || eventIndex < 0 || eventIndex >= perEventLines.Length) return;
             for (int j = 0; j < evt.lines.Count; j++)
                 if (evt.lines[j]?.startPath != null)
-                    perEventLines[eventIndex].Add(new MovingLine { line = evt.lines[j], index = (evt.tracks?.Count ?? 0) + j });
+                    perEventLines[eventIndex].Add(new MovingLine
+                        { line = evt.lines[j], index = (evt.tracks?.Count ?? 0) + j, still = evt.lines[j].stillCurve });
         }
 
         private void ShowLines(List<MovingLine> lines, double t)
@@ -288,8 +309,17 @@ namespace VirtueCore.Events
                 if (m.renderer == null) MakeRenderer(m);
                 Vector3 la = new Vector3(-a.x, a.y, a.z) * (units * scale);   // file -> Unity: x mirrored
                 Vector3 lb = new Vector3(-b.x, b.y, b.z) * (units * scale);
-                m.renderer.SetPosition(0, la);
-                m.renderer.SetPosition(1, lb);
+                EventPath[] middle = m.line.middlePaths;
+                if (middle == null)
+                {
+                    m.renderer.SetPosition(0, la);
+                    m.renderer.SetPosition(1, lb);
+                }
+                else if (!PlaceCurve(m, middle, t, la, lb))
+                {
+                    Hide(m);
+                    continue;
+                }
                 if (m.color != null) m.color.Apply((float)t);
                 if (m.shape != null) m.shape.Apply((float)t);
                 if (!m.renderer.enabled) m.renderer.enabled = true;
@@ -298,10 +328,33 @@ namespace VirtueCore.Events
                     if (m.peak < 0f)
                         m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);
                     m.tag ??= new NameTagLabel(m.line.name);
-                    m.tag.Show(m.renderer.transform.TransformPoint(0.5f * (la + lb)), m.renderer.startWidth,
+                    Vector3 at = middle != null ? m.points[m.points.Length / 2] : 0.5f * (la + lb);
+                    m.tag.Show(m.renderer.transform.TransformPoint(at), m.renderer.startWidth,
                         NameTagLabel.AlphaOf(m.line.colorAt, t, m.peak));
                 }
             }
+        }
+
+        // A bent curve's points at t, its ends la and lb (Unity's frame, under
+        // the root) and its middle points between; false if a formula gives no
+        // number there. A curve none of whose points move is placed once.
+        private bool PlaceCurve(MovingLine m, EventPath[] middle, double t, Vector3 la, Vector3 lb)
+        {
+            if (m.placed) return true;
+            int n = middle.Length + 2;
+            if (m.points == null || m.points.Length != n) m.points = new Vector3[n];
+            m.points[0] = la;
+            m.points[n - 1] = lb;
+            float k = units * scale;
+            for (int i = 0; i < middle.Length; i++)
+            {
+                if (!middle[i].TryEvaluate(t, out Vector3 p)) return false;
+                m.points[i + 1] = new Vector3(-p.x, p.y, p.z) * k;
+            }
+            if (m.renderer.positionCount != n) m.renderer.positionCount = n;
+            m.renderer.SetPositions(m.points);
+            m.placed = m.still;
+            return true;
         }
 
         // A moving line's renderer, made hidden (the loading bar makes them
@@ -318,7 +371,7 @@ namespace VirtueCore.Events
             m.shape = go.GetComponent<ChangingShape>();
         }
 
-        private static bool MakeTags => NameTagLabel.Shown;
+        private static bool MakeTags => NameTagLabel.Visible;
 
         private static void Hide(MovingLine m)
         {
@@ -643,6 +696,9 @@ namespace VirtueCore.Events
             if (!float.IsNaN(FrozenTime)) t = FrozenTime;
 #endif
             EventClock.Now = t;   // for VanishAt
+#if VIRTUE_DEV
+            long clock = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
             foreach (Look look in looks) look.used = 0;
             Place(header, t);
             if (eventIndex >= 0 && eventIndex < perEvent.Length)
@@ -653,21 +709,54 @@ namespace VirtueCore.Events
                     if (look.renderers[k] != null) look.renderers[k].enabled = false;
                 look.shown = look.used;
             }
+#if VIRTUE_DEV
+            Part("spheres", ref clock);
+#endif
 
             ShowGlow(headerGlow, t);
             for (int i = 0; i < perEventGlow.Length; i++)
                 if (i == eventIndex) ShowGlow(perEventGlow[i], t);
                 else perEventGlow[i].Hide();
+#if VIRTUE_DEV
+            Part("glow", ref clock);
+#endif
             for (int i = 0; i < perEventLines.Length; i++)
                 if (i == eventIndex) ShowLines(perEventLines[i], t);
                 else foreach (MovingLine m in perEventLines[i]) Hide(m);
+#if VIRTUE_DEV
+            Part("lines", ref clock);
+#endif
             ShowTags(headerTags, t);
             for (int i = 0; i < perEventTags.Length; i++)
                 if (i == eventIndex) ShowTags(perEventTags[i], t);
                 else HideTags(perEventTags[i]);
+#if VIRTUE_DEV
+            Part("tags", ref clock);
+#endif
         }
 
+#if VIRTUE_DEV
+        // Adds the time since `clock` to the frame's part `name` (PerfLog), and restarts it.
+        internal static void Part(string name, ref long clock)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            VirtueCore.Shared.PerfLog.Add(name, (now - clock) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            clock = now;
+        }
+#endif
+
         private void ShowGlow(Glow glow, float t) => glow.Show(t, scale);
+
+        // Behind the loading bar: event eventIndex's glow (and the header's,
+        // with the first event) made and readied, as it will start, at event
+        // time t playing `rate` event time per second (0: not known). See
+        // GlowBatch.Prepare.
+        public IEnumerator PrepareGlow(int eventIndex, double t, double rate, bool withHeader)
+        {
+            if (withHeader) yield return headerGlow.Prepare(scale, t, rate);
+            if (eventIndex >= 0 && eventIndex < perEventGlow.Length)
+                yield return perEventGlow[eventIndex].Prepare(scale, t, rate);
+        }
 
         private void Place(List<Item> items, float t)
         {

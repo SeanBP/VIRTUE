@@ -143,7 +143,7 @@ namespace VirtueCore.Models
             b.pivots.AddRange(r.Pivots);
             WorldOrigin.Register(b.root.transform, Vector3.zero);
             foreach (GameObject l in b.lines) if (l != null) l.SetActive(wire);
-            tagsShown = NameTagLabel.Shown;
+            tagsShown = NameTagLabel.Visible;
             foreach (GameObject t in b.tags) if (t != null) t.SetActive(tagsShown);
             if (expand != 1f) Place(b);
             b.root.SetActive(!hidden);
@@ -164,9 +164,9 @@ namespace VirtueCore.Models
 
         private void LateUpdate()
         {
-            if (tagsShown != NameTagLabel.Shown)
+            if (tagsShown != NameTagLabel.Visible)
             {
-                tagsShown = NameTagLabel.Shown;
+                tagsShown = NameTagLabel.Visible;
                 foreach (Built b in Both()) foreach (GameObject t in b.tags) if (t != null) t.SetActive(tagsShown);
             }
             if (!tagsShown || Camera.main == null) return;

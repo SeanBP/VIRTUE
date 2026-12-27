@@ -155,6 +155,21 @@ namespace VirtueCore.SceneLoading
             clockSpeed = speed;
         }
 
+        // How event i is set to play, worked out as Update does once it plays
+        // (its own speed and time before, else the file's; the speed slider):
+        // the event time it starts at and event time per second. A tour scene
+        // sets its own afterwards; rate 0 inside a tour, as it isn't known yet.
+        private void PlannedPlayback(int i, out float startAt, out float rate)
+        {
+            Event_Data own = eventPlayback != null && i >= 0 && i < eventPlayback.Length ? eventPlayback[i] : null;
+            float evtSpeed = own != null ? EventHeaderMath.Own(own.speed, fileSpeed, EventHeaderMath.MaxSpeed) : fileSpeed;
+            float s = Mathf.Min(evtSpeed * speedScale, EventHeaderMath.MaxSpeed);
+            float before = own != null ? EventHeaderMath.Own(own.time_before, fileBefore, EventHeaderMath.MaxTime) : fileBefore;
+            OverridePlayback(ref s, ref before);
+            startAt = -before;
+            rate = inTour ? 0f : s / LightSpeed;
+        }
+
         private float EventClock() => clockBase + (VirtueCore.Events.EventClock.PlayTime - clockStart) * clockSpeed / LightSpeed;
         protected List<string> fileNames = new List<string>();
         protected List<string> displayNames = new List<string>();
@@ -487,6 +502,7 @@ namespace VirtueCore.SceneLoading
             if (animateEventCoroutine != null) { StopCoroutine(animateEventCoroutine); animateEventCoroutine = null; }
             loadingTour = false;
             inTour = false;
+            VirtueCore.Events.NameTagLabel.InTour = false;
 
             if (!tourReturnState.HasValue)
                 return;
@@ -619,6 +635,7 @@ namespace VirtueCore.SceneLoading
         {
             // (a tour started again before its file loaded: only the last one)
             if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
+            VirtueCore.Events.NameTagLabel.InTour = true;   // (so its events are built without tags)
             tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
         }
 
@@ -1028,6 +1045,17 @@ namespace VirtueCore.SceneLoading
 
                     bar?.Show("Loading files", (float)(i + 1) / numEvents);
                 }
+                // Every event's glow made and readied behind the bar, each as
+                // it will start (GlowBatch.Prepare): the first showing of each,
+                // the loop's first time round included, then makes and works
+                // out nothing in its frame.
+                for (int i = 0; i < numEvents; i++)
+                {
+                    PlannedPlayback(i, out float startAt, out float rate);
+                    yield return particles.PrepareGlow(i, startAt, rate, i == 0);
+                    if (generation != eventGeneration) yield break;
+                }
+
                 // The events' still objects, as model parts (see EventModel).
                 VirtueCore.Models.EventModel.Use(eventDataWrapper, totScale);
             }
@@ -1322,8 +1350,14 @@ namespace VirtueCore.SceneLoading
 
                         if (activeCoroutines == 0)
                         {
+#if VIRTUE_DEV
+                            long clock = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                             SyncPlayback(iEvt);
                             playback.Advance(iEvt, LoopClock(elapsedTime) - timeBeforeCollision);
+#if VIRTUE_DEV
+                            VirtueCore.Events.EventParticles.Part("playback", ref clock);
+#endif
                             // (merged event lines show each piece by this clock: LineField)
                             Shader.SetGlobalFloat(EventNowId, LoopClock(elapsedTime) - timeBeforeCollision);
 

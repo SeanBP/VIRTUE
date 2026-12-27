@@ -323,6 +323,10 @@ namespace VirtueCore.Shared
             public Dictionary<string, object> fields; // resolved (no position, rotation, params, type, tags)
             public Dictionary<string, object> parameters;
             public object position;                   // composed; null: none
+            // (when position is a formula plus a fixed step, the formula and
+            // the step apart: a collection's members then share one path)
+            public object sharedPosition;
+            public List<object> step;
             public object rotation;
             public int top;
         }
@@ -496,12 +500,22 @@ namespace VirtueCore.Shared
                     return leaf;
                 }
                 object pos = null, rot = null;
+                object shared = null;      // (see Leaf.sharedPosition)
+                List<object> step = null;
                 for (int i = chain.Count - 1; i >= 0; i--)
                 {
                     var n = chain[i];
                     object np = Pos(n, where);
                     object nr = Rot(n, where);
                     if (i == chain.Count - 1) { pos = np; rot = nr; continue; }
+                    // (a fixed step from a formula of t: kept apart while it is the last place added)
+                    if (np != null) { shared = null; step = null; }
+                    if (np is List<object> npl && !(Numbers(np, 3) is double[]) && pos is List<object> pl && Numbers(pos, 3) is double[] pn &&
+                        (pn[0] != 0 || pn[1] != 0 || pn[2] != 0) && (nr == null || Numbers(nr, 3) is double[] ne && ne[0] == 0 && ne[1] == 0 && ne[2] == 0))
+                    {
+                        shared = npl;
+                        step = pl;
+                    }
                     Quaternion? turn = null;
                     if (nr != null)
                     {
@@ -522,6 +536,7 @@ namespace VirtueCore.Shared
                 if (!anyPos) foreach (var e in es) if (e.ContainsKey("position")) { pos = Pos(e, where); break; }
                 if (!anyRot) foreach (var e in es) if (e.ContainsKey("rotation")) { rot = Rot(e, where); break; }
                 leaf.position = pos;
+                if (shared != null && anyPos) { leaf.sharedPosition = shared; leaf.step = step; }
                 leaf.rotation = rot;
                 return leaf;
             }
@@ -1019,6 +1034,12 @@ namespace VirtueCore.Shared
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the tour has no \"header\"");
             names ??= new List<string>();
+            // The tour's own name for the file it includes: references may
+            // start with it ("N/*", "N/sky/Stars"), as well as with the
+            // model's alias in that file ("sky/Stars").
+            string tourAlias = header.TryGetValue("include", out object incv) && incv is List<object> inc && inc.Count > 0 &&
+                               inc[0] is Dictionary<string, object> first && first.TryGetValue("as", out object asv) ? asv as string : null;
+            if (tourAlias == modelAlias) tourAlias = null;
             // The old header as it was (its version keeps its numbering rules),
             // with the new one's own fields on top.
             var oh = files != null ? new Dictionary<string, object>(files) : new Dictionary<string, object> { { "version", "4.0.0" } };
@@ -1027,15 +1048,15 @@ namespace VirtueCore.Shared
                 if (kv.Key != "version" && kv.Key != "include") oh[kv.Key] = kv.Value;
             if (root.TryGetValue("library", out object lv) && lv is Dictionary<string, object> lib &&
                 lib.TryGetValue("defaults", out object dv) && dv is Dictionary<string, object> defs)
-                oh["defaults"] = OldScene(defs, names, modelAlias, "library.defaults");
+                oh["defaults"] = OldScene(defs, names, modelAlias, tourAlias, "library.defaults");
             var scenes = new List<object>();
             if (root.TryGetValue("stops", out object sv) && sv is List<object> stops)
                 for (int i = 0; i < stops.Count; i++)
-                    if (stops[i] is Dictionary<string, object> s) scenes.Add(OldScene(s, names, modelAlias, "stop " + i));
+                    if (stops[i] is Dictionary<string, object> s) scenes.Add(OldScene(s, names, modelAlias, tourAlias, "stop " + i));
             return new Dictionary<string, object> { { "header", oh }, { "scenes", scenes } };
         }
 
-        private static Dictionary<string, object> OldScene(Dictionary<string, object> s, List<string> names, string alias, string where)
+        private static Dictionary<string, object> OldScene(Dictionary<string, object> s, List<string> names, string alias, string tourAlias, string where)
         {
             var o = new Dictionary<string, object>();
             foreach (var kv in s)
@@ -1044,8 +1065,8 @@ namespace VirtueCore.Shared
                     case "objects":
                         if (!(kv.Value is Dictionary<string, object> objs)) throw new FormatException(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...]}");
                         var model = new Dictionary<string, object>();
-                        if (objs.TryGetValue("show", out object show)) model["components"] = OldRefs(show, alias, where);
-                        if (objs.TryGetValue("outline", out object outline)) model["lines_active"] = OldRefs(outline, alias, where);
+                        if (objs.TryGetValue("show", out object show)) model["components"] = OldRefs(show, alias, tourAlias, where);
+                        if (objs.TryGetValue("outline", out object outline)) model["lines_active"] = OldRefs(outline, alias, tourAlias, where);
                         o["model"] = model;
                         break;
                     case "event":
@@ -1075,7 +1096,9 @@ namespace VirtueCore.Shared
 
         // References as the old lists: the model's own parts by label or
         // number; an include's by "alias/label", "alias/12" or "alias/*".
-        private static List<object> OldRefs(object v, string alias, string where)
+        // tourAlias: the tour's name for its included file; "tourAlias/*" is
+        // everything, "tourAlias/alias/..." the same as "alias/...".
+        private static List<object> OldRefs(object v, string alias, string tourAlias, string where)
         {
             var list = v is List<object> l ? l : new List<object> { v };
             var o = new List<object>();
@@ -1084,8 +1107,22 @@ namespace VirtueCore.Shared
                 if (x is double d) { o.Add(d); continue; }
                 if (!(x is string r) || r.Trim().Length == 0) continue;
                 List<string> segs = SplitRef(r.Trim());
-                if (alias != null && segs.Count > 1 && segs[0] == alias) segs.RemoveAt(0);
-                else if (alias != null) continue;        // (another include's: the events file's own)
+                if (tourAlias != null && segs.Count > 1 && segs[0] == tourAlias)
+                {
+                    segs.RemoveAt(0);
+                    if (segs.Count == 1 && segs[0] == "*") { o.Add("all"); continue; }
+                    if (alias != null && segs.Count > 1 && segs[0] == alias) segs.RemoveAt(0);
+                    else continue;                       // (the events file's own objects: not in converted tours)
+                }
+                else if (alias != null && segs.Count > 1 && segs[0] == alias) segs.RemoveAt(0);
+                else if (alias != null)
+                {
+                    // Nothing in the tour's file goes by this name: say so,
+                    // rather than show nothing without a word.
+                    Debug.LogWarning(where + ": \"" + r.Trim() + "\" names nothing the tour shows (its objects go by \"" +
+                                     alias + "/...\"" + (tourAlias != null ? " or \"" + tourAlias + "/...\"" : "") + ")");
+                    continue;
+                }
                 if (segs.Count == 1)
                 {
                     string g = segs[0];
@@ -1347,48 +1384,95 @@ namespace VirtueCore.Shared
         // it gives none; at most 2048).
         private static List<object> CurvePoints(Leaf leaf, Context cx, string where)
         {
+            Func<double, double>[] axis = CurveAxes(leaf, cx, where, 0.0);
+            int n = PieceCount(leaf, cx, where, new List<Func<double, double>[]> { axis });
+            var pts = new List<object>(n + 1);
+            for (int i = 0; i <= n; i++)
+            {
+                double sv = i / (double)n;
+                pts.Add(new List<object> { axis[0](sv), axis[1](sv), axis[2](sv) });
+            }
+            return pts;
+        }
+
+        // An event curve's shapes to judge its bend by: a moving one's at the
+        // start, middle and end of its time (those that are finite), else at 0.
+        private static List<Func<double, double>[]> CurveShapes(Leaf leaf, Context cx, string where, bool moves, object time)
+        {
+            var times = new List<double>();
+            if (moves && time is List<object> tl && tl.Count == 2 && tl[0] is double a && tl[1] is double b)
+            {
+                foreach (double tv in new[] { a, 0.5 * (a + b), b })
+                    if (Math.Abs(tv) < 1e15) times.Add(tv);
+            }
+            else if (moves && time is double ts) times.Add(ts);
+            if (times.Count == 0) times.Add(0.0);
+            return times.ConvertAll(tv => CurveAxes(leaf, cx, where, tv));
+        }
+
+        // A curve's x, y and z as formulas of s, at the time tv.
+        private static Func<double, double>[] CurveAxes(Leaf leaf, Context cx, string where, double tv)
+        {
             if (!(leaf.position is List<object> pos) || pos.Count != 3)
                 throw new FormatException(where + ": a curve needs \"position\": [x, y, z]");
             bool ut = false;
-            Dictionary<string, double> k = cx.Constants(leaf.parameters, where);
+            var f = new object[3];
+            for (int i = 0; i < 3; i++) f[i] = Inline(pos[i], cx, ref ut);
+            var k = new Dictionary<string, double>(cx.Constants(leaf.parameters, where));
+            if (ut)
+            {
+                // (time[0] and time[1], as __t0 and __t1)
+                leaf.fields.TryGetValue("time", out object time);
+                foreach (var kv in WithTimes(null, time)) if (kv.Value is double d) k[kv.Key] = d;
+            }
+            string at = "(" + tv.ToString("R", CultureInfo.InvariantCulture) + ")";
             var axis = new Func<double, double>[3];
             for (int i = 0; i < 3; i++)
             {
-                object f = Inline(pos[i], cx, ref ut);
-                if (f is double d) { axis[i] = _ => d; continue; }
-                if (!(f is string s)) throw new FormatException(where + ": a curve's position must be numbers or formulas");
+                if (f[i] is double d) { axis[i] = _ => d; continue; }
+                if (!(f[i] is string s)) throw new FormatException(where + ": a curve's position must be numbers or formulas");
                 // (s as the formula's variable: compiled once, not once per point)
-                string ins = Replace(s, new Dictionary<string, string> { { "t", "(0)" } });
+                string ins = Replace(s, new Dictionary<string, string> { { "t", at } });
                 ins = Replace(ins, new Dictionary<string, string> { { "s", "t" } });
                 try { axis[i] = PathExpression.Compile(ins, k); }
                 catch (FormatException e) { throw new FormatException(where + ": " + e.Message); }
             }
-            List<object> At(double sv) => new List<object> { axis[0](sv), axis[1](sv), axis[2](sv) };
-            double[] P(double sv) => new[] { axis[0](sv), axis[1](sv), axis[2](sv) };
+            return axis;
+        }
 
+        // How many pieces a curve in s is drawn in: 1 when it is straight
+        // (in every one of its shapes: a moving curve's at a few times), else
+        // about `segment` apart along it, its longest (64 when it gives none;
+        // at most 2048).
+        private static int PieceCount(Leaf leaf, Context cx, string where, List<Func<double, double>[]> shapes)
+        {
             const int probe = 64;
-            double[] a = P(0), b = P(1);
-            double chord = Dist(a, b), length = 0, off = 0;
-            double[] prev = a;
-            for (int i = 1; i <= probe; i++)
+            bool bent = false;
+            double length = 0;
+            foreach (Func<double, double>[] axis in shapes)
             {
-                double[] p = P(i / (double)probe);
-                length += Dist(prev, p);
-                prev = p;
-                off = Math.Max(off, OffLine(p, a, b));
+                double[] P(double sv) => new[] { axis[0](sv), axis[1](sv), axis[2](sv) };
+                double[] a = P(0), b = P(1), prev = a;
+                double len = 0, off = 0;
+                for (int i = 1; i <= probe; i++)
+                {
+                    double[] p = P(i / (double)probe);
+                    len += Dist(prev, p);
+                    prev = p;
+                    off = Math.Max(off, OffLine(p, a, b));
+                }
+                if (off > 1e-6 * Math.Max(len, 1e-12)) bent = true;
+                if (len > length) length = len;
             }
-            if (off <= 1e-6 * Math.Max(length, 1e-12))
-                return new List<object> { At(0), At(1) };
+            if (!bent) return 1;
             int n = probe;
             if (leaf.fields.TryGetValue("segment", out object sg))
             {
-                double seg = Evaluate(Inline(sg, cx, ref ut), k, where);
+                bool ut = false;
+                double seg = Evaluate(Inline(sg, cx, ref ut), cx.Constants(leaf.parameters, where), where);
                 if (seg > 0) n = (int)Math.Ceiling(length / seg);
             }
-            n = Math.Max(1, Math.Min(2048, n));
-            var pts = new List<object>(n + 1);
-            for (int i = 0; i <= n; i++) pts.Add(At(i / (double)n));
-            return pts;
+            return Math.Max(1, Math.Min(2048, n));
         }
 
         private static double Dist(double[] p, double[] q)
@@ -1661,23 +1745,28 @@ namespace VirtueCore.Shared
 
         // A curve in s from s = 0 to s = 1, as a line's two ends: points, or
         // (events, moving) paths {x, y, z} in t.
-        private static object[] LineEnds(Leaf leaf, Context cx, string where, bool events)
+        private static object[] LineEnds(Leaf leaf, Context cx, string where, bool events) =>
+            CurveAt(leaf, cx, where, events, new[] { 0.0, 1.0 }, out _);
+
+        // A curve's points at these values of s: points, or (events, moving)
+        // paths {x, y, z} in t.
+        private static object[] CurveAt(Leaf leaf, Context cx, string where, bool events, double[] at, out bool moves)
         {
             if (!(leaf.position is List<object> pos) || pos.Count != 3)
                 throw new FormatException(where + ": a curve needs \"position\": [x, y, z]");
             bool ut = false;
             var f = new object[3];
             for (int i = 0; i < 3; i++) f[i] = Inline(pos[i], cx, ref ut);
-            bool moves = false;
+            moves = false;
             foreach (object x in f) if (x is string s && Uses(s, "t")) moves = true;
-            var ends = new object[2];
+            var ends = new object[at.Length];
             Dictionary<string, double> k = cx.Constants(leaf.parameters, where);
-            for (int e = 0; e < 2; e++)
+            for (int e = 0; e < at.Length; e++)
             {
-                string sv = e == 0 ? "(0)" : "(1)";
+                string sv = "(" + at[e].ToString("R", CultureInfo.InvariantCulture) + ")";
                 if (!moves)
                 {
-                    k["s"] = e;
+                    k["s"] = at[e];
                     var p = new List<object>(3);
                     foreach (object x in f) p.Add(Evaluate(x, k, where));
                     ends[e] = p;
@@ -2015,7 +2104,14 @@ namespace VirtueCore.Shared
                     if (keyed || time is List<object>)
                     {
                         kind = "particles";
-                        o["path"] = PathOf(leaf.position ?? new List<object> { 0.0, 0.0, 0.0 }, cx, ref usesTime);
+                        if (!keyed && leaf.step != null)
+                        {
+                            // (a collection member: its object's path, compiled once, and its step)
+                            o["path"] = PathOf(leaf.sharedPosition, cx, ref usesTime);
+                            o[FileFormat.PathOffset] = leaf.step;
+                        }
+                        else
+                            o["path"] = PathOf(leaf.position ?? new List<object> { 0.0, 0.0, 0.0 }, cx, ref usesTime);
                         if (keyed)
                         {
                             // shown over its keys only (and its time, if it has one)
@@ -2075,9 +2171,17 @@ namespace VirtueCore.Shared
                     if (inS)
                     {
                         kind = "lines";
-                        object[] ends = LineEnds(leaf, cx, where, true);
+                        object[] ends = CurveAt(leaf, cx, where, true, new[] { 0.0, 1.0 }, out bool moves);
                         o["start"] = ends[0];
                         o["end"] = ends[1];
+                        // (a bent one: its points between, which FileFormat makes a moving line's)
+                        int n = PieceCount(leaf, cx, where, CurveShapes(leaf, cx, where, moves, time));
+                        if (n > 1)
+                        {
+                            var at = new double[n - 1];
+                            for (int i = 1; i < n; i++) at[i - 1] = i / (double)n;
+                            o["middle"] = new List<object>(CurveAt(leaf, cx, where, true, at, out _));
+                        }
                         if (leaf.fields.TryGetValue("thickness", out object th)) o["thickness"] = Inline(th, cx, ref usesTime);
                     }
                     else

@@ -40,6 +40,16 @@ namespace VirtueCore.Events
             set { shown = value; VirtueCore.Shared.SavedSettings.SetBool(ShownKey, value); }
         }
 
+        // Tours never show name tags: from a tour's loading until it ends,
+        // none is made (model or event) or shown, whatever Shown says. Set by
+        // the core tour loaders (LoadTourFile / RestoreTourReturnState); the
+        // model and events are rebuilt after a tour, so the user's tags come
+        // back with them.
+        public static bool InTour { get; set; }
+
+        // Whether name tags show (and so are worth making) right now.
+        public static bool Visible => Shown && !InTour;
+
         public NameTagLabel(string name)
         {
             go = new GameObject("Event Name Tag");
@@ -118,7 +128,7 @@ namespace VirtueCore.Events
         public void Show(Vector3 anchor, float radius, float alpha)
         {
             if (go == null) return;
-            if (!Shown)
+            if (!Visible)
             {
                 Hide();
                 return;

@@ -211,11 +211,20 @@ namespace VirtueCore.Tours
             var files = new Dictionary<string, object> { { "version", "4.0.0" } };
             List<string> names = null;
             string alias;
-            if (VirtueCore.Shared.SceneFormat.TopLevelKeys(text).Contains("events"))
+            List<string> keys = VirtueCore.Shared.SceneFormat.TopLevelKeys(text);
+            if (keys.Contains("events"))
             {
                 names = VirtueCore.Shared.SceneFormat.ScanEventNames(text, out alias, out string modelFile);
                 files["event_file"] = included;
                 if (modelFile != null) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
+                else if (keys.Contains("objects"))
+                {
+                    // Static objects in the scene file itself, and no model
+                    // included: the file is its own model, named by the
+                    // tour's alias.
+                    files["model_file"] = included;
+                    alias = first.TryGetValue("as", out object av2) ? av2 as string : null;
+                }
             }
             else
             {
