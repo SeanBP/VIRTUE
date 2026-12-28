@@ -17,7 +17,7 @@ using VirtueCore.Shared;
 // have it: the player's position (the camera 1 cm behind it), its turn
 // about the vertical, and the camera pivot's tilt (kept within the
 // controller's limits, so up stays up). Only in the free view: not in a
-// fixed or circling view, a tour, a platformer level (gravity) or while R
+// fixed or circling view, a tour, or while R
 // has locked the cursor for looking around.
 [DefaultExecutionOrder(-100)]   // before the camera follows the player
 public class OrbitMouse : MonoBehaviour
@@ -39,7 +39,7 @@ public class OrbitMouse : MonoBehaviour
 
     // The cursor stays free when the menu closes (PauseMenu.Resume): in
     // Orbit Mode, and while circling (CircleMouse).
-    public static bool KeepsCursorFree => instance != null && instance.player != null && !instance.player.GravityOn
+    public static bool KeepsCursorFree => instance != null && instance.player != null
                                           && (On || instance.player.Circling);
 
     public static void Toggle()
@@ -90,7 +90,7 @@ public class OrbitMouse : MonoBehaviour
         On && player != null && cam != null && view != null && cam.pivot != null
         && Cursor.lockState != CursorLockMode.Locked
         && !FileBrowser.IsOpen && !CreditsView.IsOpen
-        && player.FreeView && !player.GravityOn && !cam.InTour;
+        && player.FreeView && !cam.InTour;
 
     private void Update()
     {
@@ -303,7 +303,7 @@ public class OrbitMouse : MonoBehaviour
     public void DevWhy()
     {
         Debug.Log($"OrbitMouse why: on={On} lock={Cursor.lockState} browser={FileBrowser.IsOpen} credits={CreditsView.IsOpen} "
-            + $"free={(player != null ? player.FreeView.ToString() : "-")} gravity={(player != null ? player.GravityOn.ToString() : "-")} "
+            + $"free={(player != null ? player.FreeView.ToString() : "-")} "
             + $"tour={(cam != null ? cam.InTour.ToString() : "-")} usable={Usable}");
         if (EventSystem.current == null) { Debug.Log("OrbitMouse why: no EventSystem"); return; }
         foreach (Vector2 f in new[] { new Vector2(0.5f, 0.5f), new Vector2(0.25f, 0.5f), new Vector2(0.5f, 0.25f), new Vector2(0.75f, 0.75f), new Vector2(0.2f, 0.8f), new Vector2(0.9f, 0.15f) })

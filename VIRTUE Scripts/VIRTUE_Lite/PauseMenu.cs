@@ -226,8 +226,7 @@ public class PauseMenu : MonoBehaviour
 
     // The camera menu: one view button for the Front, Side and Top views and
     // their flips, then perspective (PlayerController.CycleView, as Mobile's),
-    // and no gravity button (gravity comes with a platformer level:
-    // PlayerController.MatchGravityToModel). On the menus' 30-unit rows:
+    // and no gravity button (Lite has no gravity). On the menus' 30-unit rows:
     //   View          | Reset Camera
     //   Circle Camera | Disable HUD
     //   Recorder      | Show Name Tags
@@ -251,10 +250,6 @@ public class PauseMenu : MonoBehaviour
                 Transform t = menu.Find(gone);
                 if (t != null) t.gameObject.SetActive(false);
             }
-            // Back on a level's ground with gravity, as at its start.
-            Transform reset = menu.Find("Reset Position");
-            Button resetButton = reset != null ? reset.GetComponent<Button>() : null;
-            if (resetButton != null) resetButton.onClick.AddListener(player.MatchGravityToModel);
         }
 
         AddDisplayButtons(menu);

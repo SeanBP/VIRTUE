@@ -7,15 +7,6 @@ using TriLibCore.General;
 // (TriLib, which only the editions have) and its player.
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
-    protected override bool? PlayerGravityOn
-    {
-        get
-        {
-            PlayerController player = FindAnyObjectByType<PlayerController>();
-            return player != null ? player.GravityOn : (bool?)null;
-        }
-    }
-
     protected override void LoadFbx(string filepath, int token)
     {
         var assetLoaderOptions = AssetLoader.CreateDefaultLoaderOptions();

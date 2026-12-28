@@ -7,12 +7,11 @@ using VirtueCore.Shared;
 
 public class PlayerController : MonoBehaviour
 {
-    public GameObject platform;
+    // Lite has no gravity (it came with the platformer, which Lite doesn't
+    // have): the camera always flies. ToggleGravity and OffGravity stay as
+    // empty methods because the scene's (hidden) buttons are wired to them.
     private float moveSpeed = 4f;
     private Vector3 moveDirection;
-    private Vector3 verticalVelocity; // Gravity and jumping control
-    private float lastGroundedTime = -1f;
-    private const float CoyoteTime = 0.12f;
     private bool looping = false;
     public CharacterController controller;
     public GameObject player;
@@ -23,17 +22,6 @@ public class PlayerController : MonoBehaviour
     private float radius = 8f * radiusScale;
     private float height = 3f;
     private float currentAngle = 0f;
-
-    public UnityEngine.UI.Text gravText;
-    private float gravityStrength = -20f; // Gravity strength
-    private float jumpStrength = 10f; // Jump force
-    private bool applyGravity = false; // Gravity toggled by default
-
-    // New variables to control jump state and ledge detection
-    private bool isGroundedLastFrame = false;  // Tracks last grounded state
-    private bool hasJumped = false; // To prevent toggling grounded state prematurely
-    private int notGroundedFrames = 0; // Count frames player has been in the air
-    private int ledgeFallThreshold = 10; // Number of frames to wait before detecting ledge fall
 
     private float distance = 14f;
 
@@ -77,14 +65,13 @@ public class PlayerController : MonoBehaviour
     private Quaternion defaultRotation;
 
     // ---- Saved settings ----
-    // Where the camera was, which way it was looking, and its mode (free,
-    // with or without gravity; Front/Side/Top view, with their zoom, pan
-    // and flip; or circling) are remembered between launches.
+    // Where the camera was, which way it was looking, and its mode (free;
+    // Front/Side/Top view, with their zoom, pan and flip; or circling) are
+    // remembered between launches.
     private const string ViewKey = "camera.view";
     private const string PositionKey = "camera.position";
     private const string RotationKey = "camera.rotation";
     private const string PitchKey = "camera.pitch";
-    private const string GravityKey = "camera.gravity";
     private const string DistanceKey = "camera.viewDistance";
     private const string PanHorizontalKey = "camera.panHorizontal";
     private const string PanVerticalKey = "camera.panVertical";
@@ -104,7 +91,6 @@ public class PlayerController : MonoBehaviour
         SavedSettings.SetQuaternion(RotationKey, player.transform.rotation);
         if (cameraController != null && cameraController.pivot != null)
             SavedSettings.SetQuaternion(PitchKey, cameraController.pivot.localRotation);
-        SavedSettings.SetBool(GravityKey, applyGravity);
         SavedSettings.SetFloat(DistanceKey, distance);
         SavedSettings.SetFloat(PanHorizontalKey, panHorizontal);
         SavedSettings.SetFloat(PanVerticalKey, panVertical);
@@ -171,7 +157,6 @@ public class PlayerController : MonoBehaviour
         player.transform.rotation = defaultRotation;
         if (cameraController != null && cameraController.pivot != null)
             cameraController.pivot.localRotation = Quaternion.identity;
-        verticalVelocity = Vector3.zero;
         controller.enabled = true;
     }
 
@@ -214,19 +199,8 @@ public class PlayerController : MonoBehaviour
                 Looping();
                 currentAngle = SavedSettings.GetFloat(AngleKey, 0f);
                 break;
-
-            default:
-                // (Gravity is the platformer levels' only: see MatchGravityToModel.)
-                if (SavedSettings.GetBool(GravityKey, false) && !applyGravity && GravityWanted != null && GravityWanted())
-                {
-                    applyGravity = true;
-                    platform.SetActive(true);
-                    gravText.text = "Disable Gravity";
-                }
-                break;
         }
 
-        verticalVelocity = Vector3.zero;
         controller.enabled = true;
     }
 
@@ -240,8 +214,6 @@ public class PlayerController : MonoBehaviour
         public Quaternion rotation;
         public int viewNum;
         public bool looping;
-        public bool applyGravity;
-        public bool platformActive;
         public bool controllerEnabled;
         public float distance;
         public float panHorizontal;
@@ -260,8 +232,6 @@ public class PlayerController : MonoBehaviour
             rotation = player.transform.rotation,
             viewNum = viewNum,
             looping = looping,
-            applyGravity = applyGravity,
-            platformActive = platform.activeSelf,
             controllerEnabled = controller.enabled,
             distance = distance,
             panHorizontal = panHorizontal,
@@ -292,15 +262,11 @@ public class PlayerController : MonoBehaviour
 
         viewNum = state.viewNum;
         looping = state.looping;
-        applyGravity = state.applyGravity;
-        platform.SetActive(state.platformActive);
-        gravText.text = applyGravity ? "Disable Gravity" : "Enable Gravity";
         distance = state.distance;
         panHorizontal = state.panHorizontal;
         panVertical = state.panVertical;
         viewFlipped = state.viewFlipped;
         currentAngle = state.currentAngle;
-        verticalVelocity = Vector3.zero;
 
         controller.enabled = state.controllerEnabled;
     }
@@ -325,7 +291,6 @@ public class PlayerController : MonoBehaviour
         viewNum = 5;
         cameraController?.ClearAxisLock();
         controller.enabled = false;
-        applyGravity = false;
         player.transform.position = targetPosition;
         isMoving = false;
     }
@@ -337,10 +302,7 @@ public class PlayerController : MonoBehaviour
         cameraController?.ClearAxisLock();
         // Disable normal movement
         controller.enabled = false;
-        int previousView = viewNum;
-                       
-        applyGravity = false;
-  
+
         Vector3 startPosition = player.transform.position;
         float elapsed = 0f;
 
@@ -365,11 +327,6 @@ public class PlayerController : MonoBehaviour
 
 
 
-    // Update is called once per frame
-    // Longest step gravity walking takes at once: a hitch (a dragged
-    // window, switching apps) otherwise makes one huge fall or jump.
-    private const float MaxGravityStep = 1f / 30f;
-
     void Update()
     {
         // A file browser is open: keys are for its search box, not movement.
@@ -380,94 +337,19 @@ public class PlayerController : MonoBehaviour
 
         if (viewNum == 0)
         {
-            float dt = applyGravity ? Mathf.Min(Time.deltaTime, MaxGravityStep) : Time.deltaTime;
-            // Gravity and jumping logic
-            if (applyGravity)
-            {
-                // Base movement logic
-                moveDirection = (transform.forward * Input.GetAxis("Vertical")) +
-                                (transform.right * Input.GetAxis("Horizontal"));
+            // Flying. A gamepad works like the VR edition's thumbsticks: the
+            // left stick moves and strafes (the Horizontal/Vertical joystick
+            // axes), the right stick's up/down moves straight up/down (its
+            // left/right turns, in CameraController).
+            moveDirection = (transform.forward * Input.GetAxis("Vertical")) + (transform.right * Input.GetAxis("Horizontal")) +
+                            (transform.up * (Input.GetAxis("Jump") * 0.5f + Input.GetAxis("Gamepad Right Y")));
 
-                if (moveDirection.magnitude > 1)
-                    moveDirection = moveDirection.normalized * moveSpeed;
-                else
-                    moveDirection *= moveSpeed;
-
-                // Check for ground state and toggle hasJumped
-                if (controller.isGrounded)
-                {
-                    lastGroundedTime = Time.time;
-                    // Reset vertical velocity and jump state when grounded
-                    if (!isGroundedLastFrame)
-                    {
-                        verticalVelocity.y = 0; // Reset vertical velocity when grounded
-                        hasJumped = false; // Allow jumping again after landing
-                        notGroundedFrames = 0; // Reset the "not grounded" frame counter
-                    }
-
-                    // If the jump button is pressed and player is grounded, jump
-                    if (Input.GetButton("Jump") && !hasJumped)
-                    {
-                        verticalVelocity.y = jumpStrength;
-                        hasJumped = true; // Set flag to prevent re-jumping too soon
-                        notGroundedFrames = 0; // Reset the "not grounded" frame counter immediately when jumping
-                    }
-                }
-                else
-                {
-                    // Apply gravity over time
-                    verticalVelocity.y += gravityStrength * dt;
-
-                    // Increment the counter when the player is not grounded
-                    notGroundedFrames++;
-
-                    // Check if the player has fallen off a ledge after staying airborne for several frames
-                    if (notGroundedFrames >= ledgeFallThreshold && !hasJumped)
-                    {
-                        // Trigger falling off ledge behavior
-                        HandleLedgeFall();
-                    }
-
-                    // No jumping in mid-air: only just after walking off an
-                    // edge (a moment's grace, so a jump at the edge still counts).
-                    if (Input.GetButton("Jump") && !hasJumped && Time.time - lastGroundedTime <= CoyoteTime)
-                    {
-                        verticalVelocity.y = jumpStrength;
-                        hasJumped = true; // Set flag to prevent re-jumping too soon
-                    }
-                }
-
-                // Teleport if falling below y = -10
-                if (WorldOrigin.ToWorld(player.transform.position).y < -10)
-                {
-                    ResetPosition();
-                }
-            }
+            if (moveDirection.magnitude > 1)
+                moveDirection = moveDirection.normalized * moveSpeed;
             else
-            {
-                // A gamepad works like the VR edition's thumbsticks: the left stick
-                // moves and strafes (the Horizontal/Vertical joystick axes), the
-                // right stick's up/down moves straight up/down (its left/right
-                // turns, in CameraController).
-                moveDirection = (transform.forward * Input.GetAxis("Vertical")) + (transform.right * Input.GetAxis("Horizontal")) +
-                                (transform.up * (Input.GetAxis("Jump") * 0.5f + Input.GetAxis("Gamepad Right Y")));
+                moveDirection *= moveSpeed;
 
-                if (moveDirection.magnitude > 1)
-                {
-                    moveDirection = moveDirection.normalized * moveSpeed;
-                }
-                else
-                {
-                    moveDirection = moveDirection * moveSpeed;
-                }
-            }
-
-            // Update ground state
-            isGroundedLastFrame = controller.isGrounded;
-
-            // Combine movement and vertical velocity
-
-            controller.Move((moveDirection + verticalVelocity) * dt);
+            controller.Move(moveDirection * Time.deltaTime);
         }
         else if (viewNum == 4)
         {
@@ -664,33 +546,7 @@ public class PlayerController : MonoBehaviour
                 cameraController.pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
             }
         }
-        verticalVelocity = Vector3.zero;
         controller.enabled = true;
-        MatchGravityToModel();
-    }
-
-    // ---- Gravity ----
-    // There's no gravity button: gravity is for a platformer's levels (a
-    // model with tokens), on when one is loaded and off otherwise. Lite has
-    // no platformer, so nothing sets GravityWanted and gravity stays off;
-    // the gravity code stays, as the scene's buttons are wired to it.
-    public System.Func<bool> GravityWanted;
-
-    public void MatchGravityToModel()
-    {
-        bool want = GravityWanted != null && GravityWanted();
-        if (want == applyGravity) return;
-        ComponentMaker maker = FindAnyObjectByType<ComponentMaker>();
-        if (want)
-        {
-            StartWithGravity();
-            maker?.SetColliders(true);
-        }
-        else
-        {
-            OffGravity();
-            maker?.SetColliders(false);
-        }
     }
 
     public void ChangeDist(string newValue)
@@ -709,14 +565,6 @@ public class PlayerController : MonoBehaviour
             distance = 0.2f;
         }
 
-    }
-
-    // Handles the behavior when the player falls off a ledge
-    private void HandleLedgeFall()
-    {
-
-        // Reset the counter so we don't trigger ledge fall continuously
-        notGroundedFrames = 0;
     }
 
     public void Radius(float newValue)
@@ -749,11 +597,6 @@ public class PlayerController : MonoBehaviour
 
     public void Looping()
     {
-
-        if (applyGravity)
-        {
-            ToggleGravity();
-        }
         looping = true;
         viewNum = 4;
         cameraController?.ClearAxisLock();
@@ -782,81 +625,23 @@ public class PlayerController : MonoBehaviour
         }
 
         controller.enabled = true; // Re-enable the controller
-        verticalVelocity.y = 0; // Reset velocity after teleportation
         Respawned?.Invoke();
     }
 
     // ---- The player's state (Orbit Mouse, Circle Mouse) ----
-    // Walking with gravity: not flying, not in a fixed view, circling or a
-    // tour's camera move.
-    public bool GravityWalking => applyGravity && viewNum == 0 && controller != null && controller.enabled;
-
     // Free to move (perspective, not circling, in a fixed view or a tour's
     // camera move): when Orbit Mouse can take the camera.
     public bool FreeView => viewNum == 0 && !isMoving && controller != null && controller.enabled;
     // Circling (Circle Camera): when CircleMouse takes the mouse.
     public bool Circling => viewNum == 4 && !isMoving;
-    public bool GravityOn => applyGravity;
 
-    // After the player is put back at the start (ResetPosition), including
-    // when they fall out of the world.
+    // After the player is put back at the start (ResetPosition).
     public event System.Action Respawned;
 
-    public GameObject Floor => platform;
-
-    // Gravity on, at the start.
-    public void StartWithGravity()
-    {
-        // As the Enable Gravity button does: the camera stops circling too,
-        // or it stays aimed at the origin and won't turn.
-        cameraController?.StopLooping();
-        if (applyGravity) ResetPosition();
-        else ToggleGravity();
-    }
-
-    // Toggle gravity on/off
-    public void ToggleGravity()
-    {
- 
-        ResetPosition();
-
-           
-        applyGravity = !applyGravity;
-        gravText.text = applyGravity ? "Disable Gravity" : "Enable Gravity";
-
-        if (applyGravity)
-        {
-
-            platform.SetActive(true);
-
-            if (looping)
-            {
-                StopLooping();
-            }
-        }
-        else
-        {
-            platform.SetActive(false);
-            verticalVelocity = Vector3.zero; // Reset vertical velocity when disabling gravity
-        }
-        viewNum = 0;
-    }
-
-    public void OffGravity()
-    {
-        if (applyGravity)
-        {
-            applyGravity = false;
-            gravText.text = applyGravity ? "Disable Gravity" : "Enable Gravity";
-
-            platform.SetActive(false);
-            verticalVelocity = Vector3.zero; // Reset vertical velocity when disabling gravity
-
-            viewNum = 0;
-            cameraController?.ClearAxisLock();
-        }
-
-    }
+    // Wired in the scene (the hidden Toggle Gravity button, and the model
+    // list on every model load); Lite has no gravity, so they do nothing.
+    public void ToggleGravity() { }
+    public void OffGravity() { }
 
     public void FrontView()
     {
@@ -867,10 +652,6 @@ public class PlayerController : MonoBehaviour
         if (looping)
         {
             StopLooping();
-        }
-        if (applyGravity)
-        {
-            OffGravity();
         }
         viewNum = 1;
         ApplyAxisLockForCurrentView();
@@ -886,10 +667,6 @@ public class PlayerController : MonoBehaviour
         {
             StopLooping();
         }
-        if (applyGravity)
-        {
-            OffGravity();
-        }
         viewNum = 2;
         ApplyAxisLockForCurrentView();
     }
@@ -903,10 +680,6 @@ public class PlayerController : MonoBehaviour
         if (looping)
         {
             StopLooping();
-        }
-        if (applyGravity)
-        {
-            OffGravity();
         }
         viewNum = 3;
         ApplyAxisLockForCurrentView();
