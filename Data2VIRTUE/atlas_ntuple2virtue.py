@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Convert ATLAS Open Data 13 TeV ROOT ntuples (2020 release, tree "mini") into a VIRTUE event file for the
-ATLAS model (Models/CERN/ATLAS.json in the VIRTUE Lite builds).
+Convert ATLAS Open Data 13 TeV ROOT ntuples (2020 release, tree "mini") into a VIRTUE 4.0.0 world file. The
+file includes VIRTUE's ATLAS model (Particle Physics/CERN/LHC/ATLAS Model.vworld.json), so the events line up
+with the detector. Needs vworld.py from this folder.
 
-    python3 atlas_ntuple2virtue.py data_D.4lep.root [more.root ...] --out ATLAS_13TeV_4lep.json
+    python3 atlas_ntuple2virtue.py data_D.4lep.root [more.root ...] --out "ATLAS 13TeV 4lep.vworld.json"
                                    [--max-events 20] [--m4l 115:135] [--title "..."]
 
 Input: any of the 2020 ATLAS Open Data ntuples, e.g. the four-lepton collection
@@ -23,17 +24,18 @@ There are no inner-detector hits, other tracks or calorimeter cells in these fil
 displays use atlas_jive2virtue.py with the masterclass JiveXML files.
 """
 import argparse
-import json
 import math
 import os
 
 import numpy as np
 
-C_MM_NS = 299.792458
-TRACKER = [1082.0, -2720.0, 2720.0]          # TRT outer radius, |z| of the TRT endcaps (mm)
-BOUNDARY = [13000.0, -23500.0, 23500.0]      # encloses the muon spectrometer; durations stop each track
+import vworld
+
+C_MM_NS = vworld.C_MM_NS
+TRACKER = [1082.0, -2720.0, 2720.0]          # TRT outer radius, |z| of the TRT endcaps (mm); durations stop each track
 MUON_END = (10500.0, 21500.0)                # muons end at the outer barrel stations (r) / outer wheels (|z|)
-B_T, B_DIR, SEGMENT_NS = 2.0, [0.0, 0.0, -1.0], 0.1   # -z in VIRTUE's frame gives ATLAS's track curvature
+B_T, B_DIR, SEGMENT_NS = 2.0, [0.0, 0.0, -1.0], 0.1   # -z in the file gives ATLAS's track curvature (VIRTUE mirrors x)
+MODEL = ("/Particle Physics/CERN/LHC/ATLAS Model.vworld.json", "ATLAS")   # VIRTUE's ATLAS model, by include
 
 COL_MU = [1.00, 0.60, 0.00, 1.00]
 COL_E = [0.25, 1.00, 0.35, 1.00]
@@ -47,14 +49,14 @@ def theta_of(eta):
 
 
 def color_scale(f, alpha=0.85):
-    """VIRTUE's colour bar: blue (low) -> purple -> red (high)."""
+    """VIRTUE's color bar: blue (low) -> purple -> red (high)."""
     f = min(max(float(f), 0.0), 1.0)
     return [round(f, 3), 0.0, round(1.0 - f, 3), alpha]
 
 
 def helix(trk, tmax=60.0):
-    """the points VIRTUE draws for a track (EventGeometry.CreateTrackObjects: display frame with x negated,
-    metres, ns), every SEGMENT_NS, back in the physics frame in mm."""
+    """the points VIRTUE draws for a track (display frame with x negated, metres, ns), every SEGMENT_NS, back in
+    the file frame in mm."""
     qop = trk["qOverP"]
     th, ph = trk["angles"]
     v0 = np.array([-trk["position"][0], trk["position"][1], trk["position"][2]]) * 1e-3
@@ -92,12 +94,9 @@ def to_tracker_edge(trk):
 def straight(start, direction, length, t0, color, width=None):
     th = math.acos(max(-1.0, min(1.0, direction[2])))
     a = round(t0, 3)                                         # time = [start, end]: end = start + duration
-    tr = {"time": [a, round(a + round(max(length / C_MM_NS - 0.5 * SEGMENT_NS, 0.0), 3), 3)], "qOverP": 0.0,
-          "angles": [round(th, 5), round(math.atan2(direction[1], direction[0]), 5)],
-          "position": [round(float(v), 1) for v in start], "color": color}
-    if width is not None:
-        tr["width"] = width
-    return tr
+    return vworld.track([round(float(v), 1) for v in start], round(th, 5), round(math.atan2(direction[1], direction[0]), 5),
+                        0.0, [a, round(a + round(max(length / C_MM_NS - 0.5 * SEGMENT_NS, 0.0), 3), 3)], color,
+                        thickness=width)
 
 
 def length_to_exit(start, d, r_max, z_max):
@@ -137,7 +136,7 @@ def mass(vs):
 
 def build(ev, e_max):
     """one VIRTUE event from one ntuple entry (dict of arrays; MeV, mm)."""
-    out = {"info_text": "", "energy_scale": [], "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
+    objs = []
     cal = []                                                 # (position, ET) of EM deposits
 
     leps = []
@@ -151,60 +150,46 @@ def build(ev, e_max):
                "color": COL_MU if flavour == 13 else COL_E}
         dur, exit_pt, exit_dir, t_exit = to_tracker_edge(trk)
         trk["time"][1] = dur                                  # starts at t = 0, so its end is its duration
-        out["tracks"].append(trk)
+        objs.append(vworld.track(trk["position"], *trk["angles"], trk["qOverP"], trk["time"], trk["color"], B_T))
         if flavour == 13:                                     # on through the calorimeters and spectrometer
             L = length_to_exit(exit_pt, exit_dir, *MUON_END)
-            out["tracks"].append(straight(exit_pt, exit_dir, L, t_exit, COL_MU))
+            objs.append(straight(exit_pt, exit_dir, L, t_exit, COL_MU))
         else:
             cal.append((calo_point(eta, phi), pt))
 
     for i in range(int(ev["photon_n"])):
         pt, eta, phi = ev["photon_pt"][i] / 1e3, float(ev["photon_eta"][i]), float(ev["photon_phi"][i])
         P = calo_point(eta, phi)
-        out["tracks"].append(straight(np.zeros(3), P / np.linalg.norm(P), float(np.linalg.norm(P)), 0.0, COL_GAMMA))
+        objs.append(straight(np.zeros(3), P / np.linalg.norm(P), float(np.linalg.norm(P)), 0.0, COL_GAMMA))
         cal.append((P, pt))
 
     for P, et in cal:
-        out["clusters"].append({"position": [round(float(v), 1) for v in P], "granularity": 75.0,
-                                "length": round(float(min(2000.0, max(60.0, 12.0 * et))), 1),
-                                "time": round(float(np.linalg.norm(P)) / C_MM_NS, 3),
-                                "color": color_scale(math.log(max(et, 1.0)) / math.log(e_max))})
+        objs.append(vworld.tower([round(float(v), 1) for v in P], 75.0, round(float(min(2000.0, max(60.0, 12.0 * et))), 1),
+                                 round(float(np.linalg.norm(P)) / C_MM_NS, 3),
+                                 color_scale(math.log(max(et, 1.0)) / math.log(e_max))))
 
     for i in range(int(ev["jet_n"])):
         pt, eta = ev["jet_pt"][i] / 1e3, float(ev["jet_eta"][i])
-        # VIRTUE's R is the cone's full opening angle: anti-kt R=0.4 in eta-phi
-        # is a half-angle of 0.4*sin(theta).
-        out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1),
-                            "R": round(0.8 * math.sin(theta_of(eta)), 4),
-                            "angles": [round(theta_of(eta), 5), round(float(ev["jet_phi"][i]), 5)],
-                            "position": [0.0, 0.0, 0.0], "time": 0.0, "color": COL_JET})
+        # the cone's full opening angle: anti-kt R=0.4 in eta-phi is a half-angle of 0.4*sin(theta)
+        objs.append(vworld.cone([0.0, 0.0, 0.0], round(theta_of(eta), 5), round(float(ev["jet_phi"][i]), 5),
+                                round(min(4000.0, 1500.0 + 15.0 * pt), 1), round(0.8 * math.sin(theta_of(eta)), 4), 0.0, COL_JET))
 
     met = ev["met_et"] / 1e3
     if met > 10.0:
         d = np.array([math.cos(ev["met_phi"]), math.sin(ev["met_phi"]), 0.0])
-        out["tracks"].append(straight(np.zeros(3), d, min(1500.0 + 20.0 * met, 6000.0), 0.0, COL_MET, width=40.0))
+        objs.append(straight(np.zeros(3), d, min(1500.0 + 20.0 * met, 6000.0), 0.0, COL_MET, width=40.0))
 
     m = mass(leps) if len(leps) >= 2 else None
-    out["info_text"] = (f"{len(leps)} leptons" + (f", m = {m:.1f} GeV" if m else "")
-                                      + f" | run {int(ev['runNumber'])}, event {event_number(ev)}")
-    out["energy_scale"] = [1.0, round(e_max, 1)]
-    return out, m
+    text = (f"{len(leps)} leptons" + (f", m = {m:.1f} GeV" if m else "")
+            + f" | run {int(ev['runNumber'])}, event {event_number(ev)}")
+    return vworld.event(text, objs, [1.0, round(e_max, 1)]), m
 
 
-def header(title):
-    return {
-        "version": "4.0.0", "title": title,
-        "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"},
-        "color_bar": "Log", "model_file": "CERN/ATLAS.json",
-        "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)
-            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
-             "path": {"x": "0", "y": "0", "z": "c*t"}},
-            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
-             "path": {"x": "0", "y": "0", "z": "-c*t"}}],
-        "defaults": {"tracks": {"B_field": B_T, "B_field_direction": B_DIR, "boundary": BOUNDARY,
-                                "segment": round(SEGMENT_NS * C_MM_NS, 4)}},
-        "playback": {"time_before": 20.0, "time_after": 90.0, "speed": 2.0},
-    }
+def scene(title, events, source):
+    """The 4.0.0 file: the ATLAS model by include, the two beams, a 2 T solenoid."""
+    return vworld.world(title, MODEL, events, b_dir=B_DIR, source=source,
+                        playback={"time_before": 20.0, "time_after": 90.0, "speed": 2.0},
+                        segment=round(SEGMENT_NS * C_MM_NS, 4))
 
 
 BRANCHES = ["runNumber", "eventNumber", "lep_n", "lep_pt", "lep_eta", "lep_phi", "lep_E", "lep_z0", "lep_charge",
@@ -217,6 +202,8 @@ def main():
     ap.add_argument("files", nargs="+", help="ATLAS Open Data 2020 ntuples (tree 'mini')")
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="ATLAS Open Data, 13 TeV")
+    ap.add_argument("--source", default="Real 2015-16 collisions at 13 TeV: ATLAS Open Data 2020 release, https://opendata.cern.ch/record/15005",
+                    help="where the events come from (the file header's source)")
     ap.add_argument("--max-events", type=int, default=20)
     ap.add_argument("--m4l", help="keep events whose lepton invariant mass is in LO:HI GeV, e.g. 115:135")
     a = ap.parse_args()
@@ -245,15 +232,15 @@ def main():
 
     ets = [x / 1e3 for ev in events for x in list(ev["lep_pt"]) + list(ev["photon_pt"])]
     e_max = max(ets + [10.0])
-    out = {"header": header(a.title), "events": []}
+    out = []
     for ev in events:
         e, m = build(ev, e_max)
-        out["events"].append(e)
+        out.append(e)
+        kinds = [o.get("type", o.get("collection")) for o in e["objects"]]
         print(f"run {int(ev['runNumber'])}, event {event_number(ev)}: {int(ev['lep_n'])} leptons"
-              + (f", m = {m:.1f} GeV" if m else "") + f", {len(e['tracks'])} tracks, {len(e['jets'])} jets")
-    with open(a.out, "w") as f:
-        json.dump(out, f, separators=(",", ":"))
-    print(f"wrote {a.out}: {len(out['events'])} events, {os.path.getsize(a.out) / 1e3:.0f} kB")
+              + (f", m = {m:.1f} GeV" if m else "") + f", {kinds.count('curve')} tracks, {kinds.count('tube')} jets")
+    vworld.write(scene(a.title, out, a.source), a.out)
+    print(f"wrote {a.out}: {len(out)} events, {os.path.getsize(a.out) / 1e3:.0f} kB")
 
 
 if __name__ == "__main__":

@@ -2162,8 +2162,13 @@ namespace VirtueCore.Shared
             }
             var picked = new List<int>();
             if (eventLabels != null)
+            {
                 for (int k = 0; k < eventLabels.Count; k++)
                     if (Selects(eventLabels[k], showRefs) || Selects(eventLabels[k], outlineRefs)) picked.Add(k);
+                // ("*" shows every object, but never chooses among events: the
+                // other references do, and with none it plays the only event)
+                if (picked.Count == 0 && eventLabels.Count == 1 && (HasWildcard(showRefs) || HasWildcard(outlineRefs))) picked.Add(0);
+            }
             if (picked.Count > 1)
             {
                 var which = picked.ConvertAll(k => k < names.Count && names[k] != null ? "\"" + names[k] + "\"" : "event " + (k + 1));
@@ -2190,16 +2195,20 @@ namespace VirtueCore.Shared
         }
 
         // Whether references select any of an event's objects (by its labels:
-        // ScanEventLabels). "*" is the top file's every object; references into
-        // includes select only events the file references from them
-        // (ScanEvents), and numbers (top-level objects) no event's.
+        // ScanEventLabels), choosing it as the event the stop plays. "*" (the
+        // top file's every object) chooses none: it shows the chosen event's
+        // objects with the rest (HasWildcard). References into includes select
+        // only events the file references from them (ScanEvents), and numbers
+        // (top-level objects) no event's.
         private static bool Selects(HashSet<string> labels, List<object> refs)
         {
             if (labels.Count == 0 || refs == null) return false;
             foreach (object x in refs)
-                if (x is string r && (SelectsOne(labels, r, false) || ByName(labels, r))) return true;
+                if (x is string r && r != "*" && (SelectsOne(labels, r, false) || ByName(labels, r))) return true;
             return false;
         }
+
+        private static bool HasWildcard(List<object> refs) => refs != null && refs.Exists(x => x is string r && r == "*");
 
         // An event's name goes among its labels marked (NameMark), so a stop
         // picks it by name as by a tag ("Jet", "ATLAS/Higgs candidate"), and

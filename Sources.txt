@@ -106,6 +106,7 @@ Events
 Models
   Celestial Sphere: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991)
   Local Universe, Local Universe Overview: real galaxies of the 2MASS Redshift Survey, J. P. Huchra et al., ApJS 199 (2012) 26, with galaxy groups from E. Tempel et al., A&A 618 (2018) A81; the gas between them is modeled from the galaxies' density
+  Pinwheel Galaxy: simplified model fitted to the Hubble picture of M101 (NASA, ESA, K. Kuntz, F. Bresolin, J. Trauger, J. Mould, Y.-H. Chu and STScI), carried on past its frame with the Sloan Digital Sky Survey's picture (DR18, A. Almeida et al., ApJS 267 (2023) 44); distance from J. Vinkó et al., A&A 546 (2012) A12; tilt and orientation from A. Bosma, W. M. Goss and R. J. Allen, A&A 93 (1981) 106; the layers' thicknesses are typical of spiral disks
 Events
   Cartwheel Galaxy: simplified simulation of the collision, after F. Renaud et al., MNRAS 473 (2018) 585; today's stars from the Webb picture of the Cartwheel (NASA, ESA, CSA, STScI, Webb ERO Production Team); G1 shown as the intruder, one of the proposed companions
   Cosmic Web: simplified simulation (second-order Lagrangian perturbation theory); cosmology from the Planck Collaboration, A&A 641 (2020) A6; starting fluctuations from D. J. Eisenstein and W. Hu, ApJ 496 (1998) 605

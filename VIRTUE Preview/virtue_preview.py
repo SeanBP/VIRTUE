@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """
-VIRTUE Preview -- an ultra-lightweight VIRTUE Lite: renders VIRTUE model, event and tour JSON files to images,
-drawn the way VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib.
+VIRTUE Preview -- an ultra-lightweight VIRTUE Lite: renders VIRTUE worlds and tours to images, drawn the way
+VIRTUE Lite draws them. Needs only Python 3, numpy and matplotlib (and vformat.py, next to this file).
 
-    python3 virtue_preview.py --tour TOUR.json [options]
-    python3 virtue_preview.py [--model MODEL.json] [--events EVENTS.json] [options]
+    python3 virtue_preview.py --tour TOUR.vtour.json [options]
+    python3 virtue_preview.py --world WORLD.vworld.json [options]
+    python3 virtue_preview.py [--model WORLD.vworld.json] [--events WORLD.vworld.json] [options]
 
-  Reads file format 4.0.0 only, as VIRTUE does.
+  Reads file format 4.0.0 only, as VIRTUE does. Worlds and tours are translated as VIRTUE translates them
+  (vformat.py, a port of the core's SceneFormat), includes and all.
 
-  * With a tour: one image per tour scene, using the model and events files the tour header names (as VIRTUE
-    does) -- the scene's camera (perspective or orthographic), the model components it shows (with its
-    highlighted lines), the event it plays, and its title/body text box. The header's files are looked for
-    next to the tour, in ../Models and ../Events (the StreamingAssets layout), and in the current folder.
-  * Without a tour: one image from VIRTUE's default camera (at x = 10 m looking at the origin), every model
-    component shown, and event --event (default 0). A file that isn't given isn't drawn: no --model, no
-    detector; no --events, no event.
+  * With a tour: one image per tour scene, using the world the tour includes (as VIRTUE does) -- the scene's
+    camera (perspective or orthographic), the static objects it shows (with their highlighted lines), the
+    event it plays, and its title/body text box.
+  * Without a tour: one image from VIRTUE's default camera (at x = 10 m looking at the origin), every static
+    object shown, event --event (default 0), and Lite's on-screen labels (title and event text, clock, color
+    bar; --no-hud leaves them out). --world draws both sides of one world; --model draws only a file's static
+    objects and --events only its animated ones.
 
 Examples
-    python3 virtue_preview.py --tour "StreamingAssets/Tours/EIC Tour.json" -o eic_tour --aspect 4:3 --format jpg
-    python3 virtue_preview.py --tour T.json --scenes 0,4-6 --width 1280 --labels
-    python3 virtue_preview.py --model ePIC.json --events "ePIC Events.json" --event 3
+    python3 virtue_preview.py --tour "StreamingAssets/Particle Physics/BNL/EIC/EIC Tour (Detailed).vtour.json"
+        -o eic_tour --aspect 4:3 --format jpg
+    python3 virtue_preview.py --tour T.vtour.json --scenes 0,4-6 --width 1280 --labels
+    python3 virtue_preview.py --world ePIC.vworld.json --event 3 --time 5
 
 How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite, and the Lite scene)
   * Geometry: blocks, toroids, hexahedra and spheroids are built with the same vertices and triangles, in the
@@ -36,9 +39,15 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
   * Camera: 60 deg vertical field of view, clip planes 0.05 m and 2500 m, black background. A tour scene with
     camera.projection "orthographic"/"ortho" uses an orthographic camera of half-height
     max(|position - focus|, 0.2) / 3, as TourData.cs sizes it.
+  * Glows (glowing spheroids, particles and hits; glowing lines and tracks): soft light with the glow shaders'
+    profile ((1 - r^2)^2 at glow 1, a crisp edge at 0), the outline a stretched or turned spheroid has on
+    screen, each over what is behind it, with the shaders' rules for glows under a pixel or filling the screen.
+  * Lines: flat bands facing the camera, as Lite draws them; a band under a pixel wide is drawn a pixel wide
+    and dimmer by its width's share, so it gives the same light as Lite's.
   * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
-    out like the Lite UI (800x600 reference canvas, scaled to fit), text wrapped and cut off where VIRTUE
-    cuts it. A scene with no title and no body shows no box.
+    out like the Lite UI (800x600 reference canvas, scaled to fit), its height fitted to the text as Lite's
+    TourTextFit does, text wrapped and cut off where VIRTUE cuts it. A scene with no title and no body shows
+    no box.
   * Events are drawn as they stand once fully played (everything shown, beam particles gone); --time T
     shows the event at that time after the collision instead (in the event file's units.time) (negative times show the incoming beams).
 """
@@ -75,7 +84,6 @@ DETECTOR_QUEUE_MIN, DETECTOR_QUEUE_MAX = 1, 2999   # RenderOrder.cs
 LINE_QUEUE, EVENT_QUEUE = 3000, 3500
 LINE_WIDTH = 0.01                  # ComponentMaker.lineThickness (m)
 TRACK_WIDTH = 0.04                 # EventGeometry.DefaultTrackWidth (m)
-TAG_LINE_HEIGHT = 0.144            # name-tag TextMesh line height (fontSize 48 x characterSize 0.1 x scale 0.3, m)
 C_LIGHT = 0.299792                 # m/ns, as in EventGeometry
 FORMAT = "4.0.0"                   # the only file format VIRTUE (and this preview) reads
 # SI prefixes as powers of ten (EventHeaderMath.SiPrefixes): any of them on m or s, case-sensitive
@@ -141,6 +149,18 @@ def parse_color(c, default):
         v = [int(h[i:i + 2], 16) / 255.0 for i in range(0, len(h), 2)]
         return v + ([1.0] if len(h) == 6 else [])
     return list(c)
+
+
+def glow_amount(v):
+    """a "glow" value as FileFormat.ReadGlow reads it: None for none (false or not given), else g from 0 (a
+    crisp edge) to 1 (soft; true)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        return 1.0
+    if isinstance(v, (int, float)):
+        return None if v < 0 else min(1.0, float(v))
+    return None
 
 
 def si_prefixed(unit, symbol, shift=0):
@@ -347,7 +367,7 @@ def tour_look(cam_pos, focus, reference):
 # ----------------------------------------------------------------------------------------------------------
 class Mesh:
     """one renderer: world vertices, triangles (drawn in this order, back faces culled), colour, queue."""
-    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group")
+    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group", "glow", "tags")
 
     def __init__(self, V, T, rgba, lit, queue, name=""):
         self.V = np.asarray(V, float).reshape(-1, 3)
@@ -361,6 +381,8 @@ class Mesh:
         self.name = name
         self.file_pos = -1   # position in the model file's "components" list (detector parts)
         self.group = ""      # the part's group label, if any
+        self.glow = None     # a glowing part's light, drawn instead of its triangles (see GlowLayer)
+        self.tags = set()    # its labels, lower case (group and tags: what tour stops name parts by)
 
 
 def both_windings(quads):
@@ -480,24 +502,6 @@ def toroid_local(c, s):
     return np.array(V), np.array(T).reshape(-1, 3), [np.array(l) for l in lines]
 
 
-def name_tag(local_V, R, pos, queue, euler, name):
-    """CreateNameTag: (text pivot, text above the pivot?, nearest vertex) in world coordinates."""
-    mx, mn = local_V.max(0), local_V.min(0)
-    if queue % 2 == 0:
-        corner = np.array([mx[0], mn[1], mx[2]]) - [0.2, 0.2, 0.0]
-    else:
-        corner = np.array([mx[0], mx[1], mx[2]]) + [0.2, 0.2, 0.0]
-    top_left = R @ corner + pos
-    width, h = text_width(name, TAG_LINE_HEIGHT / LINE_SPACING), TAG_LINE_HEIGHT
-    flip = any(90 < (a % 360) < 270 for a in (euler or [0, 0, 0]))
-    from_bottom = not ((flip and queue % 2 == 1) or (not flip and queue % 2 == 0))
-    centre = top_left + [width / 2, -h / 2, 0.0]
-    pivot = centre + [0.0, -h / 2 if from_bottom else h / 2, 0.0]
-    W = (R @ local_V.T).T + pos
-    near = W[np.argmin(np.linalg.norm(W - pivot, axis=1))]
-    return pivot, from_bottom, near
-
-
 def resolve_parts(refs, parts, legacy_numbers, scene):
     """indices into parts for a scene's "components" / "lines_active": numbers are positions in the model
     file's "components" list, strings are group labels (every part carrying that group, any case)."""
@@ -519,7 +523,7 @@ def resolve_parts(refs, parts, legacy_numbers, scene):
                 out.add(by_pos[n])
         elif isinstance(r, str) and r.strip():
             label = r.strip().lower()
-            hits = {i for i, p in enumerate(parts) if p.group.lower() == label}
+            hits = {i for i, p in enumerate(parts) if label in p.tags}
             if not hits:
                 print(f"  warning: scene {scene} names group {r.strip()!r}, which no part has")
             out |= hits
@@ -588,24 +592,35 @@ def build_model(model):
         R, pos = file_rotation(euler), to_unity(c.get("position", [0, 0, 0]), s)
         rgba = parse_color(c.get("color"), [0.5, 0.5, 0.5, 0.5])
         name = c.get("name", "") or ""
-        lit = False
-        if "s" in typ and "t" not in typ and "b" not in typ and "hex" not in typ and c.get("glow"):
-            # a glowing spheroid (MakeGlow): a soft sprite facing the camera;
-            # drawn here, as event glows are, as a ball about its bright
-            # middle's size
+        lit, glow = False, None
+        g = glow_amount(c.get("glow"))
+        if "s" in typ and "t" not in typ and "b" not in typ and "hex" not in typ and g is not None:
+            # a glowing spheroid (MakeGlow / MakeGlowField, Hidden/VIRTUE/ModelGlow): soft light facing the
+            # camera, the outline its spheroid has on screen
             size = c.get("size", 0)
-            size = max(size) if isinstance(size, list) else size
-            if not (isinstance(size, (int, float)) and size > 0):
+            size = size if isinstance(size, list) else [size]
+            if not (size and all(isinstance(v, (int, float)) for v in size) and max(size) > 0):
                 print(f"  warning: skipped glow {name!r}: its size must be more than 0")
                 continue
-            d = 0.55 * size * s
-            LV, T, lines, tag_V = SPHERE_V * d, SPHERE_T, [], box_vertices([d, d, d])
+            half = [0.5 * s * size[0]] * 3
+            for k in (1, 2):
+                if len(size) > k:
+                    half[k] = 0.5 * s * size[k]
+            M = R @ np.diag(half)
+            glow = [("blob", pos, M @ M.T, rgba, 1.0 if g is None else g, True)]
+            LV, T, lines, tag_V = np.zeros((0, 3)), [], [], box_vertices([2 * max(half)] * 3)
         elif typ.strip() == "line":
             rod = line_rod(c, s, name)
             if rod is None:
                 continue
             LV, T, R, pos, half = rod
             euler, lines, tag_V = [0.0, 0.0, 0.0], [np.array([[0, 0, -half], [0, 0, half]], float)], LV
+            # a flat band facing the camera, as Lite draws lines (LineField / ModelLine; GlowLine's band of
+            # light when glowing; g -1: a plain line, solid colour), at least a pixel wide
+            a, b = (to_unity(p, s) for p in (c["start"], c["end"]))
+            th = c.get("thickness", -1.0)
+            glow = [("seg", a, b, th * s if th >= 0 else TRACK_WIDTH, rgba, -1.0 if g is None else g)]
+            T = []
         elif "hex" in typ:
             vs = c.get("vertices")
             if not (isinstance(vs, list) and len(vs) == 8 and all(isinstance(v, list) and len(v) == 3 for v in vs)):
@@ -621,17 +636,37 @@ def build_model(model):
             LV = box_vertices([v * s for v in c.get("size", [1, 1, 1])])
             T, lines, tag_V = BLOCK_TRIS, [LV[[a, b]] for a, b in BOX_EDGES], LV
         elif "s" in typ:
-            size = np.array(c.get("size", [1, 1, 1]), float) * s
+            size = np.broadcast_to(np.array(c.get("size", [1, 1, 1]), float).ravel()[:3], (3,)) * s   # (one number: round)
             LV, T, lit = SPHERE_V * size, SPHERE_T, True
             lines = [circle(ax) * size for ax in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
             tag_V = box_vertices(size)                          # the hidden supporting block
         else:
             continue
         part = Mesh((R @ LV.T).T + pos if len(LV) else LV, T, rgba, lit, rq, name)
+        if glow is not None:
+            part.glow = glow
+            part.center = np.asarray(pos, float) if glow[0][0] == "blob" else (glow[0][1] + glow[0][2]) / 2
         part.lines = [(R @ l.T).T + pos for l in lines]
         part.file_pos, part.group = file_pos, str(c.get("group", "") or "").strip()
-        if name and len(tag_V):
-            part.tag = name_tag(tag_V, R, pos, queue, euler, name)
+        part.tags = {str(t).strip().lower() for t in (c.get("tags") or []) if str(t).strip()}
+        if part.group:
+            part.tags.add(part.group.lower())
+        # (glowing spheroids get no tag: MakeGlow / MakeGlowField make none; nor parts marked no_tag)
+        if name and len(tag_V) and not c.get("no_tag") and not (glow is not None and glow[0][0] == "blob"):
+            # CreateNameTag: at its name_position, or the corner of its world bounds (stepped up and right);
+            # the line to its surface's nearest point (here its nearest vertex)
+            offset = c.get("name_position")
+            lo_, hi_ = tag_V.min(0), tag_V.max(0)
+            box_ = np.array([[hi_[0] if i & 1 else lo_[0], hi_[1] if i & 2 else lo_[1], hi_[2] if i & 4 else lo_[2]]
+                             for i in range(8)])
+            corner = ((R @ box_.T).T + pos).max(0)
+            W_ = (R @ tag_V.T).T + pos
+            if isinstance(offset, list) and len(offset) >= 3:
+                at, stepped = np.asarray(pos, float) + to_unity(offset[:3], s), False
+            else:
+                at, stepped = corner, True
+            end = W_[np.argmin(np.linalg.norm(W_ - at, axis=1))]
+            part.tag = (at, end, stepped)
         parts.append(part)
         built += 1
     return parts
@@ -645,6 +680,25 @@ class EventScene:
         self.meshes = []     # lit / unlit meshes (event blocks, hexahedra, clusters, jets, beam particles)
         self.hits = []       # (centre, radius, rgba)
         self.segments = []   # (start, end, width, rgba)
+        self.glows = []      # GlowLayer items: ("blob", centre, S, rgba, g, False) or ("seg", a, b, width, rgba, g)
+        self.tags = []       # name tags: (at, end, stepped, name)
+        self.unit = 1.0      # metres per file length unit (with the scale)
+
+    def tag_ball(self, o, centre, r):
+        """a named object's tag (NameTagLabel.Show): up and right of its bounds' corner (or at its
+        name_position, from its middle), its line to its surface (TagBall)."""
+        name = o.get("name")
+        if not name:
+            return
+        centre = np.asarray(centre, float)
+        off = o.get("name_position")
+        if isinstance(off, list) and len(off) >= 3 and all(isinstance(v, (int, float)) for v in off[:3]):
+            at, stepped = centre + to_unity(off[:3], self.unit), False
+        else:
+            at, stepped = centre + r, True
+        d = at - centre
+        m = float(np.linalg.norm(d))
+        self.tags.append((at, centre + d * (r / m) if m > 1e-9 else centre, stepped, str(name)))
 
 
 MAX_TRACK_SEGMENTS = 20000      # EventGeometry.MaxTrackSegments
@@ -860,6 +914,7 @@ def build_event(header, ev, time=None):
             return time is not None and t[0] <= time <= t[1]
         return time is None or t <= time                         # a number: appears then and stays
     out = EventScene()
+    out.unit = tot
     tu = ns_per_time_unit(header)
     c_light = C_LIGHT * tu                                        # m per time unit
     c_unit = 0.299792458 * tu / units                             # path formulas' c: length unit per time unit
@@ -888,11 +943,25 @@ def build_event(header, ev, time=None):
             col = [min(1.0, max(0.0, num(o, v, label))) if isinstance(v, str) else v for v in col]
         return parse_color(col, default)
 
+    def glow_of(o, label):
+        """an object's glow g (a formula taken at t_now), or None for none"""
+        v = o.get("glow")
+        if isinstance(v, str):
+            v = num(o, v, f"{label}, glow")
+        return glow_amount(v)
+
     for k, h in enumerate(objs("hits")):
         if shown(h):
-            out.hits.append((to_unity(num(h, h["position"], f"hit {k}, position"), tot),
-                             num(h, h.get("size", 0.0), f"hit {k}, size") * tot / 2,
-                             colour(h, [1, 1, 1, 1], f"hit {k}, color")))
+            hit = (to_unity(num(h, h["position"], f"hit {k}, position"), tot),
+                   num(h, h.get("size", 0.0), f"hit {k}, size") * tot / 2,
+                   colour(h, [1, 1, 1, 1], f"hit {k}, color"))
+            g = glow_of(h, f"hit {k}")
+            if len(hit[2]) < 4 or hit[2][3] > 0.002:
+                out.tag_ball(h, hit[0], hit[1])
+            if g is None:
+                out.hits.append(hit)
+            elif hit[1] > 0:                                     # a still glow sprite (EventGlow)
+                out.glows.append(("blob", hit[0], np.eye(3) * hit[1] ** 2, hit[2], g, False))
     for k, b in enumerate(objs("blocks")):
         if shown(b):
             R = file_rotation(to_deg(num(b, b.get("rotation", [0, 0, 0]), f"block {k}, rotation"), ang))
@@ -940,6 +1009,9 @@ def build_event(header, ev, time=None):
         w_ = num(t, t.get("width", -1.0), f"track {k}, width")
         width = w_ * units * scale if w_ >= 0 else TRACK_WIDTH
         rgba = colour(t, [1, 1, 1, 1], f"track {k}, color")
+        gk = glow_of(t, f"track {k}")
+        piece = (lambda A, B, w=width, c=rgba: out.segments.append((A, B, w, c))) if gk is None else \
+            (lambda A, B, w=width, c=rgba, g=gk: out.glows.append(("seg", A, B, w, c, g)))
         if "path" in t:                                           # EventGeometry.AddPathTrack
             path = EventPath(t, c_unit, f"track {k}")
             span = t1 - t0
@@ -957,7 +1029,7 @@ def build_event(header, ev, time=None):
                     break                                         # ends on leaving its boundary
                 w = to_unity(p, tot)
                 if prev is not None and upto(tt):
-                    out.segments.append((prev, w, width, rgba))
+                    piece(prev, w)
                 prev = w
             continue
         hx = Helix(t, units, ang, escale, c_light)
@@ -967,7 +1039,7 @@ def build_event(header, ev, time=None):
         stop = int(np.argmax(gone)) if gone.any() else len(E)
         for i in range(stop):
             if upto(te[i] + t0):
-                out.segments.append((A[i] * scale, E[i] * scale, width, rgba))
+                piece(A[i] * scale, E[i] * scale)
 
     # lines: between two points they show like any object; with a path for an end they are drawn at --time only
     for k, ln in enumerate(objs("lines")):
@@ -988,7 +1060,14 @@ def build_event(header, ev, time=None):
             continue
         th_ = num(ln, ln.get("thickness", -1.0), f"line {k}, thickness")
         width = th_ * tot if th_ >= 0 else TRACK_WIDTH
-        out.segments.append((to_unity(P[0], tot), to_unity(P[1], tot), width, colour(ln, [1, 1, 1, 1], f"line {k}, color")))
+        seg = (to_unity(P[0], tot), to_unity(P[1], tot), width, colour(ln, [1, 1, 1, 1], f"line {k}, color"))
+        if ln.get("name"):                                       # (its tag by its bounds' corner, to its middle)
+            out.tags.append((np.maximum(seg[0], seg[1]) + width / 2, (seg[0] + seg[1]) / 2, True, str(ln["name"])))
+        gk = glow_of(ln, f"line {k}")
+        if gk is None:
+            out.segments.append(seg)
+        else:
+            out.glows.append(("seg",) + seg + (gk,))
 
     # particles (the header's with every event, and the event's own): drawn at --time while it is inside their
     # time; a particle with one time stays once it has appeared. Without --time (fully played) none are drawn.
@@ -1031,11 +1110,32 @@ def build_event(header, ev, time=None):
                 col = [min(1.0, max(0.0, compile_formula(v, names, f"particle {k}, color")(tt))) if isinstance(v, str)
                        else v for v in col]
             rgba = parse_color(col, [1, 1, 1, 1])
-            if b.get("glow"):                                     # a soft glow: a see-through ball of about its visible size
-                size *= 0.55
+            gv = b.get("glow")
+            g = glow_amount(compile_formula(gv, names, f"particle {k}, glow")(tt) if isinstance(gv, str) else gv)
+            if size > 0 and (len(rgba) < 4 or rgba[3] > 0.002):
+                out.tag_ball(b, U * scale, size / 2)
+            if g is not None:                                     # a glow sprite (EventGlow), size across
+                if size > 0:
+                    out.glows.append(("blob", U * scale, np.eye(3) * (size / 2) ** 2, rgba, g, False))
+                continue
             if rgba[3] < 0.002:
                 continue
             out.meshes.append(Mesh(SPHERE_V * size + U * scale, SPHERE_T, rgba, True, EVENT_QUEUE))
+
+    # the event's still parts ("model_components": static objects carried by the event, e.g. orbits drawn as
+    # lines), built as the model's are, in the event's units and scale, shown with the event
+    comps = [c for c in (header.get("model_components") or []) + (ev.get("model_components") or [])
+             if "time" not in c or shown(c)]
+    if comps:
+        mh = {"units": {"length": u.get("length", "mm"), "angle": ang}, "scale": scale}
+        for p in build_model({"header": mh, "components": comps}):
+            if p.tag is not None:
+                out.tags.append(p.tag + (p.name,))
+            if p.glow is not None:
+                out.glows += list(p.glow)
+            elif len(p.T):
+                p.queue = EVENT_QUEUE
+                out.meshes.append(p)
     return out
 
 
@@ -1135,6 +1235,23 @@ def mesh_polygons(cam, mesh):
     return [polys[k] for k in idx], col
 
 
+def line_ends(cam, a, b, width, min_px=MIN_LINE_PX):
+    """a LineRenderer segment on screen: its ends and half widths in pixels (pa, pb, wa, wb), or None."""
+    A, B = cam.to_cam(a), cam.to_cam(b)
+    for lo, sign in ((NEAR, 1), (FAR, -1)):
+        da, db = sign * (A[2] - lo), sign * (B[2] - lo)
+        if da < 0 and db < 0:
+            return None
+        if da < 0:
+            A = A + da / (da - db) * (B - A)
+        elif db < 0:
+            B = B + db / (db - da) * (A - B)
+    pa, pb = cam.to_px(A), cam.to_px(B)
+    if math.hypot(*(pb - pa)) < 1e-9:
+        return None
+    return pa, pb, max(width * cam.px_per_m(A[2]), min_px) / 2, max(width * cam.px_per_m(B[2]), min_px) / 2
+
+
 def line_quad(cam, a, b, width, min_px=MIN_LINE_PX):
     """screen quad of a LineRenderer segment (camera-facing, `width` m wide), or None."""
     A, B = cam.to_cam(a), cam.to_cam(b)
@@ -1204,6 +1321,185 @@ def hit_polygons(cam, hits, n=20):
 
 
 # ----------------------------------------------------------------------------------------------------------
+# Glows (Hidden/VIRTUE/ModelGlow, EventGlow and GlowLine): soft light drawn into a picture of its own, each
+# glow over what is already there (Blend One OneMinusSrcAlpha), the picture then laid over the drawing
+# ----------------------------------------------------------------------------------------------------------
+def _smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / np.maximum(e1 - e0, 1e-12), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def glow_profile(r, g, fw):
+    """the glow shaders' profile at r from the middle (1 at the edge): a crisp disc at g = 0, (1 - r^2)^2 at 1;
+    fw: how fast r changes per screen pixel (the edge's width at g = 0)."""
+    if g < 0.0:                                         # a plain line (ModelLine / LineField): solid colour
+        return np.ones_like(r)
+    f = np.clip(1.0 - r * r, 0.0, 1.0)
+    ff = f * f
+    if g >= 1.0:
+        return ff
+    w = np.maximum(0.3 * g, 1.5 * fw)
+    sharp = 1.0 - _smoothstep(1.0 - w, 1.0, r)
+    return sharp + (ff - sharp) * g
+
+
+class GlowLayer:
+    """premultiplied RGBA picture (ss pixels per output pixel, y up) that glows are drawn into."""
+
+    def __init__(self, W, H, ss):
+        self.W, self.H, self.ss = W, H, ss
+        self.img = np.zeros((H * ss, W * ss, 4), np.float32)
+        self.used = False
+
+    def _over(self, x0, x1, y0, y1, a, rgb):
+        if not np.any(a > 0.0002):
+            return
+        a = np.where(a > 0.0002, a, 0.0).astype(np.float32)
+        box = self.img[y0:y1, x0:x1]
+        box *= (1.0 - a)[..., None]
+        box[..., :3] += a[..., None] * np.asarray(rgb, np.float32)
+        box[..., 3] += a
+        self.used = True
+
+    def _grid(self, cx, cy, hx, hy):
+        """pixel centres (raster pixels) within hx, hy of (cx, cy), cut to the picture, or None."""
+        Hs, Ws = self.img.shape[:2]
+        x0, x1 = max(0, int(math.floor(cx - hx))), min(Ws, int(math.ceil(cx + hx)) + 1)
+        y0, y1 = max(0, int(math.floor(cy - hy))), min(Hs, int(math.ceil(cy + hy)) + 1)
+        if x0 >= x1 or y0 >= y1:
+            return None
+        X, Y = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+        return x0, x1, y0, y1, X - cx, Y - cy
+
+    def blob(self, cam, centre, S, rgba, g, model):
+        """a glowing spheroid: S = M M^T (M's columns its half-axes, world metres); model glows (ModelGlow)
+        and event glows (EventGlow) differ in how they treat ones under a pixel."""
+        C = cam.to_cam(centre)
+        if not NEAR <= C[2] <= FAR:
+            return
+        SV = cam.R.T @ np.asarray(S, float) @ cam.R
+        a, b, c = SV[0, 0], SV[0, 1], SV[1, 1]
+        mid, spread = 0.5 * (a + c), math.sqrt(max(0.25 * (a - c) ** 2 + b * b, 0.0))
+        r1, r2 = math.sqrt(max(mid + spread, 0.0)), math.sqrt(max(mid - spread, 0.0))
+        if abs(b) > 1e-12 * (a + c):
+            e1 = np.array([b, mid + spread - a])
+            e1 /= np.linalg.norm(e1)
+        else:
+            e1 = np.array([1.0, 0.0]) if a >= c else np.array([0.0, 1.0])
+        e2 = np.array([-e1[1], e1[0]])
+        per = float(cam.px_per_m(C[2]))                 # output pixels per metre there
+        alpha = min(max(float(rgba[3]) if len(rgba) > 3 else 1.0, 0.0), 1.0)
+        p1, p2 = r1 * per, r2 * per
+        if model or abs(r1 - r2) > 1e-9 * max(r1, 1e-30):
+            lo = 1.0                                    # a half-axis under a pixel: a pixel, dimmer by the ratio
+            if p1 < lo:
+                alpha *= p1 / lo
+                p1 = lo
+            if p2 < lo:
+                alpha *= max(p2, 0.0) / lo
+                p2 = lo
+            alpha *= 1.0 - float(_smoothstep(0.5, 1.0, 2.0 * p1 / self.H))
+        else:                                           # a round event glow: under 2 pixels across, 2 and dimmer
+            pixels = 2.0 * p1
+            if pixels < 2.0:
+                alpha *= (pixels / 2.0) ** 2
+                p1 = p2 = 1.0
+            alpha *= 1.0 - float(_smoothstep(0.5, 1.0, pixels / self.H))
+        if alpha < 0.0005:
+            return
+        ss = self.ss
+        cx, cy = cam.to_px(C) * ss
+        q1, q2 = p1 * ss, p2 * ss
+        hx = math.hypot(q1 * e1[0], q2 * e2[0])
+        hy = math.hypot(q1 * e1[1], q2 * e2[1])
+        grid = self._grid(cx, cy, hx, hy)
+        if grid is None:
+            return
+        x0, x1, y0, y1, dx, dy = grid
+        u = (dx * e1[0] + dy * e1[1]) / q1
+        v = (dx * e2[0] + dy * e2[1]) / q2
+        r = np.sqrt(u * u + v * v)
+        rs = np.maximum(r, 1e-9)
+        gx = (u * e1[0] / q1 + v * e2[0] / q2) / rs
+        gy = (u * e1[1] / q1 + v * e2[1] / q2) / rs
+        prof = np.where(r < 1.0, glow_profile(r, g, (np.abs(gx) + np.abs(gy)) * ss), 0.0)
+        self._over(x0, x1, y0, y1, alpha * prof, np.clip(rgba[:3], 0, 1))
+
+    def band(self, cam, a, b, width, rgba, g):
+        """a glowing line or track piece (GlowLine): the profile across its width, the same all along it."""
+        e = line_ends(cam, a, b, width, 0.0)
+        if e is None:
+            return
+        # (Lite has no least width: a band under a pixel lights about its width's share of the pixels it
+        # crosses. Drawn here a pixel wide and dimmer by that share, the same light, without the speckle.)
+        share = 0.5 * (min(1.0, 2.0 * e[2]) + min(1.0, 2.0 * e[3]))
+        ss = self.ss
+        pa, pb = e[0] * ss, e[1] * ss
+        wa, wb = max(e[2], 0.5) * ss, max(e[3], 0.5) * ss
+        d = pb - pa
+        L = math.hypot(*d)
+        t_ = d / L
+        n_ = np.array([-t_[1], t_[0]])
+        hw = max(wa, wb)
+        lo, hi = np.minimum(pa, pb) - hw, np.maximum(pa, pb) + hw
+        grid = self._grid((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2)
+        if grid is None:
+            return
+        x0, x1, y0, y1, dx, dy = grid
+        cx, cy = (lo[0] + hi[0]) / 2 - pa[0], (lo[1] + hi[1]) / 2 - pa[1]
+        px, py = dx + cx, dy + cy
+        s_ = (px * t_[0] + py * t_[1]) / L
+        w_ = wa + (wb - wa) * np.clip(s_, 0.0, 1.0)
+        across = np.abs(px * n_[0] + py * n_[1]) / np.maximum(w_, 1e-9)
+        inside = (s_ >= 0.0) & (s_ <= 1.0) & (across < 1.0)
+        fw = (abs(n_[0]) + abs(n_[1])) * ss / np.maximum(w_, 1e-9)
+        prof = np.where(inside, glow_profile(across, g, fw), 0.0)
+        alpha = min(max(float(rgba[3]) if len(rgba) > 3 else 1.0, 0.0), 1.0) * share
+        self._over(x0, x1, y0, y1, alpha * prof, np.clip(rgba[:3], 0, 1))
+
+    def add(self, cam, item):
+        if item[0] == "blob":
+            self.blob(cam, *item[1:])
+        else:
+            self.band(cam, *item[1:])
+
+    def draw(self, ax, z):
+        """lay the picture over the axes at zorder z (straight alpha, as imshow wants it)."""
+        if not self.used:
+            return
+        img = self.img
+        A = np.clip(img[..., 3:4], 0.0, 1.0)
+        rgb = np.where(A > 1e-6, img[..., :3] / np.maximum(A, 1e-6), 0.0)
+        ax.imshow(np.concatenate([np.clip(rgb, 0, 1), A], -1), extent=(0, self.W, 0, self.H), origin="lower",
+                  interpolation="bilinear", zorder=z, aspect="auto")
+
+
+def paint(ax, cam, items, z0, z1, W, H, ss):
+    """draw items in order, each ("poly", polygons, colours) or ("glow", glow item): runs of polygons as one
+    collection, runs of glows as one picture, each over the one before (zorders from z0 towards z1)."""
+    runs, cur = [], None
+    for it in items:
+        kind = it[0]
+        if cur is None or cur[0] != kind:
+            cur = (kind, [])
+            runs.append(cur)
+        cur[1].append(it)
+    step = (z1 - z0) / max(len(runs), 1)
+    for k, (kind, its) in enumerate(runs):
+        z = z0 + k * step
+        if kind == "poly":
+            polys = [p for it in its for p in it[1]]
+            if polys:
+                ax.add_collection(PolyCollection(polys, facecolors=np.vstack([it[2] for it in its]),
+                                                 edgecolors="none", linewidths=0, antialiased=True, zorder=z))
+        else:
+            layer = GlowLayer(W, H, ss)
+            for it in its:
+                layer.add(cam, it[1])
+            layer.draw(ax, z)
+
+
+# ----------------------------------------------------------------------------------------------------------
 # Text
 # ----------------------------------------------------------------------------------------------------------
 _installed = {f.name for f in font_manager.fontManager.ttflist}
@@ -1265,10 +1561,88 @@ def draw_text_box(ax, W, H, title, body, pt_per_px, ui="lite"):
     # CanvasScaler: 800 x 600 reference, "Shrink" -- scaled by the larger of the two ratios, so the canvas is
     # never larger than the reference (at 16:9 it is 800 x 450 units)
     k = max(W / 800.0, H / 600.0)
+    # TourTextFit: the box keeps its bottom edge; its top comes down by the body's unused height (room for at
+    # least two lines, and below them a margin as wide as the one above the title)
+    n = len(wrap(body, BODY_RECT[2] - BODY_RECT[0], BODY_SIZE)) if body.strip() else 0
+    needed = (PANEL_RECT[3] - BODY_RECT[3]) + max(n, 2) * BODY_SIZE * LINE_SPACING + (PANEL_RECT[3] - TITLE_RECT[3])
+    drop = max(0.0, (PANEL_RECT[3] - PANEL_RECT[1]) - needed)
     x0, y0, x1, y1 = [v * k for v in PANEL_RECT]
+    y1 -= drop * k
     ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=PANEL_RGBA, edgecolor="none", zorder=20))
     for text, rect, size, bold in ((title, TITLE_RECT, TITLE_SIZE, True), (body, BODY_RECT, BODY_SIZE, False)):
-        draw_text_in_rect(ax, text, [v * k for v in rect], size * k, bold, pt_per_px)
+        r = [rect[0], rect[1] - drop, rect[2], rect[3] - drop]
+        draw_text_in_rect(ax, text, [v * k for v in r], size * k, bold, pt_per_px)
+
+
+# Lite's on-screen labels outside tours (EventLoaderBase.SetHUD), measured from Lite at 1920 x 1080, in
+# reference-canvas units from the top left: the title and the event's info text (top left), the event clock
+# (top right), and the color bar with its energy range (left).
+HUD_FONT = 13.6
+HUD_TITLE = (10.0, 21.7)            # x, baseline
+HUD_INFO = (10.0, 40.4)
+HUD_CLOCK = (7.1, 20.8, 13.1)       # inset from the right, baseline, font
+HUD_BAR = (9.2, 76.3, 19.2, 279.0)  # x0, top, x1, bottom
+HUD_BAR_LABEL = (26.3, 12.0)        # x, font
+
+
+def format_clock(t, unit):
+    """EventHeaderMath.FormatTime: whole nanoseconds, else two decimals and the unit."""
+    unit = (unit or "ns").strip() or "ns"
+    if unit == "ns":
+        return f"{round(t):.0f} ns"
+    return f"{t:.2f} {unit}"
+
+
+def format_energy(e, unit):
+    """EnergyLabels: C#'s "0.0E0" (6.5E0, 9.2E-5) and the unit."""
+    if e == 0:
+        return f"0.0E0 {unit}"
+    k = math.floor(math.log10(abs(e)))
+    m = round(e / 10 ** k, 1)
+    if abs(m) >= 10:
+        m, k = m / 10, k + 1
+    return f"{m:.1f}E{k} {unit}"
+
+
+def draw_hud(ax, W, H, pt_per_px, title, info, clock, bar):
+    """bar: (log?, min label, max label) or None."""
+    k = max(W / 800.0, H / 600.0)
+
+    def at(x, y):
+        return x * k, H - y * k
+    for text, (x, y) in ((title, HUD_TITLE), (info, HUD_INFO)):
+        if text:
+            ax.text(*at(x, y), strip_rich(text).split("\n")[0], color="white", fontproperties=FONT,
+                    fontsize=HUD_FONT * k * pt_per_px, ha="left", va="baseline", zorder=21)
+    if clock:
+        ax.text(W - HUD_CLOCK[0] * k, H - HUD_CLOCK[1] * k, clock, color="white", fontproperties=FONT,
+                fontsize=HUD_CLOCK[2] * k * pt_per_px, ha="right", va="baseline", zorder=21)
+    if bar is not None:
+        log, lo, hi = bar
+        x0, top, x1, bottom = HUD_BAR
+        n = 64
+        for i in range(n):                                       # blue (bottom) to red (top)
+            f = (i + 0.5) / n
+            ya, yb = bottom - (bottom - top) * i / n, bottom - (bottom - top) * (i + 1) / n
+            (ax0, ay0), (ax1, ay1) = at(x0, ya), at(x1, yb)
+            ax.add_patch(plt.Rectangle((ax0, ay0), ax1 - ax0, ay1 - ay0, facecolor=(f, 0.0, 1.0 - f),
+                                       edgecolor="none", zorder=21))
+        ticks = []
+        if log:
+            for d in range(10):
+                for m in range(1, 10):
+                    v = math.log10(m) + d
+                    if v <= 5.0:
+                        ticks.append(v / 5.0)
+        else:
+            ticks = [i / 10 for i in range(11)]
+        for f in ticks:
+            y = bottom - (bottom - top) * f
+            (tx0, ty), (tx1, _) = at(x1, y), at(x1 + (3.0 if f in (0, 1) else 2.0), y)
+            ax.plot([tx0, tx1], [ty, ty], color="white", lw=max(0.5, 0.4 * k * pt_per_px), zorder=21)
+        for text, y in ((hi, top), (lo, bottom)):
+            ax.text(*at(HUD_BAR_LABEL[0], y), text, color="white", fontproperties=FONT,
+                    fontsize=HUD_BAR_LABEL[1] * k * pt_per_px, ha="left", va="center", zorder=21)
 
 
 # VIRTUE Mobile's tour menu (Canvas/NavigationContainer/Tour Menu), shown while a tour runs with the menu up.
@@ -1321,7 +1695,7 @@ def draw_mobile_tour_menu(ax, W, H, title, body, pt_per_px):
 # ----------------------------------------------------------------------------------------------------------
 # One frame
 # ----------------------------------------------------------------------------------------------------------
-def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title, body, ssaa, ui="lite"):
+def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title, body, ssaa, ui="lite", hud=None):
     vector = fmt in VECTOR_FORMATS
     ss = 1 if vector else max(1, ssaa)
     dpi = 100
@@ -1341,14 +1715,16 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
         d = cam.sort_distance(p.center)
         order.append((p.queue, -d if p.queue > 2500 else d, k))
     order.sort()
-    polys, cols = [], []
+    items = []
     for _, _, k in order:
-        P, C = mesh_polygons(cam, parts[k])
-        polys += P
-        cols.append(C)
-    if polys:
-        ax.add_collection(PolyCollection(polys, facecolors=np.vstack(cols), edgecolors="none", linewidths=0,
-                                         antialiased=True, zorder=1))
+        p = parts[k]
+        if p.glow is not None:
+            items += [("glow", g) for g in p.glow]
+            continue
+        P, C = mesh_polygons(cam, p)
+        if P:
+            items.append(("poly", P, C))
+    paint(ax, cam, items, 1.0, 1.9, W, H, ss)
 
     # queue 3000: highlighted outlines and name tags, back to front
     items = []
@@ -1386,12 +1762,17 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
             q = line_quad(cam, a, b, w)
             if q is not None:
                 objs.append((cam.sort_distance((a + b) / 2), [q], np.array([list(rgba) + [1.0] * (4 - len(rgba))])[:, :4]))
+        objs = [(d, "poly", P, C) for d, P, C in objs]
+        for g in event.glows:
+            objs.append((cam.sort_distance(g[1] if g[0] == "blob" else (g[1] + g[2]) / 2), "glow", g, None))
         objs.sort(key=lambda o: -o[0])
-        polys = [p for o in objs for p in o[1]]
-        if polys:
-            ax.add_collection(PolyCollection(polys, facecolors=np.vstack([o[2] for o in objs]), edgecolors="none",
-                                             linewidths=0, antialiased=True, zorder=4))
+        paint(ax, cam, [o[1:] if o[1] == "poly" else ("glow", o[2]) for o in objs], 4.0, 4.9, W, H, ss)
+        if labels:                                               # event tags: over everything, back to front
+            for at, end, stepped, name in sorted(event.tags, key=lambda t: -cam.sort_distance(t[0])):
+                draw_tag(ax, cam, at, end, stepped, name, pt_per_px, 5)
 
+    if hud is not None:
+        draw_hud(ax, W, H, pt_per_px, *hud)
     if ui != "none":
         draw_text_box(ax, W, H, title, body, pt_per_px, ui)
 
@@ -1408,20 +1789,57 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
     plt.close(fig)
 
 
-def draw_name_tag(ax, cam, part, pt_per_px):
-    pivot, from_bottom, near = part.tag
-    c = cam.to_cam(pivot)
+# Name tags (NameTagBatch / NameTagLayout): a dark rounded bubble with a thin light border and the name in it,
+# white, always facing the camera and the same size on screen (its line height a share of its distance), with
+# a line to the object. Without a name_position it sits up and to the right of the object's bounds' corner.
+TAG_HEIGHT = 0.024                          # line height per unit of distance
+TAG_LINE = 0.06                             # the line's width, in line heights
+TAG_PAD_X, TAG_PAD_Y, TAG_BORDER, TAG_CORNER = 0.32, 0.14, 0.06, 0.30
+TAG_FILL = (0.05, 0.07, 0.10, 0.80)
+TAG_EDGE = (0.86, 0.89, 0.93, 0.95)
+TAG_DESCENT = 0.19                          # the line's part below the baseline, in line heights
+
+
+def draw_tag(ax, cam, at, end, stepped, name, pt_per_px, z):
+    """one name tag: at, its bubble's bottom middle (or the bounds' corner it steps up and right from), end, the
+    object's point its line goes to (world)."""
+    from matplotlib.patches import FancyBboxPatch
+    lines = (name or "").split("\n")
+    n = len(lines)
+    L = max(float(np.linalg.norm(np.asarray(at, float) - cam.pos)), 2 * NEAR) * TAG_HEIGHT   # line height, m
+    at = np.asarray(at, float)
+    if stepped:
+        at = at + np.array([0.4, 0.6, 0.0]) * (n + 2 * TAG_PAD_Y + 2 * TAG_BORDER) * L
+    c = cam.to_cam(at)
     if not NEAR <= c[2] <= FAR:
         return
-    q = line_quad(cam, pivot, near, LINE_WIDTH)
+    q = line_quad(cam, end, at, TAG_LINE * L)
     if q is not None:
-        ax.add_patch(plt.Polygon(q, closed=True, facecolor="white", edgecolor="none", zorder=3))
+        ax.add_patch(plt.Polygon(q, closed=True, facecolor=TAG_EDGE, edgecolor="none", zorder=z))
     p = cam.to_px(c)
-    fs = TAG_LINE_HEIGHT / LINE_SPACING * cam.px_per_m(c[2])
-    if fs < 1.5 or not (-cam.W < p[0] < 2 * cam.W and -cam.H < p[1] < 2 * cam.H):
+    Lp = L * float(cam.px_per_m(c[2]))                         # line height, pixels
+    if Lp < 2 or not (-cam.W < p[0] < 2 * cam.W and -cam.H < p[1] < 2 * cam.H):
         return
-    ax.text(p[0], p[1], part.name, color="white", fontproperties=FONT, fontsize=fs * pt_per_px, ha="center",
-            va="bottom" if from_bottom else "top", zorder=3, clip_on=True)
+    em = Lp / LINE_SPACING
+    tw = max(text_width(s, em) for s in lines) if any(s.strip() for s in lines) else Lp
+    bw = TAG_BORDER * Lp
+    x0, x1 = p[0] - tw / 2 - TAG_PAD_X * Lp, p[0] + tw / 2 + TAG_PAD_X * Lp
+    y0 = p[1] + bw
+    y1 = y0 + (n + 2 * TAG_PAD_Y) * Lp
+    r = min(TAG_CORNER * Lp, 0.5 * (y1 - y0), 0.5 * (x1 - x0))
+    h = bw / 2                                                  # (the border drawn on the path: half out)
+    ax.add_patch(FancyBboxPatch((x0 - h, y0 - h), x1 - x0 + 2 * h, y1 - y0 + 2 * h,
+                                boxstyle=f"round,pad=0,rounding_size={r + h}", facecolor=TAG_FILL,
+                                edgecolor=TAG_EDGE, linewidth=bw * pt_per_px, zorder=z + 0.01))
+    for k, s in enumerate(lines):
+        base = y0 + TAG_PAD_Y * Lp + TAG_DESCENT * Lp + (n - 1 - k) * Lp
+        ax.text(p[0], base, s, color="white", fontproperties=FONT, fontsize=em * pt_per_px, ha="center",
+                va="baseline", zorder=z + 0.02, clip_on=True)
+
+
+def draw_name_tag(ax, cam, part, pt_per_px):
+    at, end, stepped = part.tag
+    draw_tag(ax, cam, at, end, stepped, part.name, pt_per_px, 3)
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -1465,6 +1883,33 @@ def slug(text):
     return re.sub(r"[^A-Za-z0-9]+", "_", text or "").strip("_")[:40]
 
 
+FILE_KINDS = (".vworld.json", ".vtour.json", ".vscene.json")
+
+
+def load_file(path, side):
+    """a file as the internal layout Preview draws: side "model", "events" or "tour". 4.0.0 worlds and tours
+    (*.vworld.json, *.vtour.json) are translated as VIRTUE translates them (vformat.py, a port of the core's
+    SceneFormat); other files are read as already in the internal layout."""
+    if not path.lower().endswith(FILE_KINDS):
+        return load_json(path, side)
+    import vformat
+    try:
+        root = vformat.read_json(path)
+        full = os.path.abspath(path)
+        if side == "tour":
+            out = vformat.to_old_tour(root, full)
+        elif side == "model":
+            out = vformat.to_old_model(root, full, vformat.read_include)
+        else:
+            out = vformat.to_old_events(root, full, vformat.read_include)
+    except (OSError, ValueError) as e:                           # (vformat.FormatError is a ValueError)
+        raise SystemExit(f"could not read {path}: {e}")
+    for w in vformat.warnings:
+        print(f"  warning: {w}")
+    del vformat.warnings[:]
+    return out
+
+
 def load_json(path, what):
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -1479,10 +1924,12 @@ def load_json(path, what):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tour", help="tour JSON file: one image per scene, with the model and events files its "
-                                   "header names (none: VIRTUE's default view of --model/--events)")
-    ap.add_argument("--model", help="without a tour: model JSON file (none: no detector drawn)")
-    ap.add_argument("--events", help="without a tour: events JSON file (none: no event drawn)")
+    ap.add_argument("--tour", help="tour (*.vtour.json): one image per scene, with the world it includes (none: "
+                                   "VIRTUE's default view of --world, or --model/--events)")
+    ap.add_argument("--world", help="without a tour: a world (*.vworld.json), its static and animated objects "
+                                    "both drawn, as VIRTUE opens it")
+    ap.add_argument("--model", help="without a tour: the file whose static objects are drawn (none: none)")
+    ap.add_argument("--events", help="without a tour: the file whose animated objects are drawn (none: none)")
     ap.add_argument("-o", "--out", default="virtue_preview", help="output directory (default ./virtue_preview)")
     ap.add_argument("--format", default="png", help="png (default), jpg, tif, webp, bmp, pdf, svg, eps")
     ap.add_argument("--aspect", default="16:9", help="screen aspect ratio, W:H or a number (default 16:9)")
@@ -1497,6 +1944,9 @@ def main():
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
     ap.add_argument("--no-text", action="store_true", help="leave out the tour text box")
+    ap.add_argument("--no-hud", action="store_true",
+                    help="without a tour: leave out Lite's on-screen labels (title and event text, clock, color "
+                         "bar)")
     ap.add_argument("--ui", default="lite", choices=["lite", "mobile"],
                     help="tour overlay: lite (text box at the bottom left, default) or mobile (the tour menu with "
                          "its text panel, buttons and logo, as on a phone with the menu up)")
@@ -1508,12 +1958,16 @@ def main():
     W = int(a.width)
     H = max(1, int(round(W / parse_aspect(a.aspect))))
 
-    tour = load_json(a.tour, "tour") if a.tour else None
+    tour = load_file(a.tour, "tour") if a.tour else None
     model_path, events_path = a.model, a.events
+    if a.world:
+        if a.model or a.events:
+            ap.error("--world draws both sides of one world; leave out --model/--events")
+        model_path = events_path = a.world
     if tour is not None:
         # as in VIRTUE, a tour brings its own model and events (TourMaker.LoadTourCoroutine)
-        if a.model or a.events:
-            ap.error("--model/--events are only used without --tour; a tour uses the files its header names")
+        if a.model or a.events or a.world:
+            ap.error("--world/--model/--events are only used without --tour; a tour uses the files it includes")
         th = tour.get("header", {})
         model_path = events_path = None
         if th.get("model_file"):
@@ -1525,8 +1979,11 @@ def main():
             if not events_path:
                 print(f"warning: tour events {th['event_file']!r} not found; drawing no events")
 
-    parts = build_model(load_json(model_path, "model")) if model_path else []
-    events = load_json(events_path, "events") if events_path else None
+    model = load_file(model_path, "model") if model_path else None
+    model_header = (model or {}).get("header") or {}
+    parts = build_model(model) if model else []
+    del model
+    events = load_file(events_path, "events") if events_path else None
     ev_header = (events or {}).get("header", {})
     ev_list = (events or {}).get("events") or []
     os.makedirs(a.out, exist_ok=True)
@@ -1541,10 +1998,28 @@ def main():
         rot = look_rotation(np.array(DEFAULT_FOCUS) - DEFAULT_POSITION)
         cam = Camera(DEFAULT_POSITION, DEFAULT_FOCUS, rot, False, W, H)
         vis = list(range(len(parts)))
-        name = slug(os.path.splitext(os.path.basename(model_path or events_path or "view"))[0]) or "view"
+        base = os.path.basename(model_path or events_path or "view")
+        base = next((base[:-len(k)] for k in FILE_KINDS if base.lower().endswith(k)), os.path.splitext(base)[0])
+        name = slug(base) or "view"
         path = os.path.join(a.out, f"{name}.{ext}")
+        hud = None
+        if not a.no_hud:
+            ev = ev_list[a.event] if events is not None and 0 <= a.event < len(ev_list) else None
+            title = (ev_header.get("title") if ev is not None else None) or model_header.get("title") or ""
+            info = (ev or {}).get("info_text") or ""
+            clock = ""
+            pb = {**(ev_header.get("playback") or {}), **((ev or {}).get("playback") or {})}
+            if ev is not None and a.time is not None and pb.get("show_time", True) is not False:
+                clock = format_clock(a.time, (ev_header.get("units") or {}).get("time"))
+            bar = None
+            cb = str(ev_header.get("color_bar") or "").lower() if ev is not None else ""
+            es = (ev or {}).get("energy_scale")
+            if ("log" in cb or "lin" in cb) and isinstance(es, list) and len(es) == 2:
+                eu = str((ev_header.get("units") or {}).get("energy", "GeV"))
+                bar = ("log" in cb, format_energy(es[0], eu), format_energy(es[1], eu))
+            hud = (title or "", info, clock, bar)
         render(path, fmt, W, H, cam, parts, vis, set(vis) if a.wireframe else set(),
-               event_scene(a.event), a.labels, "", "", a.ssaa)
+               event_scene(a.event), a.labels, "", "", a.ssaa, hud=hud)
         print(f"wrote {path}")
         return
 
@@ -1594,6 +2069,7 @@ def main():
         vis = sorted(scene_parts(ms.get("components"), k))
         lines_on = scene_parts(ms.get("lines_active"), k)
         evi = (sc.get("event") or {}).get("index", -1)
+        evi = int(round(evi)) if isinstance(evi, (int, float)) and not isinstance(evi, bool) else -1
         if evi not in cache:
             cache = {evi: event_scene(evi)}
         text = sc.get("text") or {}

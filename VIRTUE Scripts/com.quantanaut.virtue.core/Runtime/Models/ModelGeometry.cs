@@ -707,7 +707,6 @@ namespace VirtueCore.Models
             var colors = new Color[4 * n];
             var glows = new Vector2[4 * n];   // x: g, 0 to 1, or -1 for a plain line; y: its place
             var beyond = new Vector4[4 * n];  // the neighbour's point past this end; w 1 if there is one
-            bool anyBeyond = false;
             var triangles = new int[6 * n];
             Bounds bounds = default;
             for (int i = 0; i < n; i++)
@@ -729,7 +728,6 @@ namespace VirtueCore.Models
                 for (int k = 0; k < 4; k++) { colors[v + k] = s.Color; glows[v + k] = g; }
                 if (s.HasPrev || s.HasNext)
                 {
-                    anyBeyond = true;
                     var pa = new Vector4(s.PrevA.x, s.PrevA.y, s.PrevA.z, s.HasPrev ? 1f : 0f);
                     var nb = new Vector4(s.NextB.x, s.NextB.y, s.NextB.z, s.HasNext ? 1f : 0f);
                     beyond[v] = pa; beyond[v + 1] = pa; beyond[v + 2] = nb; beyond[v + 3] = nb;
@@ -746,7 +744,10 @@ namespace VirtueCore.Models
             mesh.SetUVs(1, info);
             mesh.colors = colors;
             mesh.SetUVs(2, glows);
-            if (anyBeyond) mesh.SetUVs(3, beyond);
+            // (always set, w 0 where there is none: a mesh without this
+            // channel can read it as (0, 0, 0, 1), a neighbour at the origin,
+            // which mitred every piece towards it, ragged and twisted)
+            mesh.SetUVs(3, beyond);
             mesh.SetTriangles(triangles, 0);
             mesh.bounds = bounds;
             return mesh;

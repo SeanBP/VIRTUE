@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
 Convert ATLAS JiveXML events (the ATLAS Open Data masterclass datasets on opendata.cern.ch, e.g.
-https://opendata.cern.ch/record/363) into a VIRTUE event file for the ATLAS model (Models/CERN/ATLAS.json in
-the VIRTUE Lite builds). Needs only Python 3 and numpy.
+https://opendata.cern.ch/record/363) into a VIRTUE 4.0.0 world file. The file includes VIRTUE's ATLAS model
+(Particle Physics/CERN/LHC/ATLAS Model.vworld.json), so the events line up with the detector. Needs Python 3 and
+numpy, and vworld.py from this folder.
 
     python3 atlas_jive2virtue.py --scan "groupF/*.xml"          # list the Higgs/Z candidates in the files
-    python3 atlas_jive2virtue.py --out ATLAS_Higgs_Candidates.json --title "..." \
+    python3 atlas_jive2virtue.py --out "ATLAS Higgs Candidates.vworld.json" --title "..." \
         --event path/to/event.xml:"H->4mu candidate" [--event ...] [--pt-min 1.0] [--max-tracks N]
 
-What is drawn (lengths in mm in the output, VIRTUE event format 3.2.2):
+What is drawn (lengths in mm):
   * tracks    : inner-detector tracks from the primary vertex with pT > --pt-min (pileup dropped).
                 VIRTUE propagates them as helices in a 2 T field (B_field_direction -z reproduces the
                 measured ATLAS track polylines) out to the TRT boundary.
@@ -18,13 +19,15 @@ What is drawn (lengths in mm in the output, VIRTUE event format 3.2.2):
                 toroid field bends in R-z, which VIRTUE's single solenoidal field can't reproduce).
   * hits      : MDT / RPC / TGC hits within 40 cm of a highlighted muon.
   * clusters  : calorimeter transverse energy, merged per tower (LAr EM 0.05x0.05, Tile/HEC 0.1x0.1), as bars
-                pointing away from the IP with length proportional to ET; colour on a common log scale of ET.
+                pointing away from the IP with length proportional to ET; color on a common log scale of ET.
   * jets      : anti-kt R=0.4 LC-topo jets with pT > 25 GeV (|JVF| > 0.5 inside the tracker).
 """
-import argparse, glob, json, math, os
+import argparse, glob, math, os
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 import numpy as np
+
+import vworld
 
 # ----------------------------------------------------------------------------- JiveXML reader
 # (ATLAS event display format; lengths in cm, energies/momenta in GeV)
@@ -77,12 +80,13 @@ class Event:
         return out
 
 
-C_MM_NS = 299.792458
+C_MM_NS = vworld.C_MM_NS
 TRACKER = [1082.0, -2720.0, 2720.0]          # TRT outer radius, |z| of the TRT endcaps (mm)
-# VIRTUE's tracker_boundary is global, so it is set to the whole detector and each track's duration
-# stops it in the right place: inner-detector tracks at TRACKER, muon segments at their next point.
-BOUNDARY = [13000.0, -23500.0, 23500.0]      # encloses the muon spectrometer (outer BO / EO wheels)
+# Each track's end time stops it in the right place: inner-detector tracks at TRACKER, muon segments at their
+# next point.  B along -z in the file reproduces the curvature of the measured ATLAS tracks (VIRTUE mirrors x
+# when it shows a file); tracks are drawn in straight pieces SEGMENT_NS long.
 B_T, B_DIR, SEGMENT_NS = 2.0, [0.0, 0.0, -1.0], 0.1
+MODEL = ("/Particle Physics/CERN/LHC/ATLAS Model.vworld.json", "ATLAS")   # VIRTUE's ATLAS model, by include
 
 # ordinary (non-highlighted) tracks: VIRTUE's blue -> purple -> red scale on log momentum over a fixed range
 # for every event; highlighted channel particles use saturated hues that are not on that scale
@@ -121,7 +125,7 @@ def log_fraction(e, emin, emax):
 
 
 def energy_color(f, alpha=0.85):
-    """VIRTUE's colour bar: blue (low) -> purple -> red (high), f = fraction of the event's energy_scale."""
+    """VIRTUE's color bar: blue (low) -> purple -> red (high), f = fraction of the event's energy range."""
     f = min(max(float(f), 0.0), 1.0)
     return [round(f, 3), 0.0, round(1.0 - f, 3), alpha]
 
@@ -134,9 +138,8 @@ def straight_duration(L_mm):
 
 
 def id_duration(trk, tmax=40.0):
-    """duration that stops a track (starting at t = 0) at the inner-detector boundary, replicating VIRTUE's helix
-    (EventGeometry.CreateTrackObjects, display frame with x negated, metres, ns) so the track ends where
-    VIRTUE would have stopped it at an ID-sized tracker_boundary."""
+    """duration that stops a track (starting at t = 0) at the inner-detector boundary: the helix VIRTUE draws,
+    stepped in SEGMENT_NS pieces (display frame with x negated, metres, ns)."""
     qop = trk["qOverP"]
     th, ph = trk["angles"]
     v0 = np.array([-trk["position"][0], trk["position"][1], trk["position"][2]]) * 1e-3
@@ -276,7 +279,13 @@ def when_utc(ev):
 
 # ----------------------------------------------------------------------------- event building
 def build(ev, label, pt_min, max_tracks):
-    out = {"info_text": "", "energy_scale": [], "hits": [], "clusters": [], "tracks": [], "jets": [], "blocks": []}
+    out = {"tracks": [], "objects": []}        # tracks: the track parameters, kept to count and to time them
+    def add_track(trk, end=None):
+        """trk: time [start, end], qOverP (1/GeV), angles [theta, phi], position (mm), color."""
+        if end is not None:
+            trk["time"][1] = end
+        out["tracks"].append(trk)
+        out["objects"].append(vworld.track(trk["position"], *trk["angles"], trk["qOverP"], trk["time"], trk["color"], B_T))
     pv = primary_vertex(ev)
     cand = candidate(ev)
     kind, objs, desc = cand if cand else ("", [], "")
@@ -313,18 +322,16 @@ def build(ev, label, pt_min, max_tracks):
         p = abs(pt) * math.sqrt(1 + cot * cot)
         d0, z0 = T["d0"][i] * 10, T["z0"][i] * 10
         col = {"mu": COL_MU, "e": COL_E}.get(hl_track.get(i)) or momentum_color(p)
-        out["tracks"].append({"time": [0.0, 0.0], "qOverP": round(float(np.sign(pt) / p), 6),
-                              "angles": [round(math.atan2(1, cot), 5), round(float(ph), 5)],
-                              "position": [round(-d0 * math.sin(ph), 3), round(d0 * math.cos(ph), 3), round(z0, 2)],
-                              "color": col})
-        out["tracks"][-1]["time"][1] = id_duration(out["tracks"][-1])   # starts at 0: end = duration
+        trk = {"time": [0.0, 0.0], "qOverP": round(float(np.sign(pt) / p), 6),
+               "angles": [round(math.atan2(1, cot), 5), round(float(ph), 5)],
+               "position": [round(-d0 * math.sin(ph), 3), round(d0 * math.cos(ph), 3), round(z0, 2)], "color": col}
+        add_track(trk, id_duration(trk))                 # starts at 0: end = duration
     # photons: straight highlighted lines from the primary vertex to the tracker boundary
     for o in hl:
         if o["fl"] == "gamma":
-            out["tracks"].append({"time": [0.0, 0.0], "qOverP": 0.0,
-                                  "angles": [round(theta_of(o["eta"]), 5), round(o["phi"], 5)],
-                                  "position": [round(float(v), 2) for v in pv], "color": COL_GAMMA})
-            out["tracks"][-1]["time"][1] = id_duration(out["tracks"][-1])
+            trk = {"time": [0.0, 0.0], "qOverP": 0.0, "angles": [round(theta_of(o["eta"]), 5), round(o["phi"], 5)],
+                   "position": [round(float(v), 2) for v in pv], "color": COL_GAMMA}
+            add_track(trk, id_duration(trk))
 
     # ---- muons through the spectrometer -----------------------------------------------------
     mu_polys = []
@@ -373,10 +380,9 @@ def build(ev, label, pt_min, max_tracks):
             if L < 1.0:
                 continue
             t0 = round(s0 / C_MM_NS, 3)
-            out["tracks"].append({"time": [t0, round(t0 + straight_duration(L), 3)], "qOverP": 0.0,
-                                  "angles": [round(math.acos(max(-1.0, min(1.0, d[2] / L))), 5),
-                                             round(math.atan2(d[1], d[0]), 5)],
-                                  "position": [round(float(v), 1) for v in a], "color": COL_MU})
+            add_track({"time": [t0, round(t0 + straight_duration(L), 3)], "qOverP": 0.0,
+                       "angles": [round(math.acos(max(-1.0, min(1.0, d[2] / L))), 5), round(math.atan2(d[1], d[0]), 5)],
+                       "position": [round(float(v), 1) for v in a], "color": COL_MU})
             s0 += L
 
     # ---- muon-chamber hits near highlighted muons -------------------------------------------
@@ -388,9 +394,8 @@ def build(ev, label, pt_min, max_tracks):
         for x in X:
             dmin = min(np.min(np.linalg.norm(Pm - x, axis=1)) for Pm in mu_polys)
             if dmin < 400.0:
-                out["hits"].append({"position": [round(float(v), 1) for v in x],
-                                    "time": round(float(np.linalg.norm(x - pv)) / C_MM_NS, 3),
-                                    "size": 60.0, "color": COL_MU_HIT})
+                out["objects"].append(vworld.hit([round(float(v), 1) for v in x],
+                                                 round(float(np.linalg.norm(x - pv)) / C_MM_NS, 3), 60.0, COL_MU_HIT))
 
     # ---- calorimeters: towers -------------------------------------------------------------------
     towers = defaultdict(float)     # (det, ieta, iphi) -> E
@@ -406,7 +411,7 @@ def build(ev, label, pt_min, max_tracks):
     items = [(k, e) for k, e in towers.items() if e > spec[k[0]][2]]
     allE = [e for _, e in items] or [1.0]
     emin_, emax_ = max(min(allE), 0.1), max(allE)
-    out["energy_scale"] = [round(emin_, 3), round(emax_, 2)]
+    erange = [round(emin_, 3), round(emax_, 2)]
     for (det, ie, ip), e in items:
         deta, dph, _ = spec[det]
         eta, ph = (ie + 0.5) * deta, (ip + 0.5) * dph
@@ -423,12 +428,12 @@ def build(ev, label, pt_min, max_tracks):
             r = 2300.0; z = r / math.tan(th); w = 230.0
         pos = [r * math.cos(ph), r * math.sin(ph), z]
         L = float(min(2000.0, max(40.0, 50.0 * e)))
-        out["clusters"].append({"position": [round(v, 1) for v in pos], "granularity": w, "length": round(L, 1),
-                                "time": round(math.hypot(r, z) / C_MM_NS, 3),
-                                "color": energy_color(log_fraction(e, emin_, emax_))})
+        out["objects"].append(vworld.tower([round(v, 1) for v in pos], w, round(L, 1), round(math.hypot(r, z) / C_MM_NS, 3),
+                                           energy_color(log_fraction(e, emin_, emax_))))
 
     # ---- jets ---------------------------------------------------------------------------------
     J = ev.get("Jet", "AntiKt4LCTopoJets_AOD")
+    njets = 0
     if J is not None:
         for i in range(J.count):
             pt, eta = J["pt"][i], J["eta"][i]
@@ -436,12 +441,11 @@ def build(ev, label, pt_min, max_tracks):
                 continue
             if any(math.hypot(eta - o["eta"], dphi(J["phi"][i], o["phi"])) < 0.4 for o in hl if o["fl"] != "mu"):
                 continue
-            # VIRTUE's R is the cone's full opening angle: anti-kt R=0.4 in eta-phi
-            # is a half-angle of 0.4*sin(theta).
-            out["jets"].append({"length": round(min(4000.0, 1500.0 + 15.0 * pt), 1),
-                                "R": round(0.8 * math.sin(theta_of(eta)), 4),
-                                "angles": [round(theta_of(eta), 5), round(float(J["phi"][i]), 5)],
-                                "position": [round(float(v), 2) for v in pv], "time": 0.0, "color": COL_JET})
+            # the cone's full opening angle: anti-kt R=0.4 in eta-phi is a half-angle of 0.4*sin(theta)
+            njets += 1
+            out["objects"].append(vworld.cone([round(float(v), 2) for v in pv], round(theta_of(eta), 5), round(float(J["phi"][i]), 5),
+                                              round(min(4000.0, 1500.0 + 15.0 * pt), 1), round(0.8 * math.sin(theta_of(eta)), 4),
+                                              0.0, COL_JET))
 
     sym = {"4mu": "H -> ZZ* -> 4 muons", "2e2mu": "H -> ZZ* -> 2e 2mu", "4e": "H -> ZZ* -> 4e",
            "2gamma": "H -> gamma gamma", "Zmu": "Z -> mu mu", "Ze": "Z -> e e",
@@ -455,29 +459,20 @@ def build(ev, label, pt_min, max_tracks):
     if lep:
         parts.append(lep)
     parts.append(f"{len(out['tracks'])} tracks shown (pT > {pt_min:g} GeV, primary vertex)")
-    # VIRTUE shows info_text as an on-screen header, so keep it short: label and mass only
-    out["info_text"] = (label or sym) + (f", m = {mass(objs):.1f} GeV" if objs else "") + when_utc(ev)
-    stats = dict(kind=kind, tracks=len(out["tracks"]), hits=len(out["hits"]),
-                 clusters=len(out["clusters"]), jets=len(out["jets"]), hl=len(hl_track))
-    return out, stats
+    # VIRTUE shows the event text as an on-screen header, so keep it short: label and mass only
+    text = (label or sym) + (f", m = {mass(objs):.1f} GeV" if objs else "") + when_utc(ev)
+    kinds = [o.get("type", o.get("collection")) for o in out["objects"]]
+    stats = dict(kind=kind, tracks=len(out["tracks"]), hits=kinds.count("spheroid"),
+                 clusters=kinds.count("bar"), jets=njets, hl=len(hl_track))
+    return vworld.event(text, out["objects"], erange), stats
 
 
-def header(title):
-    return {
-        "version": "4.0.0", "title": title,
-        "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"},
-        "color_bar": "Log", "model_file": "CERN/ATLAS.json",
-        "particles": [  # the two proton beams, meeting at the origin at t = 0 (c: speed of light in mm/ns)
-            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
-             "path": {"x": "0", "y": "0", "z": "c*t"}},
-            {"time": [-1000.0, 0.0], "size": 300.0, "color": [1.0, 0.35, 0.2, 1.0],
-             "path": {"x": "0", "y": "0", "z": "-c*t"}}],
-        # 2 T solenoid; end times stop ID tracks at the TRT (outer radius 1082 mm, |z| 2720 mm).  B along -z in VIRTUE's
-        # display convention reproduces the curvature of the measured ATLAS tracks.
-        "defaults": {"tracks": {"B_field": B_T, "B_field_direction": B_DIR, "boundary": BOUNDARY,
-                                "segment": round(SEGMENT_NS * C_MM_NS, 4)}},
-        "playback": {"time_before": 20.0, "time_after": 90.0, "speed": 2.0},   # muons reach the outer wheels at ~80 ns
-    }
+def scene(title, events, source):
+    """The 4.0.0 file: the ATLAS model by include, the two beams, a 2 T solenoid (end times stop inner-detector
+    tracks at the TRT, outer radius 1082 mm, |z| 2720 mm)."""
+    return vworld.world(title, MODEL, events, b_dir=B_DIR, source=source,
+                        playback={"time_before": 20.0, "time_after": 90.0, "speed": 2.0},   # muons reach the outer wheels at ~80 ns
+                        segment=round(SEGMENT_NS * C_MM_NS, 4))
 
 
 def scan(pattern):
@@ -497,6 +492,8 @@ def main():
     ap.add_argument("--scan", metavar="GLOB", help="list the candidates in these JiveXML files and stop")
     ap.add_argument("--out")
     ap.add_argument("--title", default="ATLAS Open Data masterclass events")
+    ap.add_argument("--source", default="Real collisions: ATLAS Open Data masterclass (ZPath 2015), https://opendata.cern.ch/record/363",
+                    help="where the events come from (the file header's source)")
     ap.add_argument("--event", action="append", help="path[:label]")
     ap.add_argument("--pt-min", type=float, default=1.0)
     ap.add_argument("--max-tracks", type=int, default=None, help="cap on non-highlighted tracks per event")
@@ -506,16 +503,14 @@ def main():
         return
     if not a.out or not a.event:
         ap.error("--out and at least one --event are needed (or --scan)")
-    out = {"header": header(a.title), "events": []}
+    events = []
     for spec in a.event:
         path, _, label = spec.partition(":")
-        ev = Event(path)
-        e, st = build(ev, label, a.pt_min, a.max_tracks)
-        out["events"].append(e)
+        e, st = build(Event(path), label, a.pt_min, a.max_tracks)
+        events.append(e)
         print(f"{os.path.basename(path)}: {st}")
-    with open(a.out, "w") as f:
-        json.dump(out, f, separators=(",", ":"))
-    print(f"wrote {a.out}: {len(out['events'])} events, {os.path.getsize(a.out) / 1e6:.2f} MB")
+    vworld.write(scene(a.title, events, a.source), a.out)
+    print(f"wrote {a.out}: {len(events)} events, {os.path.getsize(a.out) / 1e6:.2f} MB")
 
 
 if __name__ == "__main__":
