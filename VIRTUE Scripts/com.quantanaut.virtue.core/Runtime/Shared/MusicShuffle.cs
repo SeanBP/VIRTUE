@@ -11,8 +11,8 @@ namespace VirtueCore.Shared
     // The order is a shuffle bag: every track plays once before any repeats,
     // and a fresh bag never starts with the track that just ended. The bag is
     // saved, so a new launch carries on with tracks not yet heard instead of
-    // starting over. Editions without a Resources/Music folder are left
-    // alone. (Lite has three tracks, to keep its download small.)
+    // starting over. Editions without a Resources/Music folder (Lite, the
+    // plain event display) are left alone.
     //
     // It also swaps the old music credit for the current one and centres the
     // "Volume" label over its slider, both at runtime so the scenes stay as

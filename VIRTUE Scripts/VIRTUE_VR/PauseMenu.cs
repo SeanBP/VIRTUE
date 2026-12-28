@@ -72,7 +72,7 @@ public class PauseMenu : MonoBehaviour
         var rowButton = mainMenu.transform.Find("Reset") as RectTransform;
         if (settingsPanel != null && rowButton != null)
         {
-            VirtueCore.Shared.CreditsView.AttachWorld(credits, settingsPanel, rowButton);
+            VirtueCore.Shared.CreditsView.AttachWorld(credits, settingsPanel, rowButton, "music");
             VirtueCore.Shared.CreditsView.AttachControlsWorld(controls, settingsPanel, rowButton, "vr");
         }
 

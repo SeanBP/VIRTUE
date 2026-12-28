@@ -864,7 +864,7 @@ namespace VirtueCore.SceneLoading
             {
                 nameTagObjects[i].SetActive(false);
             }
-            nameText.text = "Show Nametags";
+            nameText.text = "Show Name Tags";
             tagsActive = false;
             collidersOn = false;
             modelText.text = "Hide Model";
@@ -1314,7 +1314,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(false);
                 }
-                nameText.text = "Show Nametags";
+                nameText.text = "Show Name Tags";
             }
             else
             {
@@ -1322,7 +1322,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(true);
                 }
-                nameText.text = "Hide Nametags";
+                nameText.text = "Hide Name Tags";
             }
             tagsActive = !tagsActive;
         }

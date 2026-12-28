@@ -133,7 +133,7 @@ namespace VirtueCore.Events
         public bool top;
         public string include = "";
         // An object of an event the file references from an include
-        // ({"event": "ALIAS/Name"}): what the top file's "*" shows, and the
+        // ({"event": "ALIAS/tag"}): what the top file's "*" shows, and the
         // reference's own tags, which name it from the top file as well.
         public bool referenced;
         public string[] ref_tags;
@@ -270,6 +270,8 @@ namespace VirtueCore.Events
         public float[] angle_rad;
         public float[] vertex = new float[] { 0f, 0f, 0f };
         public float[] color_rgba = new float[] { 1f, 1f, 1f, 0.5f };
+        // Facets around its cone (the tube's "sides").
+        public int sides = 20;
     }
 
     [System.Serializable]

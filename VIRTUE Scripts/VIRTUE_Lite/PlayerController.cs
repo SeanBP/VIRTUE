@@ -670,10 +670,10 @@ public class PlayerController : MonoBehaviour
     }
 
     // ---- Gravity ----
-    // There's no gravity button: gravity is for the platformer's levels (a
-    // model with tokens; PlatformerSetup sets GravityWanted), on when one is
-    // loaded and off otherwise. A fixed view or circling turns it off; Reset
-    // Camera or the view button's return to perspective turns it back on.
+    // There's no gravity button: gravity is for a platformer's levels (a
+    // model with tokens), on when one is loaded and off otherwise. Lite has
+    // no platformer, so nothing sets GravityWanted and gravity stays off;
+    // the gravity code stays, as the scene's buttons are wired to it.
     public System.Func<bool> GravityWanted;
 
     public void MatchGravityToModel()
@@ -786,7 +786,7 @@ public class PlayerController : MonoBehaviour
         Respawned?.Invoke();
     }
 
-    // ---- For the platformer (PlatformerSetup) ----
+    // ---- The player's state (Orbit Mouse, Circle Mouse) ----
     // Walking with gravity: not flying, not in a fixed view, circling or a
     // tour's camera move.
     public bool GravityWalking => applyGravity && viewNum == 0 && controller != null && controller.enabled;

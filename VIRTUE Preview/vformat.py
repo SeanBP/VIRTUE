@@ -614,16 +614,14 @@ def _atan2(a, b):
 
 
 _UNARY = ["sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
-          "exp", "log", "ln", "log10", "sqrt", "abs", "sign", "floor", "ceil",
+          "exp", "log", "", "log10", "sqrt", "abs", "sign", "floor", "ceil",
           "acosh", "asinh", "atanh", "cbrt", "expm1", "log1p", "log2", "round", "trunc", "fround"]
+# (number 11 is unused: "" is no name)
 _UNARY_FN = [_sin, _cos, _tan, _asin, _acos, math.atan, _sinh, _cosh, math.tanh,
              _exp, _log, _log, _log10, _sqrt, math.fabs, _sign, _floor, _ceil,
              _acosh, math.asinh, _atanh, _cbrt, _expm1, _log1p, _log2, _jsround, _trunc, f32]
-_ALIASES = {"arcsin": "asin", "arccos": "acos", "arctan": "atan", "arctan2": "atan2",
-            "arcsinh": "asinh", "arccosh": "acosh", "arctanh": "atanh", "power": "pow", "absolute": "abs"}
 _MATH_CONSTANTS = {"E": math.e, "LN10": math.log(10), "LN2": math.log(2), "LOG10E": 1 / math.log(10),
-                   "LOG2E": 1 / math.log(2), "PI": math.pi, "SQRT1_2": math.sqrt(0.5), "SQRT2": math.sqrt(2),
-                   "pi": math.pi, "e": math.e}
+                   "LOG2E": 1 / math.log(2), "PI": math.pi, "SQRT1_2": math.sqrt(0.5), "SQRT2": math.sqrt(2)}
 _LANGUAGE = " (formulas can use JavaScript's Math functions and constants)"
 
 # Nodes (tuples): ("c", v)  ("t",)  ("n", name, pos)  ("neg", a)  ("bin", op, a, b)
@@ -689,9 +687,6 @@ class _Parser:
     def accept_power(self):
         self.skip_space()
         t, p = self.text, self.pos
-        if p < len(t) and t[p] == "^":
-            self.pos += 1
-            return True
         if p + 1 < len(t) and t[p] == "*" and t[p + 1] == "*":
             self.pos += 2
             return True
@@ -744,7 +739,6 @@ class _Parser:
             if not self.accept(")"):
                 raise self.error("missing ')' after the arguments of " + name)
         written = name
-        name = _ALIASES.get(name, name)
         if name in _UNARY:
             if len(args) != 1:
                 self.pos = name_start
@@ -1128,13 +1122,50 @@ def _entry_has(e, tag):
     untagged = "tags" not in e or b is None
     if untagged or tag is None:
         return False, untagged
+    # (upper and lower case alike, as tours' references)
     if isinstance(b, str):
-        return b.strip() == tag, untagged
+        return _same_ci(b.strip(), tag), untagged
     if isinstance(b, list):
         for x in b:
-            if isinstance(x, str) and x.strip() == tag:
+            if isinstance(x, str) and _same_ci(x.strip(), tag):
                 return True, untagged
     return False, untagged
+
+
+def _ci(s):
+    """A key for C#'s OrdinalIgnoreCase (per character upper case)."""
+    return "".join(c.upper() if len(c.upper()) == 1 else c for c in s) if not s.isascii() else s.upper()
+
+
+def _same_ci(a, b):
+    return a is not None and b is not None and _ci(a) == _ci(b)
+
+
+class _CiSet:
+    """A HashSet<string> with StringComparer.OrdinalIgnoreCase (insertion order kept)."""
+
+    def __init__(self, items=None):
+        self.d = {}
+        if items is not None:
+            self.update(items)
+
+    def add(self, s):
+        k = _ci(s)
+        if k not in self.d:
+            self.d[k] = s
+
+    def update(self, items):
+        for s in items:
+            self.add(s)
+
+    def __contains__(self, s):
+        return _ci(s) in self.d
+
+    def __iter__(self):
+        return iter(list(self.d.values()))
+
+    def __len__(self):
+        return len(self.d)
 
 
 def _field_keys(e):
@@ -1396,7 +1427,9 @@ class _Functions:
         self.done[text] = r
         return r
 
-    def _expand(self, text, depth):
+    def _expand(self, text, depth, skip=None):
+        # (skip: the argument names of the function whose body this is,
+        # which a function without arguments of the same name doesn't take)
         if depth > 16:
             raise FormatError("library.functions: calls nested too deep (does a function call itself?)")
         sb = []
@@ -1412,8 +1445,16 @@ class _Functions:
                 j = i
                 while j < n and text[j] == " ":
                     j += 1
-                if name in self.bodies and j < n and text[j] == "(":
-                    given, after = self._arguments(text, j)
+                call = j < n and text[j] == "("
+                # (a named value that changes: a function without arguments,
+                # used by its bare name)
+                bare = (not call and name in self.bodies and len(self.args[name]) == 0 and
+                        not (start > 0 and text[start - 1] == ".") and (skip is None or name not in skip))
+                if name in self.bodies and (call or bare):
+                    if call:
+                        given, after = self._arguments(text, j)
+                    else:
+                        given, after = [], i
                     want = self.args[name]
                     defs = self.defaults.get(name)
                     required = len(want)
@@ -1426,7 +1467,8 @@ class _Functions:
                                           " arguments, given " + str(len(given)))
                     values = {}
                     for k in range(len(want)):
-                        values[want[k]] = "(" + self._expand(given[k] if k < len(given) else defs[k], depth + 1) + ")"
+                        values[want[k]] = "(" + (self._expand(given[k], depth + 1, skip) if k < len(given)
+                                                 else self._expand(defs[k], depth + 1)) + ")"
                     if name in self.calling:
                         at = self.calling.index(name)
                         loop = self.calling[at:] + [name]
@@ -1434,7 +1476,7 @@ class _Functions:
                         raise FormatError(self.label + ": functions call each other in a loop (" + " -> ".join(loop) + "): a function can't call itself")
                     self.calling.append(name)
                     try:
-                        body = self._expand(self.bodies[name], depth + 1)
+                        body = self._expand(self.bodies[name], depth + 1, want)
                     finally:
                         if self.calling:
                             self.calling.pop()
@@ -1557,7 +1599,11 @@ class _S:
     lastEventTagObjects = None
 
 
-_NOT_FIELDS = ("collection", "position", "rotation", "params", "functions", "type", "tags", "info")
+# A collection object's name tag, kept apart from its fields (one tag for
+# the group, on its first member: _Resolver._walk).
+GROUP_TAG = "\u0001group_tag"
+
+_NOT_FIELDS = ("collection", "position", "rotation", "params", "functions", "type", "tags", "info", GROUP_TAG)
 _NOT_FIELDS_SET = set(_NOT_FIELDS)
 
 
@@ -1584,6 +1630,7 @@ class _Resolver:
         self.rad = cx.rad
         self.cx = cx
         self.chain = []
+        self.pendingTags = []
         self.lastEs = None
         self.lastType = None
         self.given = [None] * 4
@@ -1649,11 +1696,64 @@ class _Resolver:
         return self.cx.array(n["position"], 3, "position", where) if "position" in n else None
 
     def _rot(self, n, where):
-        return self.cx.array(n["rotation"], 3, "rotation", where) if "rotation" in n else None
+        return _neg_z(self.cx.array(n["rotation"], 3, "rotation", where)) if "rotation" in n else None
 
     def leaves(self, obj, top, where, take, missing=None):
         self.chain.clear()
+        self.pendingTags.clear()
         self._walk(obj, top, where, take, missing, 0)
+
+    # Collection objects' name tags (GROUP_TAG) not yet given to a member,
+    # with their place in the chain: each goes to the first member built
+    # inside it without a name tag of its own.
+    def _give_group_tag(self, leaf, where):
+        if not self.pendingTags or "name" in leaf.fields:
+            return
+        tag, at = self.pendingTags.pop(0)
+        leaf.fields["name"] = tag["text"]
+        p = tag.get("position")
+        if p is not None:
+            leaf.fields["name_position"] = self._group_tag_place(p, at, leaf, where)
+
+    # A group tag's position (in its collection object's frame) from the
+    # member it is given to, in that member's own frame.
+    def _group_tag_place(self, p, at, leaf, where):
+        w = where + ", name_tag.position"
+        cx = self.cx
+
+        def three(v, what):
+            if isinstance(v, dict):
+                raise FormatError(w + ": the collection's members need fixed " + what + "s for a positioned name tag (not keyframes)")
+            lst = _point(v, cx, leaf.parameters, w)
+            d = _numbers(lst, 3)
+            if d is None:
+                raise FormatError(w + ": must be [x, y, z]")
+            return d
+
+        pf = three(cx.array(p, 3, "position", w), "position")
+        f = self.rad * 180.0 / math.pi
+        R = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        qx = qy = qz = 0.0
+        curve = leaf.type is not None and leaf.type.strip().lower() == "curve"
+        chain = self.chain
+        for i in range(at + 1, len(chain)):
+            n = chain[i]
+            np_ = self._pos(n, w)
+            if np_ is not None and not (curve and i == len(chain) - 1):
+                v = three(np_, "position")
+                ux, uy, uz = -v[0], v[1], v[2]
+                qx += R[0] * ux + R[1] * uy + R[2] * uz
+                qy += R[3] * ux + R[4] * uy + R[5] * uz
+                qz += R[6] * ux + R[7] * uy + R[8] * uz
+            nr = self._rot(n, w)
+            if nr is not None:
+                e = three(nr, "rotation")
+                R = rot_mul(R, rot_matrix(e[0] * f, -e[1] * f, e[2] * f))
+        dx, dy, dz = -pf[0] - qx, pf[1] - qy, pf[2] - qz
+        ox = R[0] * dx + R[3] * dy + R[6] * dz
+        oy = R[1] * dx + R[4] * dy + R[7] * dz
+        oz = R[2] * dx + R[5] * dy + R[8] * dz
+        return [_tidy(-ox), _tidy(oy), _tidy(oz)]
 
     def _walk(self, node, top, where, take, missing, depth):
         self.chain.append(node)
@@ -1676,6 +1776,10 @@ class _Resolver:
                     missing(node)
                     return
                 raise FormatError(where + ": no collection named \"" + name + "\" in library.collections")
+            here = len(self.chain) - 1
+            gt = node.get(GROUP_TAG)
+            if isinstance(gt, dict):
+                self.pendingTags.append((gt, here))
             for k in range(len(members)):
                 m = members[k]
                 if not isinstance(m, dict):
@@ -1688,6 +1792,8 @@ class _Resolver:
                         raise
                     raise FormatError(where + " (collection \"" + name + "\"" + (", member " + str(k) if len(members) > 1 else "") + ")" +
                                       msg[len(where):]) from e
+            # (none of its members could take it: every one tagged)
+            self.pendingTags[:] = [x for x in self.pendingTags if x[1] != here]
         finally:
             self.chain.pop()
 
@@ -1723,6 +1829,16 @@ class _Resolver:
         if len(self.chain) == 1:
             for k in _NOT_FIELDS:
                 leaf.fields.pop(k, None)
+        self._give_group_tag(leaf, where)
+        # A label alone ("type": "name_tag"): a point with its name tag on it,
+        # no line (a spheroid too small to see, the tag at its middle); it
+        # faces the camera, so its rotation turns nothing of its own.
+        if leaf.type is not None and leaf.type.strip().lower() == "name_tag":
+            leaf.type = "spheroid"
+            leaf.fields["size"] = 1e-6
+            leaf.fields.pop("glow", None)
+            leaf.fields["name_position"] = [0.0, 0.0, 0.0]
+            leaf.rotation = None
         f = leaf.fields
         if "time" in f and _any_string(f["time"]):
             tv = f["time"]
@@ -1866,26 +1982,41 @@ class _Resolver:
         for n in chain:
             anyPos |= "position" in n
             anyRot |= "rotation" in n
+        # (a curve's position is its shape: its own rotation turns that,
+        # about the origin it is written from, before anything else)
+        rad = self.rad
+        curve = leaf.type is not None and leaf.type.strip().lower() == "curve"
+        defaultRot = None
+        if not anyRot:
+            for e in es:
+                if "rotation" in e:
+                    defaultRot = self._rot(e, where)
+                    break
         if not anyPos and not anyRot:
             for e in es:
                 if "position" in e:
                     leaf.position = self._pos(e, where)
                     break
-            for e in es:
-                if "rotation" in e:
-                    leaf.rotation = self._rot(e, where)
-                    break
+            leaf.rotation = defaultRot
+            if curve and leaf.position is not None and leaf.rotation is not None:
+                leaf.position = _turned_by(leaf.position, leaf.rotation, rad, where)
             return leaf
+        curveRot = None
+        if curve:
+            curveRot = self._rot(chain[-1], where)
+            if curveRot is None:
+                curveRot = defaultRot
         pos = rot = None
         shared = None
         step = None
-        rad = self.rad
         for i in range(len(chain) - 1, -1, -1):
             n = chain[i]
             np_ = self._pos(n, where)
             nr = self._rot(n, where)
             if i == len(chain) - 1:
                 pos, rot = np_, nr
+                if curveRot is not None and pos is not None:
+                    pos = _turned_by(pos, curveRot, rad, where)
                 continue
             if np_ is not None:
                 shared = None
@@ -1916,18 +2047,17 @@ class _Resolver:
                         rot = _from_unity(_qmul(turn, _to_unity(me, rad)), rad)
                 else:
                     rot = nr
-            pos = _turned(pos, turn, where)
+            pos = _turned(pos, turn, where, _numbers(nr, 3) if nr is not None else None, rad)
             pos = np_ if pos is None else (pos if np_ is None else _add(np_, pos, where))
         if not anyPos:
             for e in es:
                 if "position" in e:
                     pos = self._pos(e, where)
+                    if curveRot is not None:
+                        pos = _turned_by(pos, curveRot, rad, where)
                     break
         if not anyRot:
-            for e in es:
-                if "rotation" in e:
-                    rot = self._rot(e, where)
-                    break
+            rot = defaultRot
         leaf.position = pos
         if shared is not None and anyPos:
             leaf.sharedPosition = shared
@@ -1968,14 +2098,148 @@ def _tidy(x):
     return cs_round(x, 6)
 
 
-def _turned(pos, turn, where):
+def _turned(pos, turn, where, turnE=None, rad=0.0):
+    """A place turned: numbers by the turn; formulas (turnE: the turn as a
+    file rotation, in units of rad) as formula text (_turned_by)."""
     if turn is None or pos is None:
         return pos
     p = _numbers(pos, 3)
     if p is None:
-        raise FormatError(where + ": a member's position that changes can't be turned (its collection's object has a rotation)")
+        if turnE is None:
+            raise FormatError(where + ": a member's position that changes can't be turned (its collection's object has a rotation)")
+        return _turned_by(pos, [turnE[0], turnE[1], turnE[2]], rad, where)
     r = _qrot(turn, (f32(-p[0]), f32(p[1]), f32(p[2])))
     return [_tidy(-r[0]), _tidy(r[1]), _tidy(r[2])]
+
+
+def _turned_by(pos, rotation, rad, where):
+    """SceneFormat.TurnedBy: a place [x, y, z] (numbers, formulas, keys)
+    turned by a rotation [x, y, z] (numbers, formulas, keys) about the
+    origin, as Unity's Euler(x, -y, z) turns (-x, y, z): each axis a formula
+    of the three, numbers worked out. Keys go in as their formula text."""
+    if _has_keys(pos):
+        pos = _keys_as_text(pos)
+    if _has_keys(rotation):
+        rotation = _keys_as_text(rotation)
+    if not isinstance(pos, list) or len(pos) != 3:
+        raise FormatError(where + ": a position must be [x, y, z]")
+    if not isinstance(rotation, list) or len(rotation) != 3:
+        raise FormatError(where + ": rotation must be [x, y, z]")
+    rs = fmt_r(rad)
+
+    def A(v, minus):
+        if isinstance(v, float):
+            return (-v if minus else v) * rad
+        return "(" + ("-(" + _cs_concat(v) + ")" if minus else "(" + _cs_concat(v) + ")") + ")*" + rs
+
+    ax, ay, az = A(rotation[0], False), A(rotation[1], True), A(rotation[2], False)
+    cx, sx, cy, sy, cz, sz = _s_cos(ax), _s_sin(ax), _s_cos(ay), _s_sin(ay), _s_cos(az), _s_sin(az)
+    m = [[None] * 3 for _ in range(3)]
+    m[0][0] = _s_add(_s_mul(cy, cz), _s_mul(_s_mul(sy, sx), sz))
+    m[0][1] = _s_neg(_s_add(_s_neg(_s_mul(cy, sz)), _s_mul(_s_mul(sy, sx), cz)))
+    m[0][2] = _s_neg(_s_mul(sy, cx))
+    m[1][0] = _s_neg(_s_mul(cx, sz))
+    m[1][1] = _s_mul(cx, cz)
+    m[1][2] = _s_neg(sx)
+    m[2][0] = _s_neg(_s_add(_s_neg(_s_mul(sy, cz)), _s_mul(_s_mul(cy, sx), sz)))
+    m[2][1] = _s_add(_s_mul(sy, sz), _s_mul(_s_mul(cy, sx), cz))
+    m[2][2] = _s_mul(cy, cx)
+    o = []
+    for i in range(3):
+        s = 0.0
+        for j in range(3):
+            if isinstance(pos[j], dict):
+                raise FormatError(where + ": a position must be [x, y, z]")
+            s = _s_add(s, _s_mul(m[i][j], pos[j]))
+        o.append(s)
+    return o
+
+
+def _cs_concat(v):
+    """C#'s string + object for a value of parsed JSON."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, float):
+        return cs_str(v)
+    if v is None:
+        return ""
+    return cs_str(v)
+
+
+def _s_text(v):
+    return "(" + fmt_r(v) + ")" if isinstance(v, float) else "(" + _cs_concat(v) + ")"
+
+
+def _s_mul(a, b):
+    if isinstance(a, float) and isinstance(b, float):
+        return a * b
+    if (isinstance(a, float) and a == 0.0) or (isinstance(b, float) and b == 0.0):
+        return 0.0
+    if isinstance(a, float) and a == 1.0:
+        return b
+    if isinstance(b, float) and b == 1.0:
+        return a
+    return _s_text(a) + "*" + _s_text(b)
+
+
+def _s_add(a, b):
+    if isinstance(a, float) and isinstance(b, float):
+        return a + b
+    if isinstance(a, float) and a == 0.0:
+        return b
+    if isinstance(b, float) and b == 0.0:
+        return a
+    return _s_text(a) + "+" + _s_text(b)
+
+
+def _s_neg(a):
+    return -a if isinstance(a, float) else "-" + _s_text(a)
+
+
+def _s_cos(a):
+    return math.cos(a) if isinstance(a, float) else "cos(" + a + ")"
+
+
+def _s_sin(a):
+    return math.sin(a) if isinstance(a, float) else "sin(" + a + ")"
+
+
+def _neg_z(rot):
+    """SceneFormat.NegZ: the file's turn about z made the reader's (its sign
+    changed; a formula's by "-( )", taken off again where already there)."""
+    if isinstance(rot, list) and len(rot) == 3:
+        return [rot[0], rot[1], _neg(rot[2])]
+    if isinstance(rot, dict) and "keys" in rot and isinstance(rot["keys"], list):
+        o = dict(rot)
+        o["keys"] = [([r[0], r[1], r[2], _neg(r[3])] if isinstance(r, list) and len(r) == 4 else r) for r in rot["keys"]]
+        return o
+    return rot
+
+
+def _neg(v):
+    if isinstance(v, float):
+        return 0.0 if v == 0.0 else -v
+    if isinstance(v, str):
+        t = v.strip()
+        if t.startswith("-(") and t.endswith(")"):
+            depth = 0
+            close = -1
+            for i in range(1, len(t)):
+                if t[i] == "(":
+                    depth += 1
+                elif t[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        close = i
+                        break
+            if close == len(t) - 1:
+                return t[2:len(t) - 1]
+        return "-(" + v + ")"
+    if isinstance(v, dict) and "keys" in v and isinstance(v["keys"], list):
+        o = dict(v)
+        o["keys"] = [([r[0], _neg(r[1])] if isinstance(r, list) and len(r) == 2 else r) for r in v["keys"]]
+        return o
+    return v
 
 
 def _add(a, b, where):
@@ -2093,7 +2357,7 @@ class _Context:
         return parts
 
     def constants(self, ps, where):
-        k = {"C": self.c, "c": self.c}
+        k = {}
         if ps is not None:
             for key, v in ps.items():
                 if not isinstance(v, float):
@@ -2126,7 +2390,7 @@ class _Context:
         done = self.resolved.get(ps)
         if done is not None:
             return done
-        k = {"C": self.c, "c": self.c}
+        k = {}
         for key, v in ps.items():
             if isinstance(v, float):
                 k[key] = v
@@ -2376,6 +2640,366 @@ def _fix_file_numbers_once(root, header):
             event(e, ep, "event " + str(i))
 
 
+# ------------------------------------------------- the file as written
+#
+# SceneFormat.Upgrade: the file format as written turned into the form the
+# rest of the reader works with, once per parsed file:
+#  - "info" taken out of every object of the file;
+#  - the file-wide defaults entry (neither "type" nor "tags": its "units" and
+#    "scale") made the header's units and scale, with the default units (m,
+#    s, GeV, deg) for any left out;
+#  - each "functions" split into params and functions;
+#  - reserved names refused as function or argument names;
+#  - name tags (NameTags).
+# (Rotations about z: _Resolver._rot and the includes' turn.)
+
+_upgraded = _IdCache()
+_tour_time_units = _IdCache()
+
+_DEFAULT_UNITS = ("length", "m", "time", "s", "energy", "GeV", "angle", "deg")
+
+_RESERVED_NAMES = {
+    "t", "s", "time", "position", "focus", "smoothstep", "info", "Math",
+    "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1",
+    "floor", "fround", "hypot", "log", "log10", "log1p", "log2", "max", "min", "pow", "round", "sign", "sin", "sinh",
+    "sqrt", "tan", "tanh", "trunc",
+    "E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2",
+}
+
+
+def _upgrade(root):
+    if root is None or _upgraded.has(root):
+        return
+    tour = "scenes" in root
+    _strip_info(root)
+    if tour:
+        _upgrade_tour(root)
+    else:
+        _upgrade_world(root)
+    _upgraded.set(root, root)
+
+
+def _strip_info(v):
+    if isinstance(v, dict):
+        v.pop("info", None)
+        for x in v.values():
+            _strip_info(x)
+    elif isinstance(v, list):
+        for x in v:
+            _strip_info(x)
+
+
+def _upgrade_world(root):
+    header = root.get("header")
+    if not isinstance(header, dict):
+        return
+    for k in ("units", "scale"):
+        if k in header:
+            raise FormatError("header: \"" + k + "\" goes in library.defaults, in the entry with neither \"type\" nor \"tags\"")
+    lv = root.get("library")
+    lib = lv if isinstance(lv, dict) else None
+    file_wide = None
+    if lib is not None and isinstance(lib.get("defaults"), list):
+        defs = lib["defaults"]
+        i = 0
+        while i < len(defs):
+            e = defs[i]
+            if not isinstance(e, dict) or "type" in e or "tags" in e:
+                i += 1
+                continue
+            if file_wide is not None:
+                raise FormatError("library.defaults " + str(i) + ": two entries with neither \"type\" nor \"tags\"")
+            for k in e:
+                if k != "units" and k != "scale":
+                    raise FormatError("library.defaults " + str(i) + ": the entry with neither \"type\" nor \"tags\" gives only \"units\" and \"scale\" (not \"" + k + "\")")
+            file_wide = e
+            del defs[i]
+    units = {}
+    if file_wide is not None and "units" in file_wide:
+        ud = file_wide["units"]
+        if not isinstance(ud, dict):
+            raise FormatError("library.defaults: \"units\" must be an object, e.g. {\"length\": \"km\"}")
+        for k, v in ud.items():
+            units[k] = v
+    for i in range(0, len(_DEFAULT_UNITS), 2):
+        if _DEFAULT_UNITS[i] not in units:
+            units[_DEFAULT_UNITS[i]] = _DEFAULT_UNITS[i + 1]
+    # (after the title, where the reader's header has them)
+    given = list(header.items())
+    header.clear()
+    placed = [False]
+
+    def place():
+        header["units"] = units
+        if file_wide is not None and "scale" in file_wide:
+            header["scale"] = file_wide["scale"]
+        placed[0] = True
+
+    for k, v in given:
+        header[k] = v
+        if k == "title":
+            place()
+    if not placed[0]:
+        place()
+
+    # every "functions" of the file, and where it is
+    maps = []
+
+    def owner(d, where):
+        if "params" in d:
+            raise FormatError(where + ": \"params\" are written in \"functions\" (a function without arguments is a named value)")
+        if "functions" in d:
+            maps.append((d, where))
+
+    def objects(lst, where):
+        if not isinstance(lst, list):
+            return
+        for i in range(len(lst)):
+            if isinstance(lst[i], dict):
+                owner(lst[i], where + ", object " + str(i))
+
+    if lib is not None:
+        owner(lib, "library")
+        defs2 = lib.get("defaults")
+        if isinstance(defs2, list):
+            for i in range(len(defs2)):
+                e = defs2[i]
+                if isinstance(e, dict):
+                    owner(e, "library.defaults " + str(i))
+                    if "objects" in e:
+                        objects(e["objects"], "library.defaults " + str(i))
+        cols = lib.get("collections")
+        if isinstance(cols, dict):
+            for key, v in cols.items():
+                where = "library.collections \"" + key + "\""
+                if isinstance(v, dict):
+                    owner(v, where)
+                else:
+                    objects(v, where)
+    if "objects" in root:
+        objects(root["objects"], "objects")
+    events = root.get("events")
+    if isinstance(events, list):
+        for i in range(len(events)):
+            e = events[i]
+            if isinstance(e, dict):
+                owner(e, "event " + str(i))
+                if "objects" in e:
+                    objects(e["objects"], "event " + str(i))
+    _split_functions(maps)
+    _name_tags(root, lib)
+
+
+def _name_tags(root, lib):
+    """Name tags as the reader has them: an object's "name_tag" {"text",
+    "position"} its "name" and "name_position"; a defaults entry's (a
+    position only) its entries' "name_position"; a collection object's its
+    GROUP_TAG; an object of type "name_tag" ("text") a named label."""
+
+    def one(o, where, entry):
+        for k in ("name", "name_position"):
+            if k in o:
+                raise FormatError(where + ": objects have no \"" + k + "\": \"name_tag\": {\"text\": ..., \"position\": ...} shows text beside " +
+                                  "an object, and \"tags\" are how defaults and tours find it")
+        tv = o.get("type")
+        label = isinstance(tv, str) and tv.strip().lower() == "name_tag"
+        if label and not entry:
+            if "name_tag" in o:
+                raise FormatError(where + ": a \"name_tag\" object is a label itself (its \"text\"), without a \"name_tag\"")
+            if "collection" in o:
+                raise FormatError(where + ": a \"name_tag\" object can't be a collection's")
+            lt = o.get("text")
+            if not (isinstance(lt, str) and len(lt.strip()) > 0):
+                raise FormatError(where + ": a \"name_tag\" object needs \"text\"")
+            del o["text"]
+            o["name"] = lt.strip()
+            return
+        if "name_tag" not in o:
+            return
+        nt = o["name_tag"]
+        if not isinstance(nt, dict):
+            raise FormatError(where + ": \"name_tag\" must be {\"text\": ..., \"position\": [x, y, z]}")
+        for k in nt:
+            if k != "text" and k != "position":
+                raise FormatError(where + ": \"name_tag\" has \"text\" and \"position\" (not \"" + k + "\")")
+        del o["name_tag"]
+        text = nt.get("text")
+        pos = nt.get("position")
+        if entry:
+            if text is not None:
+                raise FormatError(where + ": a defaults entry's \"name_tag\" gives only a \"position\" (each object gives its own \"text\")")
+            if pos is not None:
+                o["name_position"] = pos
+            return
+        if not isinstance(text, str) or len(text.strip()) == 0:
+            raise FormatError(where + ": \"name_tag\" needs \"text\"")
+        if "collection" in o:
+            o[GROUP_TAG] = nt
+            nt["text"] = text.strip()
+            return
+        o["name"] = text.strip()
+        if pos is not None:
+            o["name_position"] = pos
+
+    def objects(lst, where):
+        if isinstance(lst, dict):
+            one(lst, where, False)
+            return
+        if not isinstance(lst, list):
+            return
+        for i in range(len(lst)):
+            if isinstance(lst[i], dict):
+                one(lst[i], where + ", object " + str(i), False)
+
+    if lib is not None:
+        defs = lib.get("defaults")
+        if isinstance(defs, list):
+            for i in range(len(defs)):
+                e = defs[i]
+                if isinstance(e, dict):
+                    events = isinstance(e.get("type"), str) and e["type"] == "events"
+                    if not events:
+                        one(e, "library.defaults " + str(i), True)
+                    if "objects" in e:
+                        objects(e["objects"], "library.defaults " + str(i))
+        cols = lib.get("collections")
+        if isinstance(cols, dict):
+            for key, v in cols.items():
+                objects(v, "library.collections \"" + key + "\"")
+    if "objects" in root:
+        objects(root["objects"], "objects")
+    evl = root.get("events")
+    if isinstance(evl, list):
+        for i in range(len(evl)):
+            e = evl[i]
+            if isinstance(e, dict) and "objects" in e:
+                objects(e["objects"], "event " + str(i))
+
+
+def _split_functions(maps):
+    """Each "functions" split into the reader's params (named values that
+    don't change) and functions (with arguments, or changing: a named value
+    of t or s, or of one that is, anywhere in the file)."""
+    if not maps:
+        return
+    named = {}
+    changing = set()
+    for owner, where in maps:
+        defs = owner["functions"]
+        if not isinstance(defs, dict):
+            raise FormatError(where + ": \"functions\" must be an object of names and formulas")
+        seen = set()
+        for key, v in defs.items():
+            sig = key.strip()
+            op = sig.find("(")
+            name = (sig[:op] if op >= 0 else sig).strip()
+            if name in seen:
+                raise FormatError(where + ": two functions named \"" + name + "\"")
+            seen.add(name)
+            if name in _RESERVED_NAMES:
+                raise FormatError(where + ": \"" + name + "\" is a reserved name and can't name a function")
+            if op >= 0:
+                if not sig.endswith(")"):
+                    raise FormatError(where + ": \"" + key + "\" must be name(args)")
+                for a in sig[op + 1:len(sig) - 1].split(","):
+                    an = a.split("=")[0].strip()
+                    if len(an) > 0 and an in _RESERVED_NAMES:
+                        raise FormatError(where + ": \"" + key + "\": \"" + an + "\" is a reserved name and can't name an argument")
+                continue
+            if isinstance(v, str):
+                named.setdefault(name, []).append(v)
+                if _uses(v, "t") or _uses(v, "s") or "time[" in v:
+                    changing.add(name)
+            elif not isinstance(v, float):
+                raise FormatError(where + ": \"" + name + "\" must be a number or a formula")
+    more = True
+    while more:
+        more = False
+        for name, texts in named.items():
+            if name in changing:
+                continue
+            for text in texts:
+                for c in list(changing):
+                    if _uses(text, c):
+                        changing.add(name)
+                        more = True
+                        break
+                if name in changing:
+                    break
+            if more:
+                break
+    for owner, where in maps:
+        defs = owner["functions"]
+        fns = ps = None
+        for key, v in defs.items():
+            sig = key.strip()
+            if "(" in sig:
+                if fns is None:
+                    fns = {}
+                fns[key] = v
+            elif sig in changing:
+                if fns is None:
+                    fns = {}
+                fns[sig + "()"] = fmt_r(v) if isinstance(v, float) else v
+            else:
+                if ps is None:
+                    ps = {}
+                ps[sig] = v
+        if fns is not None:
+            owner["functions"] = fns
+        else:
+            del owner["functions"]
+        if ps is not None:
+            owner["params"] = ps
+
+
+def _upgrade_tour(root):
+    """A tour's units ("length", "time": the defaults entry without tags)
+    made the header's length unit and its time unit; its "functions" split
+    as a world's."""
+    header = root.get("header")
+    if not isinstance(header, dict):
+        return
+    if "units" in header:
+        raise FormatError("header: \"units\" goes in library.defaults, in the entry without \"tags\"")
+    lib = root.get("library")
+    if not isinstance(lib, dict):
+        return
+    defs = lib.get("defaults")
+    if isinstance(defs, list):
+        had = False
+        i = 0
+        while i < len(defs):
+            e = defs[i]
+            if not isinstance(e, dict) or "tags" in e or "units" not in e:
+                i += 1
+                continue
+            if had:
+                raise FormatError("library.defaults " + str(i) + ": the tour's units are given twice")
+            had = True
+            ud = e["units"]
+            if not isinstance(ud, dict):
+                raise FormatError("library.defaults " + str(i) + ": \"units\" must be an object, e.g. {\"length\": \"m\"}")
+            for k, v in ud.items():
+                if not isinstance(v, str):
+                    raise FormatError("library.defaults " + str(i) + ": units." + k + " must be a name, e.g. \"m\"")
+                if k == "length":
+                    header["units"] = {"length": v}
+                elif k == "time":
+                    _tour_time_units.set(root, v)
+                else:
+                    raise FormatError("library.defaults " + str(i) + ": a tour's \"units\" has only \"length\" and \"time\"")
+            del e["units"]
+            if len(e) == 0:
+                del defs[i]
+            else:
+                i += 1
+    if "params" in lib:
+        raise FormatError("library: \"params\" are written in \"functions\" (a function without arguments is a named value)")
+    if "functions" in lib:
+        _split_functions([(lib, "library")])
+
+
 # ---------------------------------------------------------- known fields
 
 _ROOT_FIELDS = {"header", "library", "objects", "events"}
@@ -2385,8 +3009,8 @@ _LIBRARY_FIELDS = {"params", "functions", "collections", "defaults"}
 _EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "loop", "speed",
                  "time_before", "time_after", "show_time", "color_bar", "event", "info"}
 _OBJECT_FIELDS = {"type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-                  "draw_order", "field", "vertices", "profile", "arc", "sides", "segment", "thickness", "interp", "text", "file", "info",
-                  "name_position"}
+                  "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info",
+                  "name_position", GROUP_TAG}   # (GROUP_TAG: the file's "name_tag", as _name_tags reads it)
 
 
 def _check_fields(root):
@@ -2449,8 +3073,15 @@ def _check(d, known, where):
 
 # ---------------------------------------------------------------- models
 
-def _reset():
-    """Per public call: the C# process-wide state, as a fresh harness run has it."""
+def _reset(keep=None):
+    """Per public call: the C# process-wide state, as a fresh harness run has it.
+    (keep: the root being read, whose upgrade -- once per parsed root, as the
+    C#'s -- is kept, so the same root can be given to more than one call.)"""
+    for cache in (_upgraded, _tour_time_units):
+        kept = cache.d.get(id(keep)) if keep is not None else None
+        cache.clear()
+        if kept is not None:
+            cache.d[id(keep)] = kept
     _numbers_fixed.clear()
     _S.paths = _S.changing = _S.timedText = None
     _S.lastEventTags = _S.lastEventTagObjects = None
@@ -2460,13 +3091,14 @@ def _reset():
 def to_old_model(root, path=None, read_include_fn=None):
     """SceneFormat.ToOldModel(root, path, read): the model side as the old layout.
     read_include_fn(from_path, file) -> (text, full_path); None: includes can't be read."""
-    _reset()
+    _reset(root)
     if path is not None:
         path = os.path.abspath(path)
     return _to_old_model(root, path, read_include_fn, [], 0.0)
 
 
 def _to_old_model(root, path, read, chain_of_files, top_scale):
+    _upgrade(root)
     header = _as_dict(root.get("header"))
     if header is None:
         raise FormatError("the file has no \"header\"")
@@ -2543,6 +3175,7 @@ def _to_old_model(root, path, read, chain_of_files, top_scale):
         turn_e = _numbers(inc["rotation"], 3) if "rotation" in inc else [0.0, 0.0, 0.0]
         if off is None or turn_e is None:
             raise FormatError(where + ": \"position\" and \"rotation\" must be three numbers")
+        turn_e[2] = 0.0 if turn_e[2] == 0.0 else -turn_e[2]   # (the file's turn about z, counterclockwise: see _neg_z)
         turn = _to_unity(turn_e, rad)
         esc = escape_ref(alias)
         for c in inc_old["components"]:
@@ -2595,7 +3228,8 @@ def _place_included(c, off, turn, s, inc_rad, rad, where):
     if "name_position" in c:
         c["name_position"] = _moved(c["name_position"], [0.0, 0.0, 0.0], turn, s, where)
     if type_ == "line":
-        for k in ("start", "end"):
+        # (a bent curve's piece: its neighbors' points too, for its joins)
+        for k in ("start", "end", "prev", "next"):
             if k in c:
                 c[k] = _moved(c[k], off, turn, s, where)
         for k in ("thickness", "width"):
@@ -2625,6 +3259,10 @@ def _place_included(c, off, turn, s, inc_rad, rad, where):
         if isinstance(radii, dict):
             for k in list(radii.keys()):
                 radii[k] = _scaled(radii[k], s)
+    elif type_ == "revolved":
+        # (z, r pairs: both lengths; the arc is an angle)
+        if "profile_zr" in c:
+            c["profile_zr"] = _scaled(c["profile_zr"], s)
 
 
 def _moved(point, off, turn, s, where):
@@ -2683,13 +3321,12 @@ _TOUR_HEADER_FIELDS = {"version", "title", "units", "include", "hidden", "camera
 TRANSITION_PATH_KEY = "transition_path"
 EVENT_SHOW = "objects_show"
 EVENT_OUTLINE = "objects_outline"
-NAME_MARK = "\u0002"
-EVENT_TOKEN = "\u0002event"
 REF_LABEL = "\u0001"
 
 
 def to_old_tour_scanned(root, files, names, model_alias, event_labels):
     """SceneFormat.ToOldTour(root, files, names, modelAlias, eventLabels)."""
+    _upgrade(root)
     header = _as_dict(root.get("header"))
     if header is None:
         raise FormatError("the tour has no \"header\"")
@@ -2717,6 +3354,14 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
     stops = root.get("scenes")
     if isinstance(stops, list):
         lib_state = {}
+        # (the tour's time unit, for its transitions: s when it gives none)
+        seconds_per_unit = 1.0
+        if _tour_time_units.has(root):
+            tour_time = _tour_time_units.get(root)
+            ok, ns_per = time_unit_to_ns(tour_time)
+            if not ok or not (ns_per > 0):
+                raise FormatError("library.defaults: unknown time unit \"" + tour_time + "\"")
+            seconds_per_unit = ns_per * 1e-9
 
         def use_library():
             if lib_state:
@@ -2736,6 +3381,11 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
                                   "whose camera has a \"time\" or formulas of t or keys")
             if "wait" in s and not isinstance(s["wait"], bool):
                 raise FormatError("scene " + str(i) + ": \"wait\" must be true or false")
+            if "autoplay_seconds" in s and not isinstance(s["autoplay_seconds"], float):
+                if not isinstance(s["autoplay_seconds"], str):
+                    raise FormatError("scene " + str(i) + ": \"autoplay_seconds\" must be a number or a formula without t")
+                use_library()
+                s["autoplay_seconds"] = _fixed(s["autoplay_seconds"], lib_state["cx"], lib_state["ps"], "autoplay_seconds", "scene " + str(i))
             path = None
             cd = s.get("camera")
             if isinstance(cd, dict):
@@ -2748,7 +3398,7 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
                 if formulas:
                     use_library()
                 if formulas and _is_transition_camera(cd, lib_state["cx"]):
-                    path = _transition_path(cd, lib_state["cx"], lib_state["ps"], "scene " + str(i))
+                    path = _transition_path(cd, lib_state["cx"], lib_state["ps"], "scene " + str(i), seconds_per_unit)
                 else:
                     for k in ("position", "focus"):
                         vl = cd.get(k)
@@ -2759,6 +3409,9 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
             if path is None:
                 stop_count += 1
             d, key = _stop_defaults(defs, s, "scene " + str(i))
+            if d is not None and isinstance(d.get("autoplay_seconds"), str):
+                use_library()
+                d["autoplay_seconds"] = _fixed(d["autoplay_seconds"], lib_state["cx"], lib_state["ps"], "autoplay_seconds", "library.defaults")
             def_objects = _as_dict(d.get("objects")) if d is not None and "objects" in d else None
             o = _old_scene(s, names, model_alias, tour_alias, "scene " + str(i),
                            def_objects if def_objects is not None else _NO_DEFAULTS, event_labels, event_alias)
@@ -2820,16 +3473,23 @@ def _is_transition_camera(cd, cx):
     return False
 
 
-def _transition_path(cd, cx, ps, where):
+def _transition_path(cd, cx, ps, where, seconds_per_unit):
+    """A transition's camera as TourPath reads it: "start" and "end" its
+    time (camera "time" [start, end], else 0 to the last key's time), in the
+    tour's time unit; "seconds_per_unit" that unit."""
     for k in cd:
         if k not in ("position", "focus", "time", "projection"):
             raise FormatError(where + ": unknown camera setting \"" + k + "\"")
     path = {}
-    end = math.nan
+    start, end = 0.0, math.nan
     if "time" in cd:
-        tt = _numbers(cd["time"], 2)
-        if tt is None or tt[0] != 0.0 or not (tt[1] > 0.0):
-            raise FormatError(where + ": camera \"time\" must be [0, T] with T > 0 (seconds)")
+        tv = cd["time"]
+        if isinstance(tv, list) and _any_string(tv):
+            tv = [(_fixed(x, cx, ps, "camera time", where) if isinstance(x, str) else x) for x in tv]
+        tt = _numbers(tv, 2)
+        if tt is None or not (tt[1] > tt[0]):
+            raise FormatError(where + ": camera \"time\" must be [start, end] with end after start")
+        start = tt[0]
         end = tt[1]
     for k in ("position", "focus"):
         if k not in cd:
@@ -2862,10 +3522,12 @@ def _transition_path(cd, cx, ps, where):
                 raise FormatError(field + ": each value must be a number or a formula")
         path[k] = out
     if end != end:
-        raise FormatError(where + ": a transition needs an end: camera \"time\" [0, T] or keys whose last time is T")
-    if not (end > 0.0):
-        raise FormatError(where + ": a transition's end (camera \"time\" or last key) must be after 0")
+        raise FormatError(where + ": a transition needs an end: camera \"time\" [start, end] or keys whose last time is the end")
+    if not (end > start):
+        raise FormatError(where + ": a transition's end (camera \"time\" or last key) must be after its start")
+    path["start"] = start
     path["end"] = end
+    path["seconds_per_unit"] = seconds_per_unit
     k2 = {}
     if ps is not None:
         for key, v in ps.items():
@@ -2917,8 +3579,9 @@ def _tour_defaults(root):
                     raise FormatError(where + ": \"wait\" must be true or false")
                 sd.fields[key] = v
             elif key == "autoplay_seconds":
-                if not isinstance(v, float):
-                    raise FormatError(where + ": \"autoplay_seconds\" must be a number")
+                # (a formula: worked out with the tour's functions, to_old_tour_scanned)
+                if not isinstance(v, float) and not isinstance(v, str):
+                    raise FormatError(where + ": \"autoplay_seconds\" must be a number or a formula without t")
                 sd.fields[key] = v
             else:
                 raise FormatError(where + ": unknown field \"" + key + "\"")
@@ -2945,7 +3608,7 @@ def _stop_defaults(defs, stop, where):
             for k in range(len(own)):
                 if tag >= 0:
                     break
-                if own[k] in e.tags:
+                if any(_same_ci(x, own[k]) for x in e.tags):
                     tag = k
             if tag < 0:
                 continue
@@ -3113,9 +3776,6 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
             raise FormatError(where + ": event settings, but objects.show / objects.outline select no event's objects")
         o.pop("event", None)
         return o
-    for refs in (show_refs, outline_refs):
-        if refs is not None and any(isinstance(x, str) and _by_name(event_labels[picked[0]], x) for x in refs):
-            refs.append(EVENT_TOKEN)
     oe = {}
     if settings is not None:
         for k, v in settings.items():
@@ -3131,7 +3791,7 @@ def _selects(labels, refs):
     if len(labels) == 0 or refs is None:
         return False
     for x in refs:
-        if isinstance(x, str) and x != "*" and (_selects_one(labels, x, False) or _by_name(labels, x)):
+        if isinstance(x, str) and x != "*" and _selects_one(labels, x):
             return True
     return False
 
@@ -3140,35 +3800,25 @@ def _has_wildcard(refs):
     return refs is not None and any(isinstance(x, str) and x == "*" for x in refs)
 
 
-def _by_name(labels, r):
-    return _selects_one(labels, r, True)
-
-
-def _selects_one(labels, r, by_name):
+def _selects_one(labels, r):
+    """One reference against an event's labels (tags only: names are for
+    display; upper and lower case alike, as the labels' set compares)."""
     segs = split_ref(r)
-    mark = NAME_MARK if by_name else ""
     if len(segs) == 1:
         if segs[0] == "*":
-            if by_name:
-                return False
-            for l in labels:
-                if len(l) == 0 or l[0] != NAME_MARK:
-                    return True
-            return False
-        return (mark + segs[0]) in labels
+            return len(labels) > 0
+        return segs[0] in labels
     sb = REF_LABEL
     for i in range(len(segs) - 1):
         sb += escape_ref(segs[i]) + "/"
     last = segs[-1]
     if last == "*":
-        if by_name:
-            return False
-        p = sb
+        p = _ci(sb)
         for l in labels:
-            if l.startswith(p) and not (len(l) > len(p) and l[len(p)] == NAME_MARK):
+            if _ci(l).startswith(p):
                 return True
         return False
-    return (sb + mark + escape_ref(last)) in labels
+    return (sb + escape_ref(last)) in labels
 
 
 def _old_refs(v, alias, tour_alias, where, with_event, own_model=False):
@@ -3196,7 +3846,9 @@ def _old_refs(v, alias, tour_alias, where, with_event, own_model=False):
                 continue
         elif alias is not None and len(segs) > 1 and segs[0] == alias:
             segs.pop(0)
-        elif alias is not None and not (own_model and len(segs) == 1):
+        # (a file that is its own model: a bare label is its own, and
+        # "inc/label" one of its includes', resolved by the model side)
+        elif alias is not None and not own_model:
             if with_event and len(segs) == 1:
                 continue
             warnings.append(where + ": \"" + r.strip() + "\" names nothing the tour shows (its objects go by \"" +
@@ -3288,9 +3940,6 @@ def _labels_of(v, labels, cols):
         for k, x in v.items():
             if k == "tags":
                 _add_tags(x, labels)
-            elif k == "name":
-                if isinstance(x, str) and len(x.strip()) > 0:
-                    labels.add(x.strip())
             elif k == "collection":
                 if isinstance(x, str):
                     cols.add(x.strip())
@@ -3301,8 +3950,10 @@ def _labels_of(v, labels, cols):
             _labels_of(x, labels, cols)
 
 
-def scan_event_labels(root):
-    """ScanEventLabels: each event's labels (a set)."""
+def scan_event_labels(root, own=None):
+    """ScanEventLabels: each event's labels (a set, upper and lower case
+    alike): its "tags" and every tag of its objects, never names (which are
+    for display). own: each event's own "tags" alone, appended."""
     if not isinstance(root, dict):
         raise FormatError("not a world file (no JSON object)")
     library = _as_dict(root.get("library"))
@@ -3310,20 +3961,21 @@ def scan_event_labels(root):
     evs = root.get("events")
     if isinstance(evs, list):
         for e in evs:
-            labels, cols, anyo = set(), set(), False
+            labels, cols, anyo = _CiSet(), set(), False
+            own_set = _CiSet()
             if isinstance(e, dict):
                 for k, v in e.items():
                     if k == "tags":
                         _add_tags(v, labels)
-                    elif k == "name":
-                        if isinstance(v, str) and len(v) > 0:
-                            labels.add(NAME_MARK + v)
+                        _add_tags(v, own_set)
                     elif k == "objects" and isinstance(v, list):
                         anyo = len(v) > 0
                         _labels_of(v, labels, cols)
             per_event.append((labels, cols, anyo))
+            if own is not None:
+                own.append(own_set)
     collections = _as_dict(library.get("collections")) if library is not None else None
-    common, common_cols, common_any = set(), set(), False
+    common, common_cols, common_any = _CiSet(), set(), False
     if library is not None and isinstance(library.get("defaults"), list):
         for d in library["defaults"]:
             if (isinstance(d, dict) and _as_str(d.get("type")) == "events" and isinstance(d.get("objects"), list)
@@ -3333,9 +3985,9 @@ def scan_event_labels(root):
     result = []
     for labels, cols, anyo in per_event:
         if not anyo and not common_any:
-            result.append(set())
+            result.append(_CiSet())
             continue
-        labels |= common
+        labels.update(common)
         cols |= common_cols
         done = set()
         todo = list(cols)
@@ -3379,25 +4031,35 @@ def _scan_event_refs(root):
     return refs, files
 
 
-def scan_events(root, path, read, depth=0):
+def scan_events(root, path, read, depth=0, own_out=None):
     """ScanEvents: (names, modelAlias, modelFile, labels), references
-    ({"event": "ALIAS/Name"}) read through the includes."""
+    ({"event": "ALIAS/tag"}) read through the includes. own_out: filled with
+    each event's own tags (a referenced event's with its reference's: what
+    an includer's references pick it by)."""
     names, model_alias, model_file = scan_event_names(root)
-    labels = scan_event_labels(root)
+    own = []
+    labels = scan_event_labels(root, own)
+
+    def result(n, l, o):
+        if own_out is not None:
+            own_out[:] = o
+        return n, model_alias, model_file, l
+
     if read is None or path is None:
-        return names, model_alias, model_file, labels
+        return result(names, labels, own)
     refs, files = _scan_event_refs(root)
     if not any(r[0] is not None for r in refs):
-        return names, model_alias, model_file, labels
+        return result(names, labels, own)
     if depth + 1 >= MAX_INCLUDE_DEPTH:
         raise FormatError("includes nested more than " + str(MAX_INCLUDE_DEPTH) + " deep")
-    out_names, out_labels = [], []
+    out_names, out_labels, out_own = [], [], []
     done = {}
     for i in range(len(refs)):
         target, tags = refs[i]
         if target is None:
             out_names.append(names[i] if i < len(names) else None)
-            out_labels.append(labels[i] if i < len(labels) else set())
+            out_labels.append(labels[i] if i < len(labels) else _CiSet())
+            out_own.append(own[i] if i < len(own) else _CiSet())
             continue
         segs = split_ref(target.strip())
         if len(segs) != 2 or segs[0] not in files:
@@ -3405,30 +4067,35 @@ def scan_events(root, path, read, depth=0):
         inc = done.get(segs[0])
         if inc is None:
             inc_text, full = read(path, files[segs[0]])
-            inc_names, _, _, inc_labels = scan_events(load_json(inc_text), full, read, depth + 1)
-            inc = (inc_names, inc_labels)
+            inc_own = []
+            inc_names, _, _, inc_labels = scan_events(load_json(inc_text), full, read, depth + 1, inc_own)
+            inc = (inc_names, inc_labels, inc_own)
             done[segs[0]] = inc
         esc = escape_ref(segs[0])
         for k in range(len(inc[0])):
-            if segs[1] != "*" and inc[0][k] != segs[1]:
+            if segs[1] != "*" and not (k < len(inc[2]) and segs[1] in inc[2][k]):
                 continue
-            st = set()
+            st = _CiSet()
             if k < len(inc[1]):
                 for l in inc[1][k]:
                     st.add(REF_LABEL + esc + "/" + l[1:] if len(l) > 0 and l[0] == REF_LABEL else REF_LABEL + esc + "/" + escape_ref(l))
             if tags is not None:
-                st |= set(tags)
+                st.update(tags)
+            mine = _CiSet()
+            if k < len(inc[2]):
+                mine.update(inc[2][k])
+            if tags is not None:
+                mine.update(tags)
             out_names.append(inc[0][k])
             out_labels.append(st)
-            if segs[1] != "*":
-                break
-    return out_names, model_alias, model_file, out_labels
+            out_own.append(mine)
+    return result(out_names, out_labels, out_own)
 
 
 def to_old_tour(root, path, read_include_fn=read_include):
     """TourFile.FromTour: a 4.0.0 tour (parsed) as the old tour layout,
     the file it includes scanned for its events (names, labels, alias)."""
-    _reset()
+    _reset(root)
     if path is None:
         raise FormatError("a 4.0.0 tour needs its own path to find what it includes")
     path = os.path.abspath(path)
@@ -3449,10 +4116,16 @@ def to_old_tour(root, path, read_include_fn=read_include):
     if "events" in keys:
         names, alias, model_file, labels = scan_events(inc_root, included, read_include_fn)
         files["event_file"] = included
-        if model_file is not None:
+        # An events file made of one include (its model) and events: that
+        # include is the model. Otherwise the file is its own model, its
+        # includes inside it.
+        hdr = _as_dict(inc_root.get("header"))
+        incs = hdr.get("include") if hdr is not None else None
+        own_model = "objects" in keys or (isinstance(incs, list) and len(incs) > 1)
+        if model_file is not None and not own_model:
             files["model_file"] = resolve_include(included, model_file) if read_include_fn is read_include else \
                 os.path.abspath(os.path.join(os.path.dirname(included), model_file.lstrip("/")))
-        elif "objects" in keys:
+        elif own_model:
             files["model_file"] = included
             alias = _as_str(first.get("as")) if "as" in first else None
         else:
@@ -3702,7 +4375,14 @@ def _model_leaf(leaf, cx, where):
         np_ = cx.array(c["name_position"], 3, "name_position", where)
         if not isinstance(np_, list) or len(np_) != 3:
             raise FormatError(where + ": \"name_position\" must be [x, y, z]")
-        c["name_position"] = _point(np_, cx, leaf.parameters, where + ", name_position")
+        npv = _point(np_, cx, leaf.parameters, where + ", name_position")
+        # (in the object's own frame: turned with it, as an animated
+        # object's tag is)
+        if isinstance(leaf.rotation, list):
+            re_ = _numbers(_point(leaf.rotation, cx, leaf.parameters, where), 3)
+            if re_ is not None and (re_[0] != 0 or re_[1] != 0 or re_[2] != 0):
+                npv = _turned(npv, _to_unity(re_, cx.rad), where)
+        c["name_position"] = npv
     if t != "curve":
         if leaf.position is not None:
             c["position"] = _point(leaf.position, cx, leaf.parameters, where)
@@ -3896,10 +4576,7 @@ def _toroid(leaf, c, cx, where):
         c["position"] = [at[0] + along[0], at[1] + along[1], at[2] + along[2]]
     li = p[2][0] - p[3][0]
     off = (p[2][0] + p[3][0]) / 2.0
-    sv = leaf.fields.get("sides")
-    sides = cs_int(sv) if isinstance(sv, float) else 0
-    if sides <= 1:
-        raise FormatError(where + ": a tube needs 2 or more sides")
+    sides = _sides(leaf, cx, where)
     c["type"] = "toroid"
     c["sides"] = float(sides)
     c["length"] = [li, lo]
@@ -3955,6 +4632,17 @@ def _tube_arc(leaf, cx, k, where):
     return None if abs(a[1] - a[0]) >= 2.0 * math.pi - 1e-9 else a
 
 
+def _sides(leaf, cx, where):
+    """A tube's "sides": a whole number of 2 or more, fixed at load."""
+    sv = leaf.fields.get("sides")
+    if sv is None:
+        raise FormatError(where + ": a tube needs \"sides\" (a whole number of 2 or more)")
+    n = sv if isinstance(sv, float) else _fixed(sv, cx, leaf.parameters, "sides", where)
+    if not (n >= 2) or n > 2147483647 or n != math.floor(n):
+        raise FormatError(where + ": a tube's \"sides\" must be a whole number of 2 or more")
+    return int(n)
+
+
 def _revolve(leaf, c, prof, arc, cx, k, where):
     p = _tube_profile(prof, cx, k, where)
     if len(prof) < 3:
@@ -3962,10 +4650,7 @@ def _revolve(leaf, c, prof, arc, cx, k, where):
     for i in range(1, len(p), 2):
         if not (p[i] >= 0):
             raise FormatError(where + ": a tube's profile can't have r below 0 (point " + str(i // 2 + 1) + ")")
-    sv = leaf.fields.get("sides")
-    sides = cs_int(sv) if isinstance(sv, float) else 0
-    if sides <= 1:
-        raise FormatError(where + ": a tube needs 2 or more sides")
+    sides = _sides(leaf, cx, where)
     c["type"] = "revolved"
     c["sides"] = float(sides)
     c["profile_zr"] = list(p)
@@ -4013,6 +4698,7 @@ def _angle_rad(header):
 # --------------------------------------------------------------- events
 
 EVENT_NAMES_KEY = "event_names"
+EVENT_TAGS_KEY = "event_tags"   # (each event's own tags, which references pick it by)
 MODEL_PARTS = "model_components"
 INCLUDE_PLACE = "include_place"
 INCLUDE_RAD = "include_rad"
@@ -4021,15 +4707,17 @@ _EVENT_KINDS = {"particles", "hits", "hexahedrons", "blocks", "clusters", "jets"
 
 def to_old_events(root, path=None, read_include_fn=None):
     """SceneFormat.ToOldEvents(root, path, read): the event side as the old layout."""
-    _reset()
+    _reset(root)
     if path is not None:
         path = os.path.abspath(path)
     old = _to_old_events(root, path, read_include_fn, [], 0.0)
     old.pop(EVENT_NAMES_KEY, None)
+    old.pop(EVENT_TAGS_KEY, None)
     return old
 
 
 def _to_old_events(root, path, read, chain_of_files, top_scale):
+    _upgrade(root)
     header = _as_dict(root.get("header"))
     if header is None:
         raise FormatError("the file has no \"header\"")
@@ -4055,6 +4743,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
     event_scale = None
     events_objects = None
     events_playback = None
+    events_loop = None   # (the events' "loop": each event's that gives none)
     if ev is not None:
         playback = {}
         for k, v in ev.items():
@@ -4066,6 +4755,10 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
                 event_units = v
             elif k == "scale":
                 event_scale = v
+            elif k == "loop":
+                if not isinstance(v, bool):
+                    raise FormatError("library.defaults (events): \"loop\" must be true or false")
+                events_loop = v
             elif k in ("time_before", "time_after", "speed", "show_time"):
                 playback[k] = v
             elif k == "color_bar":
@@ -4106,6 +4799,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
 
     events = []
     names = []
+    own_tags = []
     lst = root.get("events")
     if isinstance(lst, list):
         for i in range(len(lst)):
@@ -4113,9 +4807,10 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
             if not isinstance(e, dict):
                 continue
             if "event" in e:
-                _referenced(e, e["event"], "event " + str(i), header, refs, events, names)
+                _referenced(e, e["event"], "event " + str(i), header, refs, events, names, own_tags)
                 continue
             names.append(_as_str(e.get("name")))
+            own_tags.append(_tag_list(e["tags"], "event " + str(i)) if "tags" in e else [])
             before = cx.fn
             efd = e.get("functions")
             cx.fn = _Functions(efd, lib.functions, "event " + str(i) + ": \"functions\"") if isinstance(efd, dict) else lib.functions
@@ -4156,6 +4851,8 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
                 elif k == "objects":
                     if isinstance(v, list):
                         _kinds(v, eres, ecx, "event " + str(i), oe)
+            if events_loop is not None and "loop" not in oe:
+                oe["loop"] = events_loop
             if per_event_objects:
                 _kinds([dict(x) if isinstance(x, dict) else x for x in events_objects],
                        eres, ecx, "event " + str(i) + " (events' defaults)", oe)
@@ -4167,7 +4864,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
     if not any_events and len(events) == 0 and _has_event_kinds(old_header):
         events.append({})
     _S.paths = _S.changing = _S.timedText = None
-    return {"header": old_header, "events": events, TRANSLATED: True, EVENT_NAMES_KEY: names}
+    return {"header": old_header, "events": events, TRANSLATED: True, EVENT_NAMES_KEY: names, EVENT_TAGS_KEY: own_tags}
 
 
 class _IncEvents:
@@ -4182,9 +4879,17 @@ def _energy_unit(header):
     return ""
 
 
-def _referenced(e, target, where, header, refs, events, names):
+def _has_tag(tags, tag):
+    if tags is not None:
+        for x in tags:
+            if _same_ci(x, tag):
+                return True
+    return False
+
+
+def _referenced(e, target, where, header, refs, events, names, own_tags):
     if not isinstance(target, str) or len(target.strip()) == 0:
-        raise FormatError(where + ": \"event\" must name an included file's event, e.g. \"ALIAS/Name\" or \"ALIAS/*\"")
+        raise FormatError(where + ": \"event\" must pick an included file's events by tag, e.g. \"ALIAS/tag\" or \"ALIAS/*\"")
     for k in e:
         if k in ("event", "tags", "text", "speed", "time_before", "time_after", "loop", "show_time", "color_bar", "info"):
             continue
@@ -4199,7 +4904,7 @@ def _referenced(e, target, where, header, refs, events, names):
     t = target
     segs = split_ref(t.strip())
     if len(segs) != 2 or len(segs[0]) == 0 or len(segs[1]) == 0:
-        raise FormatError(where + ": \"" + t + "\": a reference is \"ALIAS/Name\" or \"ALIAS/*\" (an include's include's events " +
+        raise FormatError(where + ": \"" + t + "\": a reference is \"ALIAS/tag\" or \"ALIAS/*\" (an include's include's events " +
                           "are referenced through its own events list)")
     inc = refs.get(segs[0])
     if inc is None:
@@ -4209,13 +4914,11 @@ def _referenced(e, target, where, header, refs, events, names):
                           "); references to its events aren't read yet")
     picked = []
     for k in range(len(inc.events)):
-        if segs[1] == "*" or _as_str(inc.names[k]) == segs[1]:
+        if segs[1] == "*" or _has_tag(inc.tags[k] if k < len(inc.tags) and isinstance(inc.tags[k], list) else None, segs[1]):
             picked.append(k)
     if not picked:
-        raise FormatError(where + ": \"" + segs[0] + "\" has " + ("no events" if segs[1] == "*" else "no event named \"" + segs[1] + "\""))
-    if segs[1] != "*" and len(picked) > 1:
-        raise FormatError(where + ": \"" + segs[0] + "\" has " + str(len(picked)) + " events named \"" + segs[1] + "\"")
-    tags = _tag_list(e["tags"], where) if "tags" in e else None
+        raise FormatError(where + ": \"" + segs[0] + "\" has " + ("no events" if segs[1] == "*" else "no event tagged \"" + segs[1] + "\""))
+    tags =_tag_list(e["tags"], where) if "tags" in e else None
     ref_tags = list(tags) if tags is not None else []
     for k in picked:
         nk = _as_str(inc.names[k])
@@ -4288,6 +4991,14 @@ def _referenced(e, target, where, header, refs, events, names):
             oe.pop("playback", None)
         events.append(oe)
         names.append(inc.names[k])
+        # (its own tags in its file, and the reference's: what an includer
+        # of this file picks it by)
+        own = list(inc.tags[k]) if k < len(inc.tags) and isinstance(inc.tags[k], list) else []
+        if tags is not None:
+            for x in tags:
+                if not _has_tag(own, x):
+                    own.append(x)
+        own_tags.append(own)
 
 
 def _deep_copy(v):
@@ -4349,6 +5060,7 @@ def _included_event_kinds(header, path, read, chain_of_files, top_scale, refs):
         turn_e = _numbers(inc["rotation"], 3) if "rotation" in inc else [0.0, 0.0, 0.0]
         if off is None or turn_e is None:
             raise FormatError(where + ": \"position\" and \"rotation\" must be three numbers")
+        turn_e[2] = 0.0 if turn_e[2] == 0.0 else -turn_e[2]   # (the file's turn about z, counterclockwise: see _neg_z)
         per = _time_ns(own) / _time_ns(header)
         rot = rot_matrix(turn_e[0] * rad * 180.0 / math.pi, -turn_e[1] * rad * 180.0 / math.pi, turn_e[2] * rad * 180.0 / math.pi)
         placed = s != 1.0 or per != 1.0 or off[0] != 0 or off[1] != 0 or off[2] != 0 or not rot_is_identity(rot)
@@ -4359,6 +5071,8 @@ def _included_event_kinds(header, path, read, chain_of_files, top_scale, refs):
             r = _IncEvents()
             r.events = inc_events[0:min(len(inc_names), len(inc_events))]
             r.names = inc_names
+            tgl = inc_old.get(EVENT_TAGS_KEY)
+            r.tags = tgl if isinstance(tgl, list) else []
             r.esc = escape_ref(alias)
             r.s, r.per, r.rad, r.incRad, r.rot, r.off = s, per, rad, inc_rad, rot, off
             r.turn = _to_unity(turn_e, rad)
@@ -4667,10 +5381,15 @@ def _event_leaf(leaf, cx, where):
         np_ = cx.array(o["name_position"], 3, "name_position", where)
         if not (isinstance(np_, list) and len(np_) == 3) and not (isinstance(np_, dict) and "keys" in np_):
             raise FormatError(where + ": \"name_position\" must be [x, y, z] (numbers, formulas or keys) or keys")
+        # (in the object's own frame: a kind that keeps no rotation -- a
+        # round glow, a curve -- has it turned here; the others' turn with
+        # the object)
+        if leaf.rotation is not None and "rotation" not in o:
+            np_ = _turned_by(np_, leaf.rotation, cx.rad, where)
         o["name_position"] = _inline(np_, cx, ut)
     for k in _EVENT_DROP:
         if ((k == "thickness" and kind == "lines") or (k == "segment" and kind == "tracks") or
-                (k == "vertices" and kind == "hexahedrons") or (k == "sides" and "profile_zr" in o)):
+                (k == "vertices" and kind == "hexahedrons") or (k == "sides" and ("profile_zr" in o or kind == "jets"))):
             continue
         o.pop(k, None)
     if ut[0] or (ps is not None and "__t0" in ps):
@@ -4758,10 +5477,28 @@ def _keys_as_text(v):
 
 
 def _is_jet(leaf):
+    """Whether an event tube is read as a jet: a cone's profile
+    [[0, 0], [L, r], [L, 0]] (the same L twice) and no arc. Any other profile
+    is a tube (_event_tube)."""
     if leaf.fields.get("arc") is not None:
         return False
     prof = leaf.fields.get("profile")
-    return isinstance(prof, list) and len(prof) == 3 and isinstance(prof[1], list) and len(prof[1]) == 2
+    if not (isinstance(prof, list) and len(prof) == 3):
+        return False
+    p0, tip, p2 = prof
+    return (isinstance(p0, list) and len(p0) == 2 and _zero(p0[0]) and _zero(p0[1]) and
+            isinstance(tip, list) and len(tip) == 2 and
+            isinstance(p2, list) and len(p2) == 2 and _zero(p2[1]) and _same_number_or_text(p2[0], tip[0]))
+
+
+def _zero(v):
+    return isinstance(v, float) and v == 0.0
+
+
+def _same_number_or_text(a, b):
+    if isinstance(a, float):
+        return isinstance(b, float) and a == b
+    return isinstance(a, str) and isinstance(b, str) and a.strip() == b.strip()
 
 
 def _event_tube(leaf, o, cx, where, ut):
@@ -4803,9 +5540,7 @@ def _event_tube(leaf, o, cx, where, ut):
                 y = _evaluate(y, k, where)
             arc.append(y * cx.rad if isinstance(y, float) else y)
         o["arc"] = arc
-    sides = cs_int(_fixed(leaf.fields["sides"], cx, leaf.parameters, "sides", where)) if "sides" in leaf.fields else 0
-    if sides <= 1:
-        raise FormatError(where + ": a tube needs 2 or more sides")
+    sides = _sides(leaf, cx, where)
     o["sides"] = float(sides)
     if leaf.position is not None:
         o["position"] = _inline(leaf.position, cx, ut)
@@ -4846,6 +5581,8 @@ def _jet(leaf, o, cx, where, ut):
         dy = "(-sin(" + rx + "))"
         dz = "cos(" + rx + ")*cos(" + ry + ")"
         o["angles"] = ["acos(" + dz + ")/" + F(rad), "atan2(" + dy + "," + dx + ")/" + F(rad)]
+    sides = _sides(leaf, cx, where)
+    o["sides"] = float(sides)
     if leaf.position is not None:
         o["position"] = _inline(leaf.position, cx, ut)
 

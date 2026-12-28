@@ -26,12 +26,8 @@ namespace VirtueCore.Events
     //                NaN as given)
     //   constants    Math's: E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2
     // VIRTUE's own additions:
-    //   names        t (the time), C (the speed of light in the file's units),
-    //                and the object's own "params"
+    //   names        t (the time) and the object's own "params"
     //   smoothstep(a, b, x): 0 up to a, 1 from b, easing in and out between
-    // Also read, for files written before this or by habit from Python or
-    // other languages: ^ (power), pi, e, c, ln, and NumPy's arcsin arccos arctan
-    // arctan2 arcsinh arccosh arctanh power absolute.
     //
     // Compile throws FormatException naming the problem and where it is.
     public static class PathExpression
@@ -667,27 +663,19 @@ namespace VirtueCore.Events
         private sealed class MinMax : Node { public bool Min; public Node[] Args; }
         private sealed class Name : Node { public string N; public int Pos; public Node Sub; }   // (templates only; Sub: a bracketed part's)
 
-        // The one-argument functions, by number (Apply), and the other
-        // spellings read for some of them.
+        // The one-argument functions, by number (Apply). (Number 11 is
+        // unused: "" is no name.)
         private static readonly string[] Unary =
             { "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
-              "exp", "log", "ln", "log10", "sqrt", "abs", "sign", "floor", "ceil",
+              "exp", "log", "", "log10", "sqrt", "abs", "sign", "floor", "ceil",
               "acosh", "asinh", "atanh", "cbrt", "expm1", "log1p", "log2", "round", "trunc", "fround" };
 
-        private static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>
-        {
-            { "arcsin", "asin" }, { "arccos", "acos" }, { "arctan", "atan" }, { "arctan2", "atan2" },
-            { "arcsinh", "asinh" }, { "arccosh", "acosh" }, { "arctanh", "atanh" },
-            { "power", "pow" }, { "absolute", "abs" },
-        };
-
-        // Math's constants (and the older pi and e).
+        // Math's constants.
         private static readonly Dictionary<string, double> MathConstants = new Dictionary<string, double>
         {
             { "E", Math.E }, { "LN10", Math.Log(10) }, { "LN2", Math.Log(2) },
             { "LOG10E", 1 / Math.Log(10) }, { "LOG2E", 1 / Math.Log(2) }, { "PI", Math.PI },
             { "SQRT1_2", Math.Sqrt(0.5) }, { "SQRT2", Math.Sqrt(2) },
-            { "pi", Math.PI }, { "e", Math.E },
         };
 
         private const string Language = " (formulas can use JavaScript's Math functions and constants)";
@@ -1397,7 +1385,7 @@ namespace VirtueCore.Events
                 return ParsePower();
             }
 
-            // power := primary (('**' | '^') unary)?
+            // power := primary ('**' unary)?
             private Node ParsePower()
             {
                 Node b = ParsePrimary();
@@ -1409,7 +1397,6 @@ namespace VirtueCore.Events
             private bool AcceptPower()
             {
                 SkipSpace();
-                if (pos < text.Length && text[pos] == '^') { pos++; return true; }
                 if (pos + 1 < text.Length && text[pos] == '*' && text[pos + 1] == '*') { pos += 2; return true; }
                 return false;
             }
@@ -1485,7 +1472,6 @@ namespace VirtueCore.Events
                 }
 
                 string written = name;
-                if (Aliases.TryGetValue(name, out string same)) name = same;
                 int fn = Array.IndexOf(Unary, name);
                 if (fn >= 0)
                 {

@@ -289,11 +289,15 @@ namespace VirtueCore.Tours
                 VirtueCore.Shared.SceneFormat.ScanEvents(text, included, VirtueCore.Shared.SceneFiles.ReadInclude,
                                                          out names, out alias, out string modelFile, out labels);
                 files["event_file"] = included;
-                if (modelFile != null) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
-                else if (keys.Contains("objects"))
+                // An events file made of one include (its model) and events:
+                // that include is the model. Otherwise the file is its own
+                // model, its includes inside it.
+                bool ownModel = keys.Contains("objects") || VirtueCore.Shared.SceneFormat.HeaderIncludeCount(text) > 1;
+                if (modelFile != null && !ownModel) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
+                else if (ownModel)
                 {
-                    // Static objects in the scene file itself, and no model
-                    // included: the file is its own model, named by the
+                    // Static objects in the world file itself, or several
+                    // includes: the file is its own model, named by the
                     // tour's alias.
                     files["model_file"] = included;
                     alias = first.TryGetValue("as", out object av2) ? av2 as string : null;

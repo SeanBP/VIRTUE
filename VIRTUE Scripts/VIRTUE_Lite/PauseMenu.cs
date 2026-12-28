@@ -49,59 +49,18 @@ public class PauseMenu : MonoBehaviour
 
     private string pdfFileName = "VIRTUE_User_Guide_V4_0_0.pdf";
 
-    private bool isMuted = false;
     private const float MaxMoveSpeed = 20f;
-
-    private float previousVolume = 0.05f;
 
     private TourMaker tourMaker;
     private ComponentMaker componentMaker;
     private EventLoader eventLoader;
 
-    public void ChangeVolume(float volume)
-    {
-        VirtueCore.Shared.MusicShuffle.Volume = volume;
-    }
-
-    public void ToggleMute()
-    {
-        if (isMuted)
-        {
-            VirtueCore.Shared.MusicShuffle.Volume = previousVolume;
-            isMuted = false;
-        }
-        else
-        {
-            previousVolume = VirtueCore.Shared.MusicShuffle.Volume;
-            VirtueCore.Shared.MusicShuffle.Volume = 0f;
-            isMuted = true;
-        }
-    }
-
-    // Lite's music (three tracks, played by MusicShuffle) has a volume
-    // slider as Desktop's (0 to 0.1), which the scene doesn't have: a copy
-    // of the Speed slider, above it, captioned "Volume".
-    private void AddVolumeSlider()
-    {
-        Transform menu = mainMenu.transform;
-        Slider speed = menu.Find("Speed")?.GetComponent<Slider>();
-        if (speed == null || menu.Find("Audio Slider") != null) return;
-        Slider volume = Instantiate(speed, menu);
-        volume.name = "Audio Slider";
-        volume.onValueChanged = new Slider.SliderEvent();
-        volume.wholeNumbers = false;
-        volume.minValue = 0f;
-        volume.maxValue = 0.1f;
-        volume.SetValueWithoutNotify(previousVolume);
-        volume.onValueChanged.AddListener(ChangeVolume);
-        var rt = (RectTransform)volume.transform;
-        rt.anchoredPosition = ((RectTransform)speed.transform).anchoredPosition + new Vector2(0f, 50f);
-        SetSliderCaption(volume.transform, "Volume");
-    }
+    // Lite is the plain event display: no music (no Resources/Music, so
+    // MusicShuffle does nothing), no volume slider or mute key, and no
+    // platformer.
 
     void Start()
     {
-        VirtueCore.Shared.MusicShuffle.Volume = previousVolume;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
 
         InitializeMenuPositions();
@@ -117,7 +76,7 @@ public class PauseMenu : MonoBehaviour
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         eventLoader = FindAnyObjectByType<EventLoader>();
         ErrorMessage.EnableClickToDismiss(errorText);
-        VirtueCore.Shared.CreditsView.Attach(credits, "platformer");
+        VirtueCore.Shared.CreditsView.Attach(credits);
         VirtueCore.Shared.CreditsView.AttachControls(controls, "lite");
 
         // The data folder (Browse / Open / Default) is in the file windows'
@@ -152,10 +111,9 @@ public class PauseMenu : MonoBehaviour
         ArrangeEventMenu();
         MakeLogosToggleMenu();
         // Short captions for the walking and turning sliders (the scene's
-        // "Movement Speed" and "Mouse Sensitivity"), beside Volume.
+        // "Movement Speed" and "Mouse Sensitivity").
         SetSliderCaption(mainMenu.transform.Find("Speed"), "Move Speed");
         SetSliderCaption(mainMenu.transform.Find("Sensitivity"), "Sensitivity");
-        AddVolumeSlider();
         // Level with the navigation menu; the slide-in position moves with it.
         float settingsShift = VirtueCore.Shared.SettingsMenuLayout.Arrange(mainMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
@@ -175,11 +133,10 @@ public class PauseMenu : MonoBehaviour
     }
 
     // ---- Saved settings ----
-    // The HUD, mute and every menu slider (volume, sensitivity, movement and
-    // circling speeds...) are remembered between launches. The explode
-    // slider is left to ComponentMaker, since loading a model resets it.
+    // The HUD and every menu slider (sensitivity, movement and circling
+    // speeds...) are remembered between launches. The explode slider is
+    // left to ComponentMaker, since loading a model resets it.
     private const string HudKey = "hud.active";
-    private const string MutedKey = "audio.muted";
 
     private void RestoreSettings()
     {
@@ -188,14 +145,9 @@ public class PauseMenu : MonoBehaviour
 
         SavedSettings.TrackSliders(gameObject, componentMaker != null ? componentMaker.explodeSlider : null);
 
-        // After the volume slider, so muting remembers its volume.
-        if (SavedSettings.GetBool(MutedKey, false) && !isMuted)
-            ToggleMute();
-
         SavedSettings.Register(this, () =>
         {
             SavedSettings.SetBool(HudKey, HUDActive);
-            SavedSettings.SetBool(MutedKey, isMuted);
         });
     }
 
@@ -555,7 +507,6 @@ public class PauseMenu : MonoBehaviour
         }
 
         if (Input.GetKeyDown(KeyCode.F)) ToggleFullscreen();
-        if (Input.GetKeyDown(KeyCode.V)) ToggleMute();
     }
 
     // Opens or closes the menu, as E, M and Escape do. Closed from the logo,

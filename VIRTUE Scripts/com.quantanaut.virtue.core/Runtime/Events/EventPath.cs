@@ -9,10 +9,10 @@ namespace VirtueCore.Events
     // written in an event file:
     //
     //   "time": [-10, 0],                    // shown from start to end
-    //   "params": { "R": 1500, "w": 0.3 },   // optional named constants
+    //   "params": { "R": 1500, "w": 0.3, "v": 300 },   // optional named constants
     //   "path": [                            // one piece, or a list of pieces
-    //     { "x": "0", "y": "0", "z": "c*t" },
-    //     { "from": 0, "x": "R*(1 - cos(w*t))", "y": "R*sin(w*t)", "z": "0.5*c*t" }
+    //     { "x": "0", "y": "0", "z": "v*t" },
+    //     { "from": 0, "x": "R*(1 - cos(w*t))", "y": "R*sin(w*t)", "z": "0.5*v*t" }
     //   ]
     //
     // x, y, z are formulas of the event time t (see PathExpression), in
@@ -20,8 +20,7 @@ namespace VirtueCore.Events
     // and blocks. Each piece takes over at its "from" time and runs until the
     // next piece's; the first piece starts at time[0] (its "from" may be
     // left out). All times are in the file's time_unit (ns by default;
-    // "time_ns" is still read as an older name for "time"), and c is the
-    // speed of light in the file's length unit per time unit.
+    // "time_ns" is still read as an older name for "time").
     public sealed class EventPath
     {
         public double Start { get; }
@@ -529,9 +528,8 @@ namespace VirtueCore.Events
 
         private static readonly string[] Axes = { "x", "y", "z" };
 
-        // The names a formula can use besides t and Math's: C (the speed of
-        // light, capitals as Math's constants; c too, as files had it) and the
-        // object's params.
+        // The names a formula can use besides t and Math's: the object's params.
+        // (A speed of light is the file's own, a function like any other.)
         [ThreadStatic] private static Dictionary<string, double> plainConstants;
 
         // (never changed by those given it: objects with no params share one)
@@ -539,13 +537,8 @@ namespace VirtueCore.Events
         {
             bool hasParams = obj.TryGetValue("params", out object paramsValue) && paramsValue != null;
             if (!hasParams)
-            {
-                Dictionary<string, double> plain = plainConstants;
-                if (plain == null || !plain["c"].Equals(c))
-                    plainConstants = plain = new Dictionary<string, double> { { "C", c }, { "c", c } };
-                return plain;
-            }
-            var constants = new Dictionary<string, double> { { "C", c }, { "c", c } };
+                return plainConstants ??= new Dictionary<string, double>();
+            var constants = new Dictionary<string, double>();
             {
                 if (!(paramsValue is Dictionary<string, object> parameters))
                     throw new FormatException(label + ": \"params\" must be an object of named numbers");

@@ -111,8 +111,10 @@ namespace VirtueCore.Shared
             {
                 untagged = !e.TryGetValue("tags", out object b) || b == null;
                 if (untagged || tag == null) return false;
-                if (b is string s) return s.Trim() == tag;
-                if (b is List<object> l) foreach (object x in l) if (x is string xs && xs.Trim() == tag) return true;
+                // (upper and lower case alike, as tours' references)
+                if (b is string s) return string.Equals(s.Trim(), tag, StringComparison.OrdinalIgnoreCase);
+                if (b is List<object> l)
+                    foreach (object x in l) if (x is string xs && string.Equals(xs.Trim(), tag, StringComparison.OrdinalIgnoreCase)) return true;
                 return false;
             }
 
@@ -345,7 +347,9 @@ namespace VirtueCore.Shared
             // of them inside itself is a loop: no recursion).
             private readonly List<string> calling = new List<string>();
 
-            private string Expand(string text, int depth)
+            // (skip: the argument names of the function whose body this is,
+            // which a function without arguments of the same name doesn't take)
+            private string Expand(string text, int depth, string[] skip = null)
             {
                 if (depth > 16) throw new FormatException("library.functions: calls nested too deep (does a function call itself?)");
                 var sb = new StringBuilder(text.Length * 2);
@@ -360,9 +364,15 @@ namespace VirtueCore.Shared
                         string name = text.Substring(start, i - start);
                         int j = i;
                         while (j < text.Length && text[j] == ' ') j++;
-                        if (bodies.ContainsKey(name) && j < text.Length && text[j] == '(')
+                        bool call = j < text.Length && text[j] == '(';
+                        // (a named value that changes: a function without
+                        // arguments, used by its bare name)
+                        bool bare = !call && bodies.ContainsKey(name) && args[name].Length == 0 &&
+                                    !(start > 0 && text[start - 1] == '.') && (skip == null || System.Array.IndexOf(skip, name) < 0);
+                        if (bodies.ContainsKey(name) && (call || bare))
                         {
-                            List<string> given = Arguments(text, j, out int after);
+                            int after = i;
+                            List<string> given = call ? Arguments(text, j, out after) : new List<string>();
                             string[] want = args[name];
                             defaults.TryGetValue(name, out string[] defs);
                             int required = want.Length;
@@ -373,7 +383,7 @@ namespace VirtueCore.Shared
                                                              : required + " to " + want.Length) + " arguments, given " + given.Count);
                             var values = new Dictionary<string, string>();
                             for (int k = 0; k < want.Length; k++)
-                                values[want[k]] = "(" + Expand(k < given.Count ? given[k] : defs[k], depth + 1) + ")";
+                                values[want[k]] = "(" + (k < given.Count ? Expand(given[k], depth + 1, skip) : Expand(defs[k], depth + 1)) + ")";
                             int at = calling.IndexOf(name);
                             if (at >= 0)
                             {
@@ -384,7 +394,7 @@ namespace VirtueCore.Shared
                             }
                             calling.Add(name);
                             string body;
-                            try { body = Expand(bodies[name], depth + 1); }
+                            try { body = Expand(bodies[name], depth + 1, want); }
                             finally { if (calling.Count > 0) calling.RemoveAt(calling.Count - 1); }
                             sb.Append('(').Append(values.Count == 0 ? body : Replace(body, values)).Append(')');
                             i = after;
@@ -600,13 +610,74 @@ namespace VirtueCore.Shared
             private object Pos(Dictionary<string, object> n, string where) =>
                 n.TryGetValue("position", out object v) ? cx.Array(v, 3, "position", where) : null;
             private object Rot(Dictionary<string, object> n, string where) =>
-                n.TryGetValue("rotation", out object v) ? cx.Array(v, 3, "rotation", where) : null;
+                n.TryGetValue("rotation", out object v) ? NegZ(cx.Array(v, 3, "rotation", where)) : null;
 
             // Every leaf of a top-level object, in order.
             public void Leaves(Dictionary<string, object> obj, int top, string where, Action<Leaf> take, Action<Dictionary<string, object>> missing = null)
             {
                 chain.Clear();
+                pendingTags.Clear();
                 Walk(obj, top, where, take, missing, 0);
+            }
+
+            // Collection objects' name tags (GroupTag) not yet given to a
+            // member, with their place in the chain: each goes to the first
+            // member built inside it without a name tag of its own.
+            private readonly List<(Dictionary<string, object> tag, int at)> pendingTags = new List<(Dictionary<string, object>, int)>();
+
+            private void GiveGroupTag(Leaf leaf, string where)
+            {
+                if (pendingTags.Count == 0 || leaf.fields.ContainsKey("name")) return;
+                var (tag, at) = pendingTags[0];
+                pendingTags.RemoveAt(0);
+                leaf.fields["name"] = tag["text"];
+                if (tag.TryGetValue("position", out object p) && p != null)
+                    leaf.fields["name_position"] = GroupTagPlace(p, at, leaf, where);
+            }
+
+            // A group tag's position (in its collection object's frame) from
+            // the member it is given to, in that member's own frame: the
+            // members' places and turns between them taken off (fixed at load).
+            private List<object> GroupTagPlace(object p, int at, Leaf leaf, string where)
+            {
+                string w = where + ", name_tag.position";
+                double[] Three(object v, string what)
+                {
+                    if (v is Dictionary<string, object>) throw new FormatException(w + ": the collection's members need fixed " + what + "s for a positioned name tag (not keyframes)");
+                    List<object> l = Point(v, cx, leaf.parameters, w);
+                    if (!(Numbers(l, 3) is double[] d)) throw new FormatException(w + ": must be [x, y, z]");
+                    return d;
+                }
+                double[] pf = Three(cx.Array(p, 3, "position", w), "position");
+                double f = rad * 180.0 / Math.PI;
+                double[] R = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+                double qx = 0, qy = 0, qz = 0;   // (in Unity's frame: file x mirrored)
+                bool curve = string.Equals(leaf.type?.Trim(), "curve", StringComparison.OrdinalIgnoreCase);
+                for (int i = at + 1; i < chain.Count; i++)
+                {
+                    var n = chain[i];
+                    object np = Pos(n, w);
+                    if (np != null && !(curve && i == chain.Count - 1))
+                    {
+                        double[] v = Three(np, "position");
+                        double ux = -v[0], uy = v[1], uz = v[2];
+                        qx += R[0] * ux + R[1] * uy + R[2] * uz;
+                        qy += R[3] * ux + R[4] * uy + R[5] * uz;
+                        qz += R[6] * ux + R[7] * uy + R[8] * uz;
+                    }
+                    object nr = Rot(n, w);
+                    if (nr != null)
+                    {
+                        double[] e = Three(nr, "rotation");
+                        R = Rotation.Mul(R, Rotation.Matrix(e[0] * f, -e[1] * f, e[2] * f));
+                    }
+                }
+                double dx = -pf[0] - qx, dy = pf[1] - qy, dz = pf[2] - qz;
+                // (R's transpose: back into the member's frame)
+                double ox = R[0] * dx + R[3] * dy + R[6] * dz;
+                double oy = R[1] * dx + R[4] * dy + R[7] * dz;
+                double oz = R[2] * dx + R[5] * dy + R[8] * dz;
+                return new List<object> { Tidy(-ox), Tidy(oy), Tidy(oz) };
             }
 
             private void Walk(Dictionary<string, object> node, int top, string where, Action<Leaf> take,
@@ -633,6 +704,8 @@ namespace VirtueCore.Shared
                         if (missing != null && depth == 0) { missing(node); return; }
                         throw new FormatException(where + ": no collection named \"" + name + "\" in library.collections");
                     }
+                    int here = chain.Count - 1;
+                    if (node.TryGetValue(GroupTag, out object gt) && gt is Dictionary<string, object> gtd) pendingTags.Add((gtd, here));
                     for (int k = 0; k < members.Count; k++)
                     {
                         if (!(members[k] is Dictionary<string, object> m))
@@ -645,12 +718,14 @@ namespace VirtueCore.Shared
                                 e.Message.Substring(where.Length), e);
                         }
                     }
+                    // (none of its members could take it: every one tagged)
+                    pendingTags.RemoveAll(x => x.at == here);
                 }
                 finally { chain.RemoveAt(chain.Count - 1); }
             }
 
             private static readonly HashSet<string> NotFields = new HashSet<string>
-                { "collection", "position", "rotation", "params", "functions", "type", "tags", "info" };
+                { "collection", "position", "rotation", "params", "functions", "type", "tags", "info", GroupTag };
 
             // "tags": one label or a list of labels (null: none).
             private static List<string> TagList(object given, string where)
@@ -700,6 +775,20 @@ namespace VirtueCore.Shared
                 Leaf leaf = MakeCore(top, where);
                 if (chain.Count == 1)
                     foreach (string k in NotFields) leaf.fields.Remove(k);
+                GiveGroupTag(leaf, where);
+                // A label alone ("type": "name_tag"): a point with its name tag
+                // on it, no line (a spheroid too small to see, the tag at its
+                // middle: not 0 across, as a static tag's place is kept in its
+                // object's frame, ModelGeometry.CreateNameTag); it faces the
+                // camera, so its rotation turns nothing of its own.
+                if (string.Equals(leaf.type?.Trim(), "name_tag", StringComparison.OrdinalIgnoreCase))
+                {
+                    leaf.type = "spheroid";
+                    leaf.fields["size"] = 1e-6;
+                    leaf.fields.Remove("glow");
+                    leaf.fields["name_position"] = new List<object> { 0.0, 0.0, 0.0 };
+                    leaf.rotation = null;
+                }
                 // "time" and keyframe times fixed at load: formulas of params worked out
                 if (leaf.fields.TryGetValue("time", out object tv) && AnyString(tv))
                     leaf.fields["time"] = tv is List<object> tl
@@ -847,12 +936,19 @@ namespace VirtueCore.Shared
                 // position and rotation: composed from the leaf out
                 bool anyPos = false, anyRot = false;
                 foreach (var n in chain) { anyPos |= n.ContainsKey("position"); anyRot |= n.ContainsKey("rotation"); }
+                // (a curve's position is its shape: its own rotation turns that,
+                // about the origin it is written from, before anything else)
+                bool curve = string.Equals(leaf.type?.Trim(), "curve", StringComparison.OrdinalIgnoreCase);
+                object defaultRot = null;
+                if (!anyRot) foreach (var e in es) if (e.ContainsKey("rotation")) { defaultRot = Rot(e, where); break; }
                 if (!anyPos && !anyRot)
                 {
                     foreach (var e in es) if (e.ContainsKey("position")) { leaf.position = Pos(e, where); break; }
-                    foreach (var e in es) if (e.ContainsKey("rotation")) { leaf.rotation = Rot(e, where); break; }
+                    leaf.rotation = defaultRot;
+                    if (curve && leaf.position != null && leaf.rotation != null) leaf.position = TurnedBy(leaf.position, leaf.rotation, rad, where);
                     return leaf;
                 }
+                object curveRot = curve ? Rot(chain[chain.Count - 1], where) ?? defaultRot : null;
                 object pos = null, rot = null;
                 object shared = null;      // (see Leaf.sharedPosition)
                 List<object> step = null;
@@ -861,7 +957,12 @@ namespace VirtueCore.Shared
                     var n = chain[i];
                     object np = Pos(n, where);
                     object nr = Rot(n, where);
-                    if (i == chain.Count - 1) { pos = np; rot = nr; continue; }
+                    if (i == chain.Count - 1)
+                    {
+                        pos = np; rot = nr;
+                        if (curveRot != null && pos != null) pos = TurnedBy(pos, curveRot, rad, where);
+                        continue;
+                    }
                     // (a fixed step from a formula of t: kept apart while it is the last place added)
                     if (np != null) { shared = null; step = null; }
                     if (np is List<object> npl && !(Numbers(np, 3) is double[]) && pos is List<object> pl && Numbers(pos, 3) is double[] pn &&
@@ -894,11 +995,18 @@ namespace VirtueCore.Shared
                         }
                         else rot = nr;
                     }
-                    pos = Turned(pos, turn, where);
+                    pos = Turned(pos, turn, where, nr != null ? Numbers(nr, 3) : null, rad);
                     pos = pos == null ? np : np == null ? pos : Add(np, pos, where);
                 }
-                if (!anyPos) foreach (var e in es) if (e.ContainsKey("position")) { pos = Pos(e, where); break; }
-                if (!anyRot) foreach (var e in es) if (e.ContainsKey("rotation")) { rot = Rot(e, where); break; }
+                if (!anyPos)
+                    foreach (var e in es)
+                        if (e.ContainsKey("position"))
+                        {
+                            pos = Pos(e, where);
+                            if (curveRot != null) pos = TurnedBy(pos, curveRot, rad, where);
+                            break;
+                        }
+                if (!anyRot) rot = defaultRot;
                 leaf.position = pos;
                 if (shared != null && anyPos) { leaf.sharedPosition = shared; leaf.step = step; }
                 leaf.rotation = rot;
@@ -933,14 +1041,82 @@ namespace VirtueCore.Shared
 
         private static double Tidy(double x) => Math.Round(x, 6);
 
-        private static object Turned(object pos, Quaternion? turn, string where)
+        // A place turned: numbers by the turn; formulas (turnE: the turn as a
+        // file rotation, in units of rad) as formula text, each axis a sum of
+        // the three, so a member that moves or a curve turns too.
+        private static object Turned(object pos, Quaternion? turn, string where, double[] turnE = null, double rad = 0.0)
         {
             if (!turn.HasValue || pos == null) return pos;
             if (!(Numbers(pos, 3) is double[] p))
-                throw new FormatException(where + ": a member's position that changes can't be turned (its collection's object has a rotation)");
+            {
+                if (turnE == null)
+                    throw new FormatException(where + ": a member's position that changes can't be turned (its collection's object has a rotation)");
+                var e = new List<object> { turnE[0], turnE[1], turnE[2] };
+                return TurnedBy(pos, e, rad, where);
+            }
             Vector3 r = turn.Value * new Vector3((float)-p[0], (float)p[1], (float)p[2]);
             return new List<object> { Tidy(-r.x), Tidy(r.y), Tidy(r.z) };
         }
+
+        // A place [x, y, z] (numbers, formulas, keys) turned by a rotation
+        // [x, y, z] (numbers, formulas, keys) about the origin, as Unity's
+        // Euler(x, -y, z) turns (-x, y, z): each axis a formula of the
+        // three, numbers worked out. Keys go in as their formula text.
+        private static object TurnedBy(object pos, object rotation, double rad, string where)
+        {
+            if (HasKeys(pos)) pos = KeysAsText(pos);
+            if (HasKeys(rotation)) rotation = KeysAsText(rotation);
+            if (!(pos is List<object> pl) || pl.Count != 3) throw new FormatException(where + ": a position must be [x, y, z]");
+            if (!(rotation is List<object> rl) || rl.Count != 3) throw new FormatException(where + ": rotation must be [x, y, z]");
+            object A(object v, bool minus) =>
+                v is double d ? (minus ? -d : d) * rad : "(" + (minus ? "-(" + v + ")" : "(" + v + ")") + ")*" + rad.ToString("R", CultureInfo.InvariantCulture);
+            object ax = A(rl[0], false), ay = A(rl[1], true), az = A(rl[2], false);
+            object cx = Cos(ax), sx = Sin(ax), cy = Cos(ay), sy = Sin(ay), cz = Cos(az), sz = Sin(az);
+            // R = Ry Rx Rz (Unity's), then the file's mirrored x: M = S R S, S = diag(-1, 1, 1)
+            var m = new object[3, 3];
+            m[0, 0] = SAdd(SMul(cy, cz), SMul(SMul(sy, sx), sz));
+            m[0, 1] = SNeg(SAdd(SNeg(SMul(cy, sz)), SMul(SMul(sy, sx), cz)));
+            m[0, 2] = SNeg(SMul(sy, cx));
+            m[1, 0] = SNeg(SMul(cx, sz));
+            m[1, 1] = SMul(cx, cz);
+            m[1, 2] = SNeg(sx);
+            m[2, 0] = SNeg(SAdd(SNeg(SMul(sy, cz)), SMul(SMul(cy, sx), sz)));
+            m[2, 1] = SAdd(SMul(sy, sz), SMul(SMul(cy, sx), cz));
+            m[2, 2] = SMul(cy, cx);
+            var o = new List<object>(3);
+            for (int i = 0; i < 3; i++)
+            {
+                object sum = 0.0;
+                for (int j = 0; j < 3; j++)
+                {
+                    if (pl[j] is Dictionary<string, object>) throw new FormatException(where + ": a position must be [x, y, z]");
+                    sum = SAdd(sum, SMul(m[i, j], pl[j]));
+                }
+                o.Add(sum);
+            }
+            return o;
+        }
+
+        // (formula text with numbers worked out: a, b numbers or text)
+        private static string SText(object v) => v is double d ? "(" + d.ToString("R", CultureInfo.InvariantCulture) + ")" : "(" + v + ")";
+        private static object SMul(object a, object b)
+        {
+            if (a is double da && b is double db) return da * db;
+            if (a is double z1 && z1 == 0.0 || b is double z2 && z2 == 0.0) return 0.0;
+            if (a is double o1 && o1 == 1.0) return b;
+            if (b is double o2 && o2 == 1.0) return a;
+            return SText(a) + "*" + SText(b);
+        }
+        private static object SAdd(object a, object b)
+        {
+            if (a is double da && b is double db) return da + db;
+            if (a is double z1 && z1 == 0.0) return b;
+            if (b is double z2 && z2 == 0.0) return a;
+            return SText(a) + "+" + SText(b);
+        }
+        private static object SNeg(object a) => a is double d ? -d : "-" + SText(a);
+        private static object Cos(object a) => a is double d ? Math.Cos(d) : "cos(" + a + ")";
+        private static object Sin(object a) => a is double d ? Math.Sin(d) : "sin(" + a + ")";
 
         // Two places added: points, formulas, or keyframes and a point.
         private static object Add(object a, object b, string where)
@@ -1050,7 +1226,7 @@ namespace VirtueCore.Shared
             }
             public Dictionary<string, double> Constants(Dictionary<string, object> ps, string where)
             {
-                var k = new Dictionary<string, double> { { "C", c }, { "c", c } };
+                var k = new Dictionary<string, double>();
                 if (ps != null)
                     foreach (var kv in ps)
                     {
@@ -1062,7 +1238,7 @@ namespace VirtueCore.Shared
             }
 
             // Params with their formulas worked out: each a formula of the
-            // other params (and the functions, C, Math's), never of t, so
+            // other params (and the functions, Math's), never of t, so
             // fixed at load. The same set (by reference) is worked out once.
             private Dictionary<Dictionary<string, object>, Dictionary<string, object>> resolved;
             private Functions resolvedWith;
@@ -1083,7 +1259,7 @@ namespace VirtueCore.Shared
                     resolvedWith = fn;
                 }
                 if (resolved.TryGetValue(ps, out var done)) return done;
-                var k = new Dictionary<string, double> { { "C", c }, { "c", c } };
+                var k = new Dictionary<string, double>();
                 foreach (var kv in ps) if (kv.Value is double d) k[kv.Key] = d;
                 var busy = new HashSet<string>();
                 foreach (var kv in ps) if (!(kv.Value is double)) Param(kv.Key, ps, k, busy, where);
@@ -1369,6 +1545,381 @@ namespace VirtueCore.Shared
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object> numbersFixed =
             new System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object>();
 
+        // ------------------------------------------------- the file as written
+        //
+        // The file format as written turned into the form the rest of the
+        // reader works with, once per parsed file:
+        //  - "info" taken out of every object of the file (notes, never read);
+        //  - the file-wide defaults entry (neither "type" nor "tags": its
+        //    "units" and "scale") made the header's units and scale, with the
+        //    default units (m, s, GeV, deg) for any left out;
+        //  - each "functions" split: a name with arguments ("f(a)") is a
+        //    function; one without is a named value, a param when nothing it
+        //    uses changes with t or s (in this file), else a function without
+        //    arguments, used by its bare name;
+        //  - reserved names refused as function or argument names.
+        // (Rotations about z: Rot and the includes' turn, which take the
+        // file's turn, counterclockwise, to the reader's.)
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object> upgraded =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object>();
+
+        private static readonly string[] DefaultUnits = { "length", "m", "time", "s", "energy", "GeV", "angle", "deg" };
+
+        // Names a formula already gives a meaning: never a function's or an argument's.
+        private static readonly HashSet<string> ReservedNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "t", "s", "time", "position", "focus", "smoothstep", "info", "Math",
+            "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1",
+            "floor", "fround", "hypot", "log", "log10", "log1p", "log2", "max", "min", "pow", "round", "sign", "sin", "sinh",
+            "sqrt", "tan", "tanh", "trunc",
+            "E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2",
+        };
+
+        private static void Upgrade(Dictionary<string, object> root)
+        {
+            if (root == null) return;
+            lock (upgraded)
+            {
+                if (upgraded.TryGetValue(root, out _)) return;
+                bool tour = root.ContainsKey("scenes");
+                StripInfo(root);
+                if (tour) UpgradeTour(root); else UpgradeWorld(root);
+                upgraded.Add(root, root);
+            }
+        }
+
+        private static void StripInfo(object v)
+        {
+            if (v is Dictionary<string, object> d)
+            {
+                d.Remove("info");
+                foreach (var kv in d) StripInfo(kv.Value);
+            }
+            else if (v is List<object> l)
+                foreach (object x in l) StripInfo(x);
+        }
+
+        private static void UpgradeWorld(Dictionary<string, object> root)
+        {
+            if (!(root.TryGetValue("header", out object hv) && hv is Dictionary<string, object> header)) return;
+            foreach (string k in new[] { "units", "scale" })
+                if (header.ContainsKey(k))
+                    throw new FormatException("header: \"" + k + "\" goes in library.defaults, in the entry with neither \"type\" nor \"tags\"");
+            var lib = root.TryGetValue("library", out object lv) ? lv as Dictionary<string, object> : null;
+            Dictionary<string, object> fileWide = null;
+            if (lib != null && lib.TryGetValue("defaults", out object dv) && dv is List<object> defs)
+                for (int i = 0; i < defs.Count; i++)
+                {
+                    if (!(defs[i] is Dictionary<string, object> e) || e.ContainsKey("type") || e.ContainsKey("tags")) continue;
+                    if (fileWide != null) throw new FormatException("library.defaults " + i + ": two entries with neither \"type\" nor \"tags\"");
+                    foreach (string k in e.Keys)
+                        if (k != "units" && k != "scale")
+                            throw new FormatException("library.defaults " + i + ": the entry with neither \"type\" nor \"tags\" gives only \"units\" and \"scale\" (not \"" + k + "\")");
+                    fileWide = e;
+                    defs.RemoveAt(i--);
+                }
+            var units = new Dictionary<string, object>();
+            if (fileWide != null && fileWide.TryGetValue("units", out object uv))
+            {
+                if (!(uv is Dictionary<string, object> ud)) throw new FormatException("library.defaults: \"units\" must be an object, e.g. {\"length\": \"km\"}");
+                foreach (var kv in ud) units[kv.Key] = kv.Value;
+            }
+            for (int i = 0; i < DefaultUnits.Length; i += 2)
+                if (!units.ContainsKey(DefaultUnits[i])) units[DefaultUnits[i]] = DefaultUnits[i + 1];
+            // (after the title, where the reader's header has them)
+            var given = new List<KeyValuePair<string, object>>(header);
+            header.Clear();
+            bool placed = false;
+            void Place()
+            {
+                header["units"] = units;
+                if (fileWide != null && fileWide.TryGetValue("scale", out object sv)) header["scale"] = sv;
+                placed = true;
+            }
+            foreach (var kv in given)
+            {
+                header[kv.Key] = kv.Value;
+                if (kv.Key == "title") Place();
+            }
+            if (!placed) Place();
+
+            // every "functions" of the file, and where it is
+            var maps = new List<(Dictionary<string, object> owner, string where)>();
+            void Owner(Dictionary<string, object> d, string where)
+            {
+                if (d.ContainsKey("params"))
+                    throw new FormatException(where + ": \"params\" are written in \"functions\" (a function without arguments is a named value)");
+                if (d.ContainsKey("functions")) maps.Add((d, where));
+            }
+            void Objects(object list, string where)
+            {
+                if (!(list is List<object> l)) return;
+                for (int i = 0; i < l.Count; i++)
+                    if (l[i] is Dictionary<string, object> o) Owner(o, where + ", object " + i);
+            }
+            if (lib != null)
+            {
+                Owner(lib, "library");
+                if (lib.TryGetValue("defaults", out object dv2) && dv2 is List<object> defs2)
+                    for (int i = 0; i < defs2.Count; i++)
+                        if (defs2[i] is Dictionary<string, object> e)
+                        {
+                            Owner(e, "library.defaults " + i);
+                            if (e.TryGetValue("objects", out object eo)) Objects(eo, "library.defaults " + i);
+                        }
+                if (lib.TryGetValue("collections", out object cv) && cv is Dictionary<string, object> cols)
+                    foreach (var kv in cols)
+                    {
+                        string where = "library.collections \"" + kv.Key + "\"";
+                        if (kv.Value is Dictionary<string, object> one) Owner(one, where);
+                        else Objects(kv.Value, where);
+                    }
+            }
+            if (root.TryGetValue("objects", out object ov)) Objects(ov, "objects");
+            if (root.TryGetValue("events", out object ev) && ev is List<object> events)
+                for (int i = 0; i < events.Count; i++)
+                    if (events[i] is Dictionary<string, object> e)
+                    {
+                        Owner(e, "event " + i);
+                        if (e.TryGetValue("objects", out object eo)) Objects(eo, "event " + i);
+                    }
+            SplitFunctions(maps);
+            NameTags(root, lib);
+        }
+
+        // A collection object's name tag, kept apart from its fields (one tag
+        // for the group, on its first member: Resolver.Walk).
+        internal const string GroupTag = "\u0001group_tag";
+
+        // Name tags as the reader has them: an object's "name_tag" {"text",
+        // "position"} its "name" and "name_position"; a defaults entry's (a
+        // position only) its entries' "name_position"; a collection object's
+        // its GroupTag; an object of type "name_tag" ("text") a named label.
+        // Objects have no "name" or "name_position" of their own (events keep
+        // their names).
+        private static void NameTags(Dictionary<string, object> root, Dictionary<string, object> lib)
+        {
+            void One(Dictionary<string, object> o, string where, bool entry)
+            {
+                foreach (string k in new[] { "name", "name_position" })
+                    if (o.ContainsKey(k))
+                        throw new FormatException(where + ": objects have no \"" + k + "\": \"name_tag\": {\"text\": ..., \"position\": ...} shows text beside " +
+                                                  "an object, and \"tags\" are how defaults and tours find it");
+                bool label = o.TryGetValue("type", out object tv) && tv is string ts && string.Equals(ts.Trim(), "name_tag", StringComparison.OrdinalIgnoreCase);
+                if (label && !entry)
+                {
+                    if (o.ContainsKey("name_tag")) throw new FormatException(where + ": a \"name_tag\" object is a label itself (its \"text\"), without a \"name_tag\"");
+                    if (o.ContainsKey("collection")) throw new FormatException(where + ": a \"name_tag\" object can't be a collection's");
+                    if (!(o.TryGetValue("text", out object lt) && lt is string lts && lts.Trim().Length > 0))
+                        throw new FormatException(where + ": a \"name_tag\" object needs \"text\"");
+                    o.Remove("text");
+                    o["name"] = lts.Trim();
+                    return;
+                }
+                if (!o.TryGetValue("name_tag", out object nv)) return;
+                if (!(nv is Dictionary<string, object> nt))
+                    throw new FormatException(where + ": \"name_tag\" must be {\"text\": ..., \"position\": [x, y, z]}");
+                foreach (string k in nt.Keys)
+                    if (k != "text" && k != "position")
+                        throw new FormatException(where + ": \"name_tag\" has \"text\" and \"position\" (not \"" + k + "\")");
+                o.Remove("name_tag");
+                nt.TryGetValue("text", out object text);
+                nt.TryGetValue("position", out object pos);
+                if (entry)
+                {
+                    if (text != null) throw new FormatException(where + ": a defaults entry's \"name_tag\" gives only a \"position\" (each object gives its own \"text\")");
+                    if (pos != null) o["name_position"] = pos;
+                    return;
+                }
+                if (!(text is string s) || s.Trim().Length == 0) throw new FormatException(where + ": \"name_tag\" needs \"text\"");
+                if (o.ContainsKey("collection")) { o[GroupTag] = nt; nt["text"] = s.Trim(); return; }
+                o["name"] = s.Trim();
+                if (pos != null) o["name_position"] = pos;
+            }
+            void Objects(object list, string where)
+            {
+                if (list is Dictionary<string, object> d1) { One(d1, where, false); return; }
+                if (!(list is List<object> l)) return;
+                for (int i = 0; i < l.Count; i++)
+                    if (l[i] is Dictionary<string, object> o) One(o, where + ", object " + i, false);
+            }
+            if (lib != null)
+            {
+                if (lib.TryGetValue("defaults", out object dv) && dv is List<object> defs)
+                    for (int i = 0; i < defs.Count; i++)
+                        if (defs[i] is Dictionary<string, object> e)
+                        {
+                            bool events = e.TryGetValue("type", out object et) && et as string == "events";
+                            if (!events) One(e, "library.defaults " + i, true);
+                            if (e.TryGetValue("objects", out object eo)) Objects(eo, "library.defaults " + i);
+                        }
+                if (lib.TryGetValue("collections", out object cv) && cv is Dictionary<string, object> cols)
+                    foreach (var kv in cols) Objects(kv.Value, "library.collections \"" + kv.Key + "\"");
+            }
+            if (root.TryGetValue("objects", out object ov)) Objects(ov, "objects");
+            if (root.TryGetValue("events", out object ev) && ev is List<object> evl)
+                for (int i = 0; i < evl.Count; i++)
+                    if (evl[i] is Dictionary<string, object> e && e.TryGetValue("objects", out object eo)) Objects(eo, "event " + i);
+        }
+
+        // Each "functions" split into the reader's params (named values that
+        // don't change) and functions (with arguments, or changing: a named
+        // value of t or s, or of one that is, anywhere in the file).
+        private static void SplitFunctions(List<(Dictionary<string, object> owner, string where)> maps)
+        {
+            if (maps.Count == 0) return;
+            var named = new Dictionary<string, List<string>>(StringComparer.Ordinal);   // (a named value's formulas, everywhere)
+            var changing = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (owner, where) in maps)
+            {
+                if (!(owner["functions"] is Dictionary<string, object> defs))
+                    throw new FormatException(where + ": \"functions\" must be an object of names and formulas");
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var kv in defs)
+                {
+                    string sig = kv.Key.Trim();
+                    int open = sig.IndexOf('(');
+                    string name = (open >= 0 ? sig.Substring(0, open) : sig).Trim();
+                    if (!seen.Add(name))
+                        throw new FormatException(where + ": two functions named \"" + name + "\"");
+                    if (ReservedNames.Contains(name))
+                        throw new FormatException(where + ": \"" + name + "\" is a reserved name and can't name a function");
+                    if (open >= 0)
+                    {
+                        if (!sig.EndsWith(")")) throw new FormatException(where + ": \"" + kv.Key + "\" must be name(args)");
+                        foreach (string a in sig.Substring(open + 1, sig.Length - open - 2).Split(','))
+                        {
+                            string an = a.Split('=')[0].Trim();
+                            if (an.Length > 0 && ReservedNames.Contains(an))
+                                throw new FormatException(where + ": \"" + kv.Key + "\": \"" + an + "\" is a reserved name and can't name an argument");
+                        }
+                        continue;
+                    }
+                    if (kv.Value is string text)
+                    {
+                        if (!named.TryGetValue(name, out var list)) named[name] = list = new List<string>();
+                        list.Add(text);
+                        if (Uses(text, "t") || Uses(text, "s") || text.IndexOf("time[", StringComparison.Ordinal) >= 0) changing.Add(name);
+                    }
+                    else if (!(kv.Value is double))
+                        throw new FormatException(where + ": \"" + name + "\" must be a number or a formula");
+                }
+            }
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (var kv in named)
+                {
+                    if (changing.Contains(kv.Key)) continue;
+                    foreach (string text in kv.Value)
+                    {
+                        foreach (string c in changing)
+                            if (Uses(text, c)) { changing.Add(kv.Key); more = true; break; }
+                        if (changing.Contains(kv.Key)) break;
+                    }
+                    if (more) break;
+                }
+            }
+            foreach (var (owner, where) in maps)
+            {
+                var defs = (Dictionary<string, object>)owner["functions"];
+                Dictionary<string, object> fns = null, ps = null;
+                foreach (var kv in defs)
+                {
+                    string sig = kv.Key.Trim();
+                    if (sig.IndexOf('(') >= 0) (fns ??= new Dictionary<string, object>())[kv.Key] = kv.Value;
+                    else if (changing.Contains(sig)) (fns ??= new Dictionary<string, object>())[sig + "()"] = kv.Value is double d ? d.ToString("R", CultureInfo.InvariantCulture) : kv.Value;
+                    else (ps ??= new Dictionary<string, object>())[sig] = kv.Value;
+                }
+                if (fns != null) owner["functions"] = fns; else owner.Remove("functions");
+                if (ps != null) owner["params"] = ps;
+            }
+        }
+
+        // A tour's units ("length", "time": the defaults entry without tags)
+        // made the header's length unit and its time unit (TourTimeUnit);
+        // its "functions" split as a world's.
+        private static void UpgradeTour(Dictionary<string, object> root)
+        {
+            if (!(root.TryGetValue("header", out object hv) && hv is Dictionary<string, object> header)) return;
+            if (header.ContainsKey("units"))
+                throw new FormatException("header: \"units\" goes in library.defaults, in the entry without \"tags\"");
+            var lib = root.TryGetValue("library", out object lv) ? lv as Dictionary<string, object> : null;
+            if (lib == null) return;
+            if (lib.TryGetValue("defaults", out object dv) && dv is List<object> defs)
+            {
+                bool had = false;
+                for (int i = 0; i < defs.Count; i++)
+                {
+                    if (!(defs[i] is Dictionary<string, object> e) || e.ContainsKey("tags") || !e.TryGetValue("units", out object uv)) continue;
+                    if (had) throw new FormatException("library.defaults " + i + ": the tour's units are given twice");
+                    had = true;
+                    if (!(uv is Dictionary<string, object> ud)) throw new FormatException("library.defaults " + i + ": \"units\" must be an object, e.g. {\"length\": \"m\"}");
+                    foreach (var kv in ud)
+                    {
+                        if (!(kv.Value is string s)) throw new FormatException("library.defaults " + i + ": units." + kv.Key + " must be a name, e.g. \"m\"");
+                        if (kv.Key == "length") header["units"] = new Dictionary<string, object> { { "length", s } };
+                        else if (kv.Key == "time") tourTimeUnits.AddOrUpdate(root, s);
+                        else throw new FormatException("library.defaults " + i + ": a tour's \"units\" has only \"length\" and \"time\"");
+                    }
+                    e.Remove("units");
+                    if (e.Count == 0) defs.RemoveAt(i--);
+                }
+            }
+            if (lib.ContainsKey("params"))
+                throw new FormatException("library: \"params\" are written in \"functions\" (a function without arguments is a named value)");
+            if (lib.ContainsKey("functions")) SplitFunctions(new List<(Dictionary<string, object>, string)> { (lib, "library") });
+        }
+
+        // A tour's time unit, for its transitions (s when it gives none).
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, string> tourTimeUnits =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, string>();
+
+        // The file's turn about z made the reader's: its sign changed (a
+        // formula's by "-( )", taken off again where it is already there).
+        private static object NegZ(object rot)
+        {
+            if (rot is List<object> l && l.Count == 3)
+                return new List<object> { l[0], l[1], Neg(l[2]) };
+            if (Keyframes.Is(rot) && rot is Dictionary<string, object> kd && kd.TryGetValue("keys", out object kv) && kv is List<object> rows)
+            {
+                var o = new Dictionary<string, object>(kd);
+                o["keys"] = rows.ConvertAll(r => r is List<object> row && row.Count == 4
+                    ? (object)new List<object> { row[0], row[1], row[2], Neg(row[3]) } : r);
+                return o;
+            }
+            return rot;
+        }
+
+        private static object Neg(object v)
+        {
+            if (v is double d) return d == 0.0 ? 0.0 : -d;
+            if (v is string s)
+            {
+                string t = s.Trim();
+                if (t.StartsWith("-(") && t.EndsWith(")"))
+                {
+                    int depth = 0, close = -1;
+                    for (int i = 1; i < t.Length; i++)
+                    {
+                        if (t[i] == '(') depth++;
+                        else if (t[i] == ')' && --depth == 0) { close = i; break; }
+                    }
+                    if (close == t.Length - 1) return t.Substring(2, t.Length - 3);
+                }
+                return "-(" + s + ")";
+            }
+            if (Keyframes.Is(v) && v is Dictionary<string, object> kd && kd.TryGetValue("keys", out object kv) && kv is List<object> rows)
+            {
+                var o = new Dictionary<string, object>(kd);
+                o["keys"] = rows.ConvertAll(r => r is List<object> row && row.Count == 2
+                    ? (object)new List<object> { row[0], Neg(row[1]) } : r);
+                return o;
+            }
+            return v;
+        }
+
         // ------------------------------------------------------- known fields
 
         // Every field a scene file may give, per place. "info" is the one
@@ -1386,8 +1937,8 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> ObjectFields = new HashSet<string>
         {
             "type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-            "draw_order", "field", "vertices", "profile", "arc", "sides", "segment", "thickness", "interp", "text", "file", "info",
-            "name_position"
+            "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info",
+            "name_position", GroupTag   // (the file's "name_tag", as NameTags reads it)
         };
 
         // Whether a scene file gives only fields VIRTUE knows (a load error
@@ -1451,6 +2002,7 @@ namespace VirtueCore.Shared
         private static Dictionary<string, object> ToOldModel(Dictionary<string, object> root, string path, IncludeReader read, List<string> chainOfFiles,
                                                              double topScale)
         {
+            Upgrade(root);
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the file has no \"header\"");
             CheckFields(root);
@@ -1516,6 +2068,7 @@ namespace VirtueCore.Shared
                 double[] off = inc.TryGetValue("position", out object pv) ? Numbers(pv, 3) : new double[3];
                 double[] turnE = inc.TryGetValue("rotation", out object rv) ? Numbers(rv, 3) : new double[3];
                 if (off == null || turnE == null) throw new FormatException(where + ": \"position\" and \"rotation\" must be three numbers");
+                turnE[2] = turnE[2] == 0.0 ? 0.0 : -turnE[2];   // (the file's turn about z, counterclockwise: see NegZ)
                 Quaternion turn = ToUnity(turnE, rad);
                 string esc = EscapeRef(alias);
                 foreach (object co in (List<object>)incOld["components"])
@@ -1575,7 +2128,8 @@ namespace VirtueCore.Shared
             if (c.TryGetValue("name_position", out object np)) c["name_position"] = Moved(np, new double[3], turn, s, where);
             if (type == "line")
             {
-                foreach (string k in new[] { "start", "end" })
+                // (a bent curve's piece: its neighbours' points too, for its joins)
+                foreach (string k in new[] { "start", "end", "prev", "next" })
                     if (c.TryGetValue(k, out object e)) c[k] = Moved(e, off, turn, s, where);
                 foreach (string k in new[] { "thickness", "width" })
                     if (c.TryGetValue(k, out object w) && w is double wd) c[k] = wd * s;
@@ -1601,6 +2155,10 @@ namespace VirtueCore.Shared
                         if (c.TryGetValue(k, out object v)) c[k] = Scaled(v, s);
                     if (c.TryGetValue("radii", out object rr) && rr is Dictionary<string, object> radii)
                         foreach (string k in new List<string>(radii.Keys)) radii[k] = Scaled(radii[k], s);
+                    break;
+                case "revolved":
+                    // (z, r pairs: both lengths; the arc is an angle)
+                    if (c.TryGetValue("profile_zr", out object zr)) c["profile_zr"] = Scaled(zr, s);
                     break;
             }
         }
@@ -1679,6 +2237,7 @@ namespace VirtueCore.Shared
         public static Dictionary<string, object> ToOldTour(Dictionary<string, object> root, Dictionary<string, object> files,
                                                            List<string> names, string modelAlias, List<HashSet<string>> eventLabels)
         {
+            Upgrade(root);
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the tour has no \"header\"");
             names ??= new List<string>();
@@ -1713,6 +2272,14 @@ namespace VirtueCore.Shared
                 // (a stop's camera position and focus: fixed at load, formulas of the
                 // library's params and functions worked out, never of t)
                 Library tl = null; Context tcx = null; Dictionary<string, object> tps = null;
+                // (the tour's time unit, for its transitions: s when it gives none)
+                double secondsPerUnit = 1.0;
+                if (tourTimeUnits.TryGetValue(root, out string tourTime))
+                {
+                    if (!VirtueCore.Events.EventHeaderMath.TryTimeUnitToNs(tourTime, out double nsPer) || !(nsPer > 0))
+                        throw new FormatException("library.defaults: unknown time unit \"" + tourTime + "\"");
+                    secondsPerUnit = nsPer * 1e-9;
+                }
                 void UseLibrary()
                 {
                     if (tl != null) return;
@@ -1729,6 +2296,12 @@ namespace VirtueCore.Shared
                                                   "whose camera has a \"time\" or formulas of t or keys");
                     if (s.TryGetValue("wait", out object wv) && !(wv is bool))
                         throw new FormatException("scene " + i + ": \"wait\" must be true or false");
+                    if (s.TryGetValue("autoplay_seconds", out object apv) && !(apv is double))
+                    {
+                        if (!(apv is string)) throw new FormatException("scene " + i + ": \"autoplay_seconds\" must be a number or a formula without t");
+                        UseLibrary();
+                        s["autoplay_seconds"] = Fixed(apv, tcx, tps, "autoplay_seconds", "scene " + i);
+                    }
                     // (a camera of t or keys: a transition, its path read at
                     // load and worked out as it plays; else a stop's camera,
                     // fixed at load)
@@ -1740,7 +2313,7 @@ namespace VirtueCore.Shared
                             if (cd.TryGetValue(k, out object v) && (v is string || v is Dictionary<string, object> || AnyString(v))) formulas = true;
                         if (formulas) UseLibrary();
                         if (formulas && IsTransitionCamera(cd, tcx))
-                            path = TransitionPath(cd, tcx, tps, "scene " + i);
+                            path = TransitionPath(cd, tcx, tps, "scene " + i, secondsPerUnit);
                         else
                             foreach (string k in new[] { "position", "focus" })
                                 if (cd.TryGetValue(k, out object v) && v is List<object> vl && AnyString(vl))
@@ -1751,6 +2324,11 @@ namespace VirtueCore.Shared
                     }
                     if (path == null) stopCount++;
                     Dictionary<string, object> d = StopDefaults(defs, s, "scene " + i, out string key);
+                    if (d != null && d.TryGetValue("autoplay_seconds", out object dap) && dap is string)
+                    {
+                        UseLibrary();
+                        d["autoplay_seconds"] = Fixed(dap, tcx, tps, "autoplay_seconds", "library.defaults");
+                    }
                     var defObjects = d != null && d.TryGetValue("objects", out object dov) ? dov as Dictionary<string, object> : null;
                     Dictionary<string, object> o = OldScene(s, names, modelAlias, tourAlias, "scene " + i, defObjects ?? NoDefaults, eventLabels, eventAlias);
                     if (d != null)
@@ -1822,23 +2400,28 @@ namespace VirtueCore.Shared
 
         // A transition's camera as TourPath reads it: "position" and "focus"
         // each three values (numbers, or formulas with the library's
-        // functions written out) or keys; "end": when the path ends (camera
-        // "time" [0, T], else the last key's time); "params": the library's
-        // params, worked out. A formula may use t (seconds since the
-        // transition began), position[0][i] / focus[0][i] (the camera it
-        // starts from), position[1][i] / focus[1][i] (the next stop's
-        // camera), time[0] (0) and time[1] (T).
-        private static Dictionary<string, object> TransitionPath(Dictionary<string, object> cd, Context cx, Dictionary<string, object> ps, string where)
+        // functions written out) or keys; "start" and "end": its time
+        // (camera "time" [start, end], else 0 to the last key's time), in
+        // the tour's time unit; "seconds_per_unit": that unit; "params": the
+        // library's params, worked out. A formula may use t (the tour's time),
+        // position[0][i] / focus[0][i] (the camera it starts from),
+        // position[1][i] / focus[1][i] (the next stop's camera), time[0] and
+        // time[1].
+        private static Dictionary<string, object> TransitionPath(Dictionary<string, object> cd, Context cx, Dictionary<string, object> ps, string where,
+                                                                 double secondsPerUnit)
         {
             foreach (string k in cd.Keys)
                 if (k != "position" && k != "focus" && k != "time" && k != "projection")
                     throw new FormatException(where + ": unknown camera setting \"" + k + "\"");
             var path = new Dictionary<string, object>();
-            double end = double.NaN;
+            double start = 0.0, end = double.NaN;
             if (cd.TryGetValue("time", out object tv))
             {
-                if (!(Numbers(tv, 2) is double[] tt) || tt[0] != 0.0 || !(tt[1] > 0.0))
-                    throw new FormatException(where + ": camera \"time\" must be [0, T] with T > 0 (seconds)");
+                if (tv is List<object> tl0 && AnyString(tl0))
+                    tv = tl0.ConvertAll(x => x is string ? (object)Fixed(x, cx, ps, "camera time", where) : x);
+                if (!(Numbers(tv, 2) is double[] tt) || !(tt[1] > tt[0]))
+                    throw new FormatException(where + ": camera \"time\" must be [start, end] with end after start");
+                start = tt[0];
                 end = tt[1];
             }
             foreach (string k in new[] { "position", "focus" })
@@ -1866,9 +2449,11 @@ namespace VirtueCore.Shared
                                                  : throw new FormatException(field + ": each value must be a number or a formula"));
             }
             if (double.IsNaN(end))
-                throw new FormatException(where + ": a transition needs an end: camera \"time\" [0, T] or keys whose last time is T");
-            if (!(end > 0.0)) throw new FormatException(where + ": a transition's end (camera \"time\" or last key) must be after 0");
+                throw new FormatException(where + ": a transition needs an end: camera \"time\" [start, end] or keys whose last time is the end");
+            if (!(end > start)) throw new FormatException(where + ": a transition's end (camera \"time\" or last key) must be after its start");
+            path["start"] = start;
             path["end"] = end;
+            path["seconds_per_unit"] = secondsPerUnit;
             var k2 = new Dictionary<string, object>();
             if (ps != null) foreach (var kv in ps) if (kv.Value is double d) k2[kv.Key] = d;
             path["params"] = k2;
@@ -1922,7 +2507,9 @@ namespace VirtueCore.Shared
                             sd.fields[kv.Key] = kv.Value;
                             break;
                         case "autoplay_seconds":
-                            if (!(kv.Value is double)) throw new FormatException(where + ": \"autoplay_seconds\" must be a number");
+                            // (a formula: worked out with the tour's functions, ToOldTour)
+                            if (!(kv.Value is double) && !(kv.Value is string))
+                                throw new FormatException(where + ": \"autoplay_seconds\" must be a number or a formula without t");
                             sd.fields[kv.Key] = kv.Value;
                             break;
                         default:
@@ -1957,7 +2544,8 @@ namespace VirtueCore.Shared
                 int tag = -1;
                 if (e.tags != null)
                 {
-                    for (int k = 0; k < own.Count && tag < 0; k++) if (e.tags.Contains(own[k])) tag = k;
+                    for (int k = 0; k < own.Count && tag < 0; k++)
+                        if (e.tags.Exists(x => string.Equals(x, own[k], StringComparison.OrdinalIgnoreCase))) tag = k;
                     if (tag < 0) continue;
                 }
                 matched.Add((e, e.tags != null ? 2 : 1, tag < 0 ? 0 : tag));
@@ -2182,9 +2770,6 @@ namespace VirtueCore.Shared
                 o.Remove("event");
                 return o;
             }
-            // (the event named by its name: all its objects, EventLabels)
-            foreach (List<object> refs in new[] { showRefs, outlineRefs })
-                if (refs != null && refs.Exists(x => x is string r && ByName(eventLabels[picked[0]], r))) refs.Add(EventToken);
             var oe = new Dictionary<string, object>();
             if (settings != null) foreach (var kv in settings) oe[kv.Key] = kv.Value;
             oe["index"] = (double)picked[0];
@@ -2204,37 +2789,21 @@ namespace VirtueCore.Shared
         {
             if (labels.Count == 0 || refs == null) return false;
             foreach (object x in refs)
-                if (x is string r && r != "*" && (SelectsOne(labels, r, false) || ByName(labels, r))) return true;
+                if (x is string r && r != "*" && SelectsOne(labels, r)) return true;
             return false;
         }
 
         private static bool HasWildcard(List<object> refs) => refs != null && refs.Exists(x => x is string r && r == "*");
 
-        // An event's name goes among its labels marked (NameMark), so a stop
-        // picks it by name as by a tag ("Jet", "ATLAS/Higgs candidate"), and
-        // its objects then show whatever their own tags (EventToken).
-        public const char NameMark = '\u0002';
-        public const string EventToken = "\u0002event";
-
-        // Whether a reference picks the event by its name.
-        private static bool ByName(HashSet<string> labels, string r) => SelectsOne(labels, r, true);
-
-        // One reference against an event's labels; byName: against its name.
-        // ("*" goes by its objects' labels, never its name alone: an event
-        // with no objects isn't selected by it.)
-        private static bool SelectsOne(HashSet<string> labels, string r, bool byName)
+        // One reference against an event's labels (tags only: names are for
+        // display; upper and lower case alike, as the labels' set compares).
+        private static bool SelectsOne(HashSet<string> labels, string r)
         {
             List<string> segs = SplitRef(r);
-            string mark = byName ? NameMark.ToString() : "";
             if (segs.Count == 1)
             {
-                if (segs[0] == "*")
-                {
-                    if (byName) return false;
-                    foreach (string l in labels) if (l.Length == 0 || l[0] != NameMark) return true;
-                    return false;
-                }
-                return labels.Contains(mark + segs[0]);
+                if (segs[0] == "*") return labels.Count > 0;
+                return labels.Contains(segs[0]);
             }
             // (an event referenced from an include: its labels through
             // the alias, ScanEvents)
@@ -2244,13 +2813,12 @@ namespace VirtueCore.Shared
             string last = segs[segs.Count - 1];
             if (last == "*")
             {
-                if (byName) return false;
                 string p = sb.ToString();
                 foreach (string l in labels)
-                    if (l.StartsWith(p, StringComparison.Ordinal) && !(l.Length > p.Length && l[p.Length] == NameMark)) return true;
+                    if (l.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
                 return false;
             }
-            return labels.Contains(sb.Append(mark).Append(EscapeRef(last)).ToString());
+            return labels.Contains(sb.Append(EscapeRef(last)).ToString());
         }
 
         // References as the old lists: the model's own parts by label or
@@ -2279,7 +2847,9 @@ namespace VirtueCore.Shared
                     else continue;                       // (the events file's own objects: not in converted tours)
                 }
                 else if (alias != null && segs.Count > 1 && segs[0] == alias) segs.RemoveAt(0);
-                else if (alias != null && !(ownModel && segs.Count == 1))
+                // (a file that is its own model: a bare label is its own, and
+                // "inc/label" one of its includes', resolved by the model side)
+                else if (alias != null && !ownModel)
                 {
                     // Nothing in the tour's file goes by this name: say so,
                     // rather than show nothing without a word.
@@ -2373,6 +2943,32 @@ namespace VirtueCore.Shared
             return keys;
         }
 
+        // How many files a world's header includes (the header only is read).
+        public static int HeaderIncludeCount(string text)
+        {
+            int i = Ws(text, 0);
+            if (i >= text.Length || text[i] != '{') return 0;
+            i++;
+            while (true)
+            {
+                i = Ws(text, i);
+                if (i >= text.Length || text[i] == '}') return 0;
+                int ks = i;
+                i = SkipValue(text, i);
+                string key = MiniJson.Parse(text.Substring(ks, i - ks)) as string;
+                i = Ws(text, i);
+                if (i >= text.Length || text[i] != ':') return 0;
+                i = Ws(text, i + 1);
+                int vs = i;
+                i = SkipValue(text, i);
+                if (key == "header")
+                    return MiniJson.Parse(text.Substring(vs, i - vs)) is Dictionary<string, object> hd &&
+                           hd.TryGetValue("include", out object inc) && inc is List<object> incs ? incs.Count : 0;
+                i = Ws(text, i);
+                if (i < text.Length && text[i] == ',') i++;
+            }
+        }
+
         public static List<string> ScanEventNames(string text, out string modelAlias, out string modelFile)
         {
             modelAlias = null;
@@ -2423,11 +3019,15 @@ namespace VirtueCore.Shared
         }
 
         // Each event's labels, in order: what a tour stop's objects.show /
-        // objects.outline can select it by -- its "tags", and every tag and
-        // name of its objects (the members of collections they use, and the
-        // events' defaults objects, included). Empty for an event with no
-        // objects. Read without building the objects.
-        public static List<HashSet<string>> ScanEventLabels(string text)
+        // objects.outline can select it by -- its "tags", and every tag of
+        // its objects (the members of collections they use, and the events'
+        // defaults objects, included); never names, which are for display.
+        // Upper and lower case alike. Empty for an event with no objects.
+        // Read without building the objects.
+        public static List<HashSet<string>> ScanEventLabels(string text) => ScanEventLabels(text, null);
+
+        // (own: each event's own "tags" alone, which references pick it by)
+        private static List<HashSet<string>> ScanEventLabels(string text, List<HashSet<string>> own)
         {
             var perEvent = new List<(HashSet<string> labels, HashSet<string> collections, bool any)>();
             Dictionary<string, object> library = null;
@@ -2456,7 +3056,8 @@ namespace VirtueCore.Shared
                     i = Ws(text, i + 1);
                     while (i < text.Length && text[i] != ']')
                     {
-                        var labels = new HashSet<string>(StringComparer.Ordinal);
+                        var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var ownSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         var cols = new HashSet<string>(StringComparer.Ordinal);
                         bool any = false;
                         if (text[i] == '{')
@@ -2475,12 +3076,12 @@ namespace VirtueCore.Shared
                                 if (i >= text.Length || text[i] != ':') throw new FormatException("a \":\" is missing near character " + i);
                                 i = Ws(text, i + 1);
                                 int evs = i;
-                                if (ek == "tags") { i = SkipValue(text, i); AddTags(MiniJson.Parse(text.Substring(evs, i - evs)), labels); }
-                                else if (ek == "name")
+                                if (ek == "tags")
                                 {
-                                    // (the event's name picks it as a tag does: NameMark)
                                     i = SkipValue(text, i);
-                                    if (MiniJson.Parse(text.Substring(evs, i - evs)) is string en && en.Length > 0) labels.Add(NameMark + en);
+                                    object tv = MiniJson.Parse(text.Substring(evs, i - evs));
+                                    AddTags(tv, labels);
+                                    AddTags(tv, ownSet);
                                 }
                                 else if (ek == "objects" && text[i] == '[') { any = text[Ws(text, i + 1)] != ']'; i = ScanLabels(text, i, labels, cols); }
                                 else i = SkipValue(text, i);
@@ -2490,6 +3091,7 @@ namespace VirtueCore.Shared
                         }
                         else i = SkipValue(text, i);
                         perEvent.Add((labels, cols, any));
+                        own?.Add(ownSet);
                         i = Ws(text, i);
                         if (i < text.Length && text[i] == ',') i = Ws(text, i + 1);
                     }
@@ -2501,7 +3103,7 @@ namespace VirtueCore.Shared
             }
             // The library: collections' members, and the events' defaults objects (in every event).
             var collections = library != null && library.TryGetValue("collections", out object cv) ? cv as Dictionary<string, object> : null;
-            var common = new HashSet<string>(StringComparer.Ordinal);
+            var common = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var commonCols = new HashSet<string>(StringComparer.Ordinal);
             bool commonAny = false;
             if (library != null && library.TryGetValue("defaults", out object dv) && dv is List<object> defs)
@@ -2512,7 +3114,7 @@ namespace VirtueCore.Shared
             var result = new List<HashSet<string>>(perEvent.Count);
             foreach (var (labels, cols, any) in perEvent)
             {
-                if (!any && !commonAny) { result.Add(new HashSet<string>(StringComparer.Ordinal)); continue; }
+                if (!any && !commonAny) { result.Add(new HashSet<string>(StringComparer.OrdinalIgnoreCase)); continue; }
                 labels.UnionWith(common);
                 cols.UnionWith(commonCols);
                 // (members of the collections used, and theirs)
@@ -2532,7 +3134,7 @@ namespace VirtueCore.Shared
         }
 
         // ScanEventNames and ScanEventLabels with an events list's references
-        // ({"event": "ALIAS/Name"}, "ALIAS/*") read through the includes
+        // ({"event": "ALIAS/tag"}, "ALIAS/*") read through the includes
         // (read, from path): one entry per event the file plays. A referenced
         // event goes by its include's labels through the alias -- kept as
         // RefLabel + "ALIAS/label" (escaped, as references are written), which
@@ -2540,15 +3142,18 @@ namespace VirtueCore.Shared
         // tags. Without read, references are left as they are scanned.
         public static void ScanEvents(string text, string path, IncludeReader read, out List<string> names, out string modelAlias,
                                       out string modelFile, out List<HashSet<string>> labels) =>
-            ScanEvents(text, path, read, 0, out names, out modelAlias, out modelFile, out labels);
+            ScanEvents(text, path, read, 0, out names, out modelAlias, out modelFile, out labels, out _);
 
         public const char RefLabel = '\u0001';
 
+        // (own: each event's own tags, a referenced event's with its
+        // reference's: what an includer's references pick it by)
         private static void ScanEvents(string text, string path, IncludeReader read, int depth, out List<string> names, out string modelAlias,
-                                       out string modelFile, out List<HashSet<string>> labels)
+                                       out string modelFile, out List<HashSet<string>> labels, out List<HashSet<string>> own)
         {
             names = ScanEventNames(text, out modelAlias, out modelFile);
-            labels = ScanEventLabels(text);
+            own = new List<HashSet<string>>();
+            labels = ScanEventLabels(text, own);
             if (read == null || path == null) return;
             List<(string target, List<string> tags)> refs = ScanEventRefs(text, out Dictionary<string, string> files);
             bool any = false;
@@ -2557,14 +3162,16 @@ namespace VirtueCore.Shared
             if (depth + 1 >= MaxIncludeDepth) throw new FormatException("includes nested more than " + MaxIncludeDepth + " deep");
             var outNames = new List<string>();
             var outLabels = new List<HashSet<string>>();
-            var done = new Dictionary<string, (List<string> n, List<HashSet<string>> l)>(StringComparer.Ordinal);
+            var outOwn = new List<HashSet<string>>();
+            var done = new Dictionary<string, (List<string> n, List<HashSet<string>> l, List<HashSet<string>> o)>(StringComparer.Ordinal);
             for (int i = 0; i < refs.Count; i++)
             {
                 var (target, tags) = refs[i];
                 if (target == null)
                 {
                     outNames.Add(i < names.Count ? names[i] : null);
-                    outLabels.Add(i < labels.Count ? labels[i] : new HashSet<string>(StringComparer.Ordinal));
+                    outLabels.Add(i < labels.Count ? labels[i] : new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    outOwn.Add(i < own.Count ? own[i] : new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                     continue;
                 }
                 List<string> segs = SplitRef(target.Trim());
@@ -2572,25 +3179,30 @@ namespace VirtueCore.Shared
                 if (!done.TryGetValue(segs[0], out var inc))
                 {
                     string incText = read(path, file, out string full);
-                    ScanEvents(incText, full, read, depth + 1, out List<string> incNames, out _, out _, out List<HashSet<string>> incLabels);
-                    done[segs[0]] = inc = (incNames, incLabels);
+                    ScanEvents(incText, full, read, depth + 1, out List<string> incNames, out _, out _, out List<HashSet<string>> incLabels,
+                               out List<HashSet<string>> incOwn);
+                    done[segs[0]] = inc = (incNames, incLabels, incOwn);
                 }
                 string esc = EscapeRef(segs[0]);
                 for (int k = 0; k < inc.n.Count; k++)
                 {
-                    if (segs[1] != "*" && inc.n[k] != segs[1]) continue;
-                    var set = new HashSet<string>(StringComparer.Ordinal);
+                    if (segs[1] != "*" && !(k < inc.o.Count && inc.o[k].Contains(segs[1]))) continue;
+                    var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     if (k < inc.l.Count)
                         foreach (string l in inc.l[k])
                             set.Add(l.Length > 0 && l[0] == RefLabel ? RefLabel + esc + "/" + l.Substring(1) : RefLabel + esc + "/" + EscapeRef(l));
                     if (tags != null) set.UnionWith(tags);
+                    var mine = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (k < inc.o.Count) mine.UnionWith(inc.o[k]);
+                    if (tags != null) mine.UnionWith(tags);
                     outNames.Add(inc.n[k]);
                     outLabels.Add(set);
-                    if (segs[1] != "*") break;
+                    outOwn.Add(mine);
                 }
             }
             names = outNames;
             labels = outLabels;
+            own = outOwn;
         }
 
         // Each event entry's reference ("event", null for none) and own tags,
@@ -2689,7 +3301,6 @@ namespace VirtueCore.Shared
                 foreach (var kv in d)
                 {
                     if (kv.Key == "tags") AddTags(kv.Value, labels);
-                    else if (kv.Key == "name") { if (kv.Value is string n && n.Trim().Length > 0) labels.Add(n.Trim()); }
                     else if (kv.Key == "collection") { if (kv.Value is string c) cols.Add(c.Trim()); }
                     else if (kv.Value is Dictionary<string, object> || kv.Value is List<object>) LabelsOf(kv.Value, labels, cols);
                 }
@@ -2714,7 +3325,6 @@ namespace VirtueCore.Shared
                     i = SkipValue(text, i);
                     int klen = i - ks;
                     string key = klen == 6 && string.CompareOrdinal(text, ks, "\"tags\"", 0, 6) == 0 ? "tags"
-                               : klen == 6 && string.CompareOrdinal(text, ks, "\"name\"", 0, 6) == 0 ? "name"
                                : klen == 12 && string.CompareOrdinal(text, ks, "\"collection\"", 0, 12) == 0 ? "collection" : null;
                     i = Ws(text, i);
                     if (i >= text.Length || text[i] != ':') throw new FormatException("a \":\" is missing near character " + i);
@@ -2725,7 +3335,6 @@ namespace VirtueCore.Shared
                         i = SkipValue(text, i);
                         object v = MiniJson.Parse(text.Substring(vs, i - vs));
                         if (key == "tags") AddTags(v, labels);
-                        else if (key == "name") { if (v is string n && n.Trim().Length > 0) labels.Add(n.Trim()); }
                         else if (v is string c) cols.Add(c.Trim());
                     }
                     else if (text[i] == '{' || text[i] == '[') i = ScanLabels(text, i, labels, cols);
@@ -3054,7 +3663,13 @@ namespace VirtueCore.Shared
             {
                 np = cx.Array(np, 3, "name_position", where);
                 if (!(np is List<object> npl) || npl.Count != 3) throw new FormatException(where + ": \"name_position\" must be [x, y, z]");
-                c["name_position"] = Point(np, cx, leaf.parameters, where + ", name_position");
+                List<object> npv = Point(np, cx, leaf.parameters, where + ", name_position");
+                // (in the object's own frame: turned with it, as an animated
+                // object's tag is -- EventNameTags)
+                if (leaf.rotation is List<object> lr && Numbers(Point(lr, cx, leaf.parameters, where), 3) is double[] re &&
+                    (re[0] != 0 || re[1] != 0 || re[2] != 0))
+                    npv = (List<object>)Turned(npv, ToUnity(re, cx.rad), where);
+                c["name_position"] = npv;
             }
             if (t != "curve")
             {
@@ -3273,8 +3888,7 @@ namespace VirtueCore.Shared
                 c["position"] = new List<object> { at[0] + (double)along[0], at[1] + (double)along[1], at[2] + (double)along[2] };
             }
             double li = p[2, 0] - p[3, 0], off = (p[2, 0] + p[3, 0]) / 2.0;
-            int sides = leaf.fields.TryGetValue("sides", out object sv) && sv is double sd ? (int)sd : 0;
-            if (sides <= 1) throw new FormatException(where + ": a tube needs 2 or more sides");
+            int sides = Sides(leaf, cx, where);
             c["type"] = "toroid";
             c["sides"] = (double)sides;
             c["length"] = new List<object> { li, lo };
@@ -3336,6 +3950,17 @@ namespace VirtueCore.Shared
             return Math.Abs(a[1] - a[0]) >= 2.0 * Math.PI - 1e-9 ? null : a;
         }
 
+        // A tube's "sides": a whole number of 2 or more, fixed at load.
+        private static int Sides(Leaf leaf, Context cx, string where)
+        {
+            if (!leaf.fields.TryGetValue("sides", out object sv) || sv == null)
+                throw new FormatException(where + ": a tube needs \"sides\" (a whole number of 2 or more)");
+            double n = sv is double d ? d : Fixed(sv, cx, leaf.parameters, "sides", where);
+            if (!(n >= 2) || n != Math.Floor(n) || n > int.MaxValue)
+                throw new FormatException(where + ": a tube's \"sides\" must be a whole number of 2 or more");
+            return (int)n;
+        }
+
         // A tube of any profile or a partial arc: a "revolved" object (see Revolved).
         private static void Revolve(Leaf leaf, Dictionary<string, object> c, List<object> prof, double[] arc, Context cx,
             Dictionary<string, double> k, string where)
@@ -3344,8 +3969,7 @@ namespace VirtueCore.Shared
             if (prof.Count < 3) throw new FormatException(where + ": a tube's profile needs 3 or more [z, r] points");
             for (int i = 1; i < p.Length; i += 2)
                 if (!(p[i] >= 0)) throw new FormatException(where + ": a tube's profile can't have r below 0 (point " + (i / 2 + 1) + ")");
-            int sides = leaf.fields.TryGetValue("sides", out object sv) && sv is double sd ? (int)sd : 0;
-            if (sides <= 1) throw new FormatException(where + ": a tube needs 2 or more sides");
+            int sides = Sides(leaf, cx, where);
             c["type"] = "revolved";   // (Models.Revolved.Type)
             c["sides"] = (double)sides;
             var zr = new List<object>(p.Length);
@@ -3420,15 +4044,19 @@ namespace VirtueCore.Shared
         {
             var old = ToOldEvents(root, path, read, new List<string>(), 0.0);
             old.Remove(EventNamesKey);
+            old.Remove(EventTagsKey);
             return old;
         }
 
-        // (on a translation inside: its events' names, for references to them)
+        // (on a translation inside: its events' names, and their own tags,
+        // which references pick them by)
         private const string EventNamesKey = "event_names";
+        private const string EventTagsKey = "event_tags";
 
         private static Dictionary<string, object> ToOldEvents(Dictionary<string, object> root, string path, IncludeReader read, List<string> chainOfFiles,
                                                               double topScale)
         {
+            Upgrade(root);
             var header = root.TryGetValue("header", out object h) ? h as Dictionary<string, object> : null;
             if (header == null) throw new FormatException("the file has no \"header\"");
             CheckFields(root);
@@ -3455,6 +4083,7 @@ namespace VirtueCore.Shared
             object eventScale = null;
             List<object> eventsObjects = null;
             Dictionary<string, object> eventsPlayback = null;
+            object eventsLoop = null;   // (the events' "loop": each event's that gives none)
             if (ev != null)
             {
                 var playback = new Dictionary<string, object>();
@@ -3467,6 +4096,10 @@ namespace VirtueCore.Shared
                                 ?? throw new FormatException("library.defaults (events): \"units\" must be an object, e.g. {\"length\": \"km\"}");
                             break;
                         case "scale": eventScale = kv.Value; break;
+                        case "loop":
+                            if (!(kv.Value is bool)) throw new FormatException("library.defaults (events): \"loop\" must be true or false");
+                            eventsLoop = kv.Value;
+                            break;
                         case "time_before": case "time_after": case "speed": case "show_time": playback[kv.Key] = kv.Value; break;
                         case "color_bar":
                             if (kv.Value is Dictionary<string, object> cb && cb.TryGetValue("show", out object show) && show is bool b && b)
@@ -3511,6 +4144,7 @@ namespace VirtueCore.Shared
 
             var events = new List<object>();
             var names = new List<object>();
+            var ownTags = new List<object>();
             if (root.TryGetValue("events", out object evv) && evv is List<object> list)
             {
                 for (int i = 0; i < list.Count; i++)
@@ -3518,10 +4152,11 @@ namespace VirtueCore.Shared
                     if (!(list[i] is Dictionary<string, object> e)) continue;
                     if (e.TryGetValue("event", out object target))
                     {
-                        Referenced(e, target, "event " + i, header, refs, events, names);
+                        Referenced(e, target, "event " + i, header, refs, events, names, ownTags);
                         continue;
                     }
                     names.Add(e.TryGetValue("name", out object nm) && nm is string ns ? ns : null);
+                    ownTags.Add(e.TryGetValue("tags", out object otv) ? Resolver.EventTagList(otv, "event " + i) : new List<string>());
                     // (an event's own functions, on top of the library's; the
                     // caches hold formulas written out with the functions before)
                     Functions before = cx.fn;
@@ -3573,6 +4208,7 @@ namespace VirtueCore.Shared
                                 break;
                             default: break;   // name, units, scale, and informational fields
                         }
+                    if (eventsLoop != null && !oe.ContainsKey("loop")) oe["loop"] = eventsLoop;
                     // (copies: reading an object takes fields out of its own dictionary)
                     if (perEventObjects)
                         Kinds(eventsObjects.ConvertAll(x => x is Dictionary<string, object> d ? new Dictionary<string, object>(d) : x),
@@ -3586,15 +4222,16 @@ namespace VirtueCore.Shared
             // unnamed event, to play them.
             if (!anyEvents && events.Count == 0 && HasEventKinds(oldHeader)) events.Add(new Dictionary<string, object>());
             paths = null; changing = null; timedText = null;
-            return new Dictionary<string, object> { { "header", oldHeader }, { "events", events }, { Translated, true }, { EventNamesKey, names } };
+            return new Dictionary<string, object> { { "header", oldHeader }, { "events", events }, { Translated, true }, { EventNamesKey, names }, { EventTagsKey, ownTags } };
         }
 
         // An include's events, for the includer's references to them
-        // ({"event": "ALIAS/Name"} or "ALIAS/*"), with what places them.
+        // ({"event": "ALIAS/tag"} or "ALIAS/*"), with what places them.
         private sealed class IncEvents
         {
             public List<object> events;     // its translation's, one per name
             public List<object> names;      // (null where unnamed)
+            public List<object> tags;       // each event's own tags (List<string>)
             public string esc;              // its alias, escaped
             public double s, per, rad, incRad;
             public double[] rot, off;
@@ -3616,10 +4253,10 @@ namespace VirtueCore.Shared
         // can be given over theirs; the includer's events' defaults don't
         // reach them.
         private static void Referenced(Dictionary<string, object> e, object target, string where, Dictionary<string, object> header,
-                                       Dictionary<string, IncEvents> refs, List<object> events, List<object> names)
+                                       Dictionary<string, IncEvents> refs, List<object> events, List<object> names, List<object> ownTags)
         {
             if (!(target is string t) || t.Trim().Length == 0)
-                throw new FormatException(where + ": \"event\" must name an included file's event, e.g. \"ALIAS/Name\" or \"ALIAS/*\"");
+                throw new FormatException(where + ": \"event\" must pick an included file's events by tag, e.g. \"ALIAS/tag\" or \"ALIAS/*\"");
             foreach (var kv in e)
                 switch (kv.Key)
                 {
@@ -3638,7 +4275,7 @@ namespace VirtueCore.Shared
                 }
             List<string> segs = SplitRef(t.Trim());
             if (segs.Count != 2 || segs[0].Length == 0 || segs[1].Length == 0)
-                throw new FormatException(where + ": \"" + t + "\": a reference is \"ALIAS/Name\" or \"ALIAS/*\" (an include's include's events " +
+                throw new FormatException(where + ": \"" + t + "\": a reference is \"ALIAS/tag\" or \"ALIAS/*\" (an include's include's events " +
                                           "are referenced through its own events list)");
             if (!refs.TryGetValue(segs[0], out IncEvents inc))
                 throw new FormatException(where + ": no include is named \"" + segs[0] + "\"");
@@ -3647,11 +4284,9 @@ namespace VirtueCore.Shared
                                           "); references to its events aren't read yet");
             var picked = new List<int>();
             for (int k = 0; k < inc.events.Count; k++)
-                if (segs[1] == "*" || inc.names[k] as string == segs[1]) picked.Add(k);
+                if (segs[1] == "*" || HasTag(k < inc.tags.Count ? inc.tags[k] as List<string> : null, segs[1])) picked.Add(k);
             if (picked.Count == 0)
-                throw new FormatException(where + ": \"" + segs[0] + "\" has " + (segs[1] == "*" ? "no events" : "no event named \"" + segs[1] + "\""));
-            if (segs[1] != "*" && picked.Count > 1)
-                throw new FormatException(where + ": \"" + segs[0] + "\" has " + picked.Count + " events named \"" + segs[1] + "\"");
+                throw new FormatException(where + ": \"" + segs[0] + "\" has " + (segs[1] == "*" ? "no events" : "no event tagged \"" + segs[1] + "\""));
             List<string> tags = e.TryGetValue("tags", out object tv) ? Resolver.EventTagList(tv, where) : null;
             List<object> refTags = tags != null ? tags.ConvertAll(x => (object)x) : new List<object>();
             foreach (int k in picked)
@@ -3729,7 +4364,18 @@ namespace VirtueCore.Shared
                 if (playback.Count > 0) oe["playback"] = playback; else oe.Remove("playback");
                 events.Add(oe);
                 names.Add(inc.names[k]);
+                // (its own tags in its file, and the reference's: what an
+                // includer of this file picks it by)
+                var own = new List<string>(k < inc.tags.Count && inc.tags[k] is List<string> it ? it : new List<string>());
+                if (tags != null) foreach (string x in tags) if (!HasTag(own, x)) own.Add(x);
+                ownTags.Add(own);
             }
+        }
+
+        private static bool HasTag(List<string> tags, string tag)
+        {
+            if (tags != null) foreach (string x in tags) if (string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         // A copy of parsed JSON (objects and lists copied, values shared).
@@ -3804,6 +4450,7 @@ namespace VirtueCore.Shared
                 double[] off = inc.TryGetValue("position", out object pv) ? Numbers(pv, 3) : new double[3];
                 double[] turnE = inc.TryGetValue("rotation", out object rv) ? Numbers(rv, 3) : new double[3];
                 if (off == null || turnE == null) throw new FormatException(where + ": \"position\" and \"rotation\" must be three numbers");
+                turnE[2] = turnE[2] == 0.0 ? 0.0 : -turnE[2];   // (the file's turn about z, counterclockwise: see NegZ)
                 double per = TimeNs(own) / TimeNs(header);
                 double[] rot = Rotation.Matrix(turnE[0] * rad * 180.0 / Math.PI, -turnE[1] * rad * 180.0 / Math.PI, turnE[2] * rad * 180.0 / Math.PI);
                 bool placed = s != 1.0 || per != 1.0 || off[0] != 0 || off[1] != 0 || off[2] != 0 || !Rotation.IsIdentity(rot);
@@ -3816,6 +4463,7 @@ namespace VirtueCore.Shared
                     {
                         events = incEvents.GetRange(0, Math.Min(incNames.Count, incEvents.Count)),
                         names = incNames, esc = EscapeRef(alias),
+                        tags = incOld.TryGetValue(EventTagsKey, out object tgv) && tgv is List<object> tgl ? tgl : new List<object>(),
                         s = s, per = per, rad = rad, incRad = incRad, rot = rot, off = off, turn = ToUnity(turnE, rad), placed = placed,
                         energy = EnergyUnit(own),
                         playback = incHeader.TryGetValue("playback", out object ipb) ? ipb as Dictionary<string, object> : null,
@@ -4240,13 +4888,17 @@ namespace VirtueCore.Shared
                 np = cx.Array(np, 3, "name_position", where);
                 if (!(np is List<object> npl && npl.Count == 3) && !(np is Dictionary<string, object> npd && npd.ContainsKey("keys")))
                     throw new FormatException(where + ": \"name_position\" must be [x, y, z] (numbers, formulas or keys) or keys");
+                // (in the object's own frame: a kind that keeps no rotation --
+                // a round glow, a curve -- has it turned here; the others' turn
+                // with the object, EventNameTags)
+                if (leaf.rotation != null && !o.ContainsKey("rotation")) np = TurnedBy(np, leaf.rotation, cx.rad, where);
                 o["name_position"] = Inline(np, cx, ref usesTime);
             }
             // fields of the new format the loader's kinds don't take (those it does were set above)
             foreach (string k in EventDrop)
             {
                 if ((k == "thickness" && kind == "lines") || (k == "segment" && kind == "tracks") ||
-                    (k == "vertices" && kind == "hexahedrons") || (k == "sides" && o.ContainsKey("profile_zr"))) continue;
+                    (k == "vertices" && kind == "hexahedrons") || (k == "sides" && (o.ContainsKey("profile_zr") || kind == "jets"))) continue;
                 o.Remove(k);
             }
             if (usesTime || (ps != null && ps.ContainsKey("__t0"))) ps = WithTimes(ps, o.TryGetValue("time", out object tt) ? tt : null);
@@ -4332,12 +4984,19 @@ namespace VirtueCore.Shared
             return w == 1 ? texts[0] : texts;
         }
 
-        // Whether an event tube is read as a jet, as it always was: a
-        // 3-point profile and no arc.
+        // Whether an event tube is read as a jet: a cone's profile
+        // [[0, 0], [L, r], [L, 0]] (the same L twice) and no arc. Any other
+        // profile is a tube (EventTube).
         private static bool IsJet(Leaf leaf) =>
             !(leaf.fields.TryGetValue("arc", out object av) && av != null) &&
             leaf.fields.TryGetValue("profile", out object pv) && pv is List<object> prof && prof.Count == 3 &&
-            prof[1] is List<object> tip && tip.Count == 2;
+            prof[0] is List<object> p0 && p0.Count == 2 && Zero(p0[0]) && Zero(p0[1]) &&
+            prof[1] is List<object> tip && tip.Count == 2 &&
+            prof[2] is List<object> p2 && p2.Count == 2 && Zero(p2[1]) && Same(p2[0], tip[0]);
+
+        private static bool Zero(object v) => v is double d && d == 0.0;
+        private static bool Same(object a, object b) =>
+            a is double da ? b is double db && da == db : a is string sa && b is string sb && sa.Trim() == sb.Trim();
 
         // An event tube of any profile and arc: "profile_zr" (z, r pairs),
         // "arc" ([start, end] in radians; numbers, or formulas of t that give
@@ -4382,8 +5041,7 @@ namespace VirtueCore.Shared
                 }
                 o["arc"] = arc;
             }
-            int sides = leaf.fields.TryGetValue("sides", out object sv) ? (int)Fixed(sv, cx, leaf.parameters, "sides", where) : 0;
-            if (sides <= 1) throw new FormatException(where + ": a tube needs 2 or more sides");
+            int sides = Sides(leaf, cx, where);
             o["sides"] = (double)sides;
             if (leaf.position != null) o["position"] = Inline(leaf.position, cx, ref usesTime);
             if (leaf.rotation != null) o["rotation"] = Inline(leaf.rotation, cx, ref usesTime);
@@ -4418,6 +5076,8 @@ namespace VirtueCore.Shared
                 string dx = "cos(" + rx + ")*sin(" + ry + ")", dy = "(-sin(" + rx + "))", dz = "cos(" + rx + ")*cos(" + ry + ")";
                 o["angles"] = new List<object> { "acos(" + dz + ")/" + F(rad), "atan2(" + dy + "," + dx + ")/" + F(rad) };
             }
+            int sides = Sides(leaf, cx, where);
+            o["sides"] = (double)sides;
             if (leaf.position != null) o["position"] = Inline(leaf.position, cx, ref usesTime);
         }
     }

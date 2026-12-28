@@ -62,7 +62,8 @@ namespace VirtueCore.Shared
                 }
                 if (topLeft != null)
                 {
-                    top = Mathf.Max(top, topLeft.anchoredPosition.y + (1f - topLeft.pivot.y) * topLeft.sizeDelta.y);
+                    // Its row's top (the name's box may be shorter than a row).
+                    top = Mathf.Max(top, topLeft.anchoredPosition.y + (0.5f - topLeft.pivot.y) * topLeft.sizeDelta.y + NavRow / 2f);
                     left = Mathf.Min(left, topLeft.anchoredPosition.x - topLeft.pivot.x * topLeft.sizeDelta.x);
                 }
                 // Keep the right edge (the controls are anchored to it).
@@ -134,7 +135,10 @@ namespace VirtueCore.Shared
             }
             float above = menuHeight - top;
             float titleHeight = Mathf.Min(TitleRow, above * 0.65f);
-            float titleY = menuHeight - TopMargin - titleHeight / 2f;
+            // Without a version line, the title takes the row right above the
+            // grid (as the other menus' titles), not the top of the room left.
+            float titleY = !hasVersion && above >= TitleRow ? top + TitleRow / 2f
+                         : menuHeight - TopMargin - titleHeight / 2f;
             Stretch(menu.Find("Menu Text"), titleY, titleHeight);
             float versionTop = titleY - titleHeight / 2f;
             if (hasVersion) Stretch(version, (versionTop + top) / 2f, Mathf.Min(VersionRow, versionTop - top));

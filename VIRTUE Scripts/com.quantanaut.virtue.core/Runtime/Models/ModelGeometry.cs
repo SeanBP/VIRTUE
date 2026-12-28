@@ -454,8 +454,9 @@ namespace VirtueCore.Models
         // g = 0 a crisp, even disc; the shape of its spheroid's outline
         // on screen: round for a sphere, an ellipse for a stretched or
         // flattened one, turned with it. Light, haze, far stars, gas. It has
-        // no outline or name tag and can't be clicked.
-        public static PieceResult MakeGlow(Components data, float scale, float[] rgba, int renderQueue, int number)
+        // no outline and can't be clicked; a named one has a name tag, its
+        // line ending on the spheroid's outline (GlowAnchor).
+        public static PieceResult MakeGlow(Components data, float scale, float[] rgba, int renderQueue, int number, float lineThickness = 0.01f)
         {
             GameObject glow = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
             glow.tag = "Detector";
@@ -468,7 +469,40 @@ namespace VirtueCore.Models
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             glow.transform.position = position;
-            return new PieceResult { Piece = glow, Lines = new List<GameObject>(), NameTag = null };
+            NameTagResult? nameTag = null;
+            if (Tagged(data.name) && !data.no_tag)
+                nameTag = CreateNameTag(GlowAnchor(glow.transform, data, scale, Vector3.zero), data.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness);
+            return new PieceResult { Piece = glow, Lines = new List<GameObject>(), NameTag = nameTag };
+        }
+
+        // Where a glowing spheroid's name tag goes: a sphere's mesh, never
+        // drawn, the spheroid's size and turn, at `at` in the glow's part (its
+        // line ends on it; moved by the explode slider: FieldAnchor).
+        private static GameObject GlowAnchor(Transform part, Components c, float scale, Vector3 at)
+        {
+            float[] size = c.size;
+            float sx = scale * (size.Length > 0 ? size[0] : 0f);
+            float sy = size.Length > 1 ? scale * size[1] : sx;
+            float sz = size.Length > 2 ? scale * size[2] : sx;
+            float[] e = c.euler_angles_deg ?? new float[] { 0f, 0f, 0f };
+            var anchor = new GameObject("Glow Anchor", typeof(MeshFilter));
+            anchor.transform.SetParent(part, false);
+            anchor.transform.localPosition = at;
+            anchor.transform.localRotation = e.Length >= 3 ? Quaternion.Euler(e[0], -e[1], e[2]) : Quaternion.identity;
+            anchor.transform.localScale = new Vector3(sx, sy, sz);
+            anchor.GetComponent<MeshFilter>().sharedMesh = SphereMesh();
+            anchor.AddComponent<FieldAnchor>().home = at;
+            return anchor;
+        }
+
+        private static Mesh sphereMesh;
+        private static Mesh SphereMesh()
+        {
+            if (sphereMesh != null) return sphereMesh;
+            GameObject s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sphereMesh = s.GetComponent<MeshFilter>().sharedMesh;
+            UnityEngine.Object.Destroy(s);
+            return sphereMesh;
         }
 
         // One glow's quad (Hidden/VIRTUE/ModelGlow) of a round spheroid 1
@@ -580,7 +614,8 @@ namespace VirtueCore.Models
         // its gas. Tours show, hide and fade each piece on its own
         // (PieceStates); the part takes its first member's place in the
         // drawing order, and its pieces are drawn back to front (DepthSorter).
-        public static PieceResult MakeGlowField(List<Components> members, float scale, int renderQueue, int number, List<string> warnings)
+        public static PieceResult MakeGlowField(List<Components> members, float scale, int renderQueue, int number, List<string> warnings,
+                                                float lineThickness = 0.01f)
         {
             var shown = members.FindAll(c => GlowSize(c, warnings) > 0f);
             var go = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
@@ -592,7 +627,18 @@ namespace VirtueCore.Models
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             DepthSorter.Attach(go, false);   // (near ones over far ones)
-            return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null };
+            // (a named glow's tag on an anchor of its own, as a line field's)
+            List<NameTagResult> tags = null;
+            foreach (Components c in shown)
+            {
+                if (!Tagged(c.name) || c.no_tag) continue;
+                float[] p = c.position ?? new float[] { 0f, 0f, 0f };
+                GameObject anchor = GlowAnchor(go.transform, c, scale, new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
+                tagOffset = c.name_position;   // (each member's own, from its middle)
+                tagOrigin = null;
+                (tags ??= new List<NameTagResult>()).Add(CreateNameTag(anchor, c.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness));
+            }
+            return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null, MoreTags = tags };
         }
         // What parts of one kind are batched by: their draw order, and
         // nothing else. Tags and names never change how anything is drawn
@@ -1518,7 +1564,7 @@ namespace VirtueCore.Models
                          glowFields.TryGetValue(BatchKey(data), out var field) && field.Count > 1)
                 {
                     if (field[0] != data) continue;   // (built with the first)
-                    PieceResult piece = MakeGlowField(field, scale, sortedComponents.Count - index, detCount, result.Warnings);
+                    PieceResult piece = MakeGlowField(field, scale, sortedComponents.Count - index, detCount, result.Warnings, lineThickness);
                     // (its mesh holds those with a size, in order: MakeGlowField)
                     AppendPiece(result, piece, data, field.FindAll(c => c.size != null && c.size.Length > 0 && Mathf.Max(c.size) > 0f));
                     rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
@@ -1527,7 +1573,7 @@ namespace VirtueCore.Models
                 else if (typeLower.Contains("s") && data.Glows)
                 {
                     if (!(GlowSize(data, result.Warnings) > 0f)) continue;
-                    PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount);
+                    PieceResult piece = MakeGlow(data, scale, rgba, sortedComponents.Count - index, detCount, lineThickness);
                     AppendPiece(result, piece, data);
                     rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;

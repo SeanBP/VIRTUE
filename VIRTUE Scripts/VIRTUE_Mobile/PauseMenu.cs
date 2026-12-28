@@ -81,7 +81,7 @@ public class PauseMenu : MonoBehaviour
         PlaceMessages();
         PlaceColorbar();
         ErrorMessage.EnableClickToDismiss(errorText);
-        VirtueCore.Shared.CreditsView.Attach(credits);
+        VirtueCore.Shared.CreditsView.Attach(credits, "music");
         VirtueCore.Shared.CreditsView.AttachControls(controls, "mobile");
 
         RestoreSettings();

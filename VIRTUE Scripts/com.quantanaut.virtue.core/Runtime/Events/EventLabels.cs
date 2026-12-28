@@ -186,10 +186,6 @@ namespace VirtueCore.Events
         {
             if (r.Length == 0) return false;
             string last = r[r.Length - 1];
-            // (the stop named its event by the event's name: every object of
-            // the event playing, its own and its references', not the top
-            // level's; SceneFormat.EventToken)
-            if (r.Length == 1 && last == VirtueCore.Shared.SceneFormat.EventToken) return !e.top;
             if (r.Length == 1)
             {
                 // ("*": the top file's, as the model side's "all"; an event
@@ -197,7 +193,7 @@ namespace VirtueCore.Events
                 if (e.include.Length == 0) return last == "*" || Named(e, last) || Numbered(e, last);
                 if (!e.referenced) return false;
                 if (last == "*") return true;
-                if (e.refTags != null) foreach (string t in e.refTags) if (t == last) return true;
+                if (e.refTags != null) foreach (string t in e.refTags) if (Same(t, last)) return true;
                 return false;
             }
             // (an include's: its path is every segment but the last)
@@ -225,14 +221,16 @@ namespace VirtueCore.Events
             return n == e.number;
         }
 
+        // By its tags only (names are for display), upper and lower case alike.
         private static bool Named(Entry e, string label)
         {
-            if (e.name.Length > 0 && e.name == label) return true;
             if (e.tags != null)
                 foreach (string t in e.tags)
-                    if (t == label) return true;
+                    if (Same(t, label)) return true;
             return false;
         }
+
+        private static bool Same(string a, string b) => string.Equals(a, b, System.StringComparison.OrdinalIgnoreCase);
 
         // Labels for every object of a file (before the header's are spread
         // into the events: the copies keep theirs).

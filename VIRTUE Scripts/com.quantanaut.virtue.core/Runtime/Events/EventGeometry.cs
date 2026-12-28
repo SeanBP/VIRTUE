@@ -46,12 +46,16 @@ namespace VirtueCore.Events
 
         // An event object's material and draw order (EventMaterials,
         // RenderOrder): solid objects are depth-sorted, see-through ones
-        // keep the fixed order of their kind and index.
-        private static void SetEventMaterial(Renderer renderer, Material material, RenderOrder.EventKind kind, int index)
+        // keep the fixed order of their kind and index; a draw_order puts
+        // either in its band (the material is the object's own).
+        private static void SetEventMaterial(Renderer renderer, Material material, RenderOrder.EventKind kind, int index,
+                                             float drawOrder = float.NaN)
         {
             EventMaterials.Prepare(material);
             renderer.sharedMaterial = material;
-            renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, EventMaterials.IsOpaque(material.color));
+            bool opaque = EventMaterials.IsOpaque(material.color);
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(kind, index, opaque);
+            if (EventMaterials.InBand(drawOrder)) EventMaterials.Band(material, renderer, drawOrder, opaque);
         }
 
         // A solid event object's look: its material. (Glow is for spheroids
@@ -59,7 +63,7 @@ namespace VirtueCore.Events
         private static void SetLook(Renderer renderer, EventObject o, float[] rgba, Func<float[], Material> makeMaterial,
                                     RenderOrder.EventKind kind, int index)
         {
-            SetEventMaterial(renderer, makeMaterial(rgba), kind, index);
+            SetEventMaterial(renderer, makeMaterial(rgba), kind, index, o.draw_order);
         }
 
         // A glowing hit: a round sprite facing the camera, size across, of
@@ -73,6 +77,7 @@ namespace VirtueCore.Events
             MeshRenderer renderer = go.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = EventMaterials.GlowSprite(rgba);
             renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Hit, index, false);
+            if (EventMaterials.InBand(hit.draw_order)) EventMaterials.Band(renderer.sharedMaterial, renderer, hit.draw_order, false, glow: true);
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.enabled = false;
@@ -298,11 +303,11 @@ namespace VirtueCore.Events
             };
         }
 
-        public static Mesh CreateConeMesh(float radius, float height)
+        public static Mesh CreateConeMesh(float radius, float height, int segments = 20)
         {
             Mesh mesh = new Mesh();
 
-            int segments = 20; // Number of segments for the base circle
+            if (segments < 2) segments = 20; // (segments: of the base circle)
             int verticesCount = segments + 2; // Tip + base vertices + center of the base
             Vector3[] vertices = new Vector3[verticesCount];
             int[] triangles = new int[segments * 3 * 2]; // Two sets of triangles (side + base)
@@ -427,7 +432,7 @@ namespace VirtueCore.Events
                 hitObject.GetComponent<Renderer>().enabled = false;
 
                 Material material = makeMaterial(JsonHitObject.color_rgba);
-                SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j);
+                SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j, JsonHitObject.draw_order);
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 HitShape(hitObject, JsonHitObject, totScale, false);
@@ -787,7 +792,7 @@ namespace VirtueCore.Events
                 ).normalized;
 
                 eventJetObjects[j] = new GameObject();
-                Mesh coneMesh = JetChanges(JsonJetObject) ? CreateConeMesh(1f, 1f) : CreateConeMesh(radius, length);
+                Mesh coneMesh = JetChanges(JsonJetObject) ? CreateConeMesh(1f, 1f, JsonJetObject.sides) : CreateConeMesh(radius, length, JsonJetObject.sides);
                 MeshFilter meshFilter = eventJetObjects[j].AddComponent<MeshFilter>();
                 meshFilter.mesh = coneMesh;
                 EventOutline.Register(eventJetObjects[j], (out List<bool> loops) => EventOutline.Cone(coneMesh, out loops));
@@ -1024,6 +1029,7 @@ namespace VirtueCore.Events
             // wait once there are thousands.
             merging = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
             mergingLabels = new List<int>();
+            mergingOrders = new List<float>();
             try
             {
             (List<GameObject> objects, List<float> times) = CreateTrackObjects(evt?.tracks, units, scale, trackerGeometry,
@@ -1048,6 +1054,7 @@ namespace VirtueCore.Events
                         End = float.IsNaN(line.time_end) ? float.PositiveInfinity : line.time_end
                     });
                     mergingLabels.Add(line.label);
+                    mergingOrders.Add(line.draw_order);
                     continue;
                 }
                 GameObject segment = MakeLine(line, units, scale, (evt.tracks?.Count ?? 0) + j);
@@ -1060,16 +1067,17 @@ namespace VirtueCore.Events
                 objects.Add(segment);
                 times.Add(line.time_ns);
             }
-            MergeSegments(merging, mergingLabels, objects, times);
+            MergeSegments(merging, mergingLabels, mergingOrders, objects, times);
             return (objects, times);
             }
-            finally { merging = null; mergingLabels = null; }
+            finally { merging = null; mergingLabels = null; mergingOrders = null; }
         }
 
         // Pieces gathered for a line field while an event's tracks and lines
         // are made (null: not gathering).
         private static List<VirtueCore.Models.ModelGeometry.LineSpec> merging;
         private static List<int> mergingLabels;   // (each piece's EventLabels label)
+        private static List<float> mergingOrders; // (each piece's draw_order: NaN, none)
         private static bool segmentNamed;
         private static int segmentLabel;      // the track's label
 
@@ -1093,6 +1101,7 @@ namespace VirtueCore.Events
                     Start = showAt, End = float.PositiveInfinity
                 });
                 mergingLabels?.Add(segmentLabel);
+                mergingOrders?.Add(segmentDrawOrder);
                 return;
             }
             times.Add(showAt);
@@ -1106,34 +1115,45 @@ namespace VirtueCore.Events
         // of the event, shown from its first piece's time; never cut away.
         // Pieces with labels of their own (EventLabels: what tour stops name
         // them by) are made into fields of their own, one per label, so a stop
-        // can show or hide them apart.
-        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<int> labels, List<GameObject> objects, List<float> times)
+        // can show or hide them apart; pieces with a draw_order, one per
+        // label and draw_order, each in its band.
+        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<int> labels, List<float> orders,
+                                          List<GameObject> objects, List<float> times)
         {
             if (pieces == null || pieces.Count == 0) return;
             bool mixed = false;
             if (labels != null && labels.Count == pieces.Count)
                 foreach (int l in labels) if (l != 0) { mixed = true; break; }
-            if (!mixed) { MergeSegments(pieces, objects, times, 0); return; }
-            var byLabel = new SortedDictionary<int, List<VirtueCore.Models.ModelGeometry.LineSpec>>();
+            if (orders != null && orders.Count == pieces.Count)
+                foreach (float o in orders) if (EventMaterials.InBand(o)) { mixed = true; break; }
+            if (!mixed) { MergeSegments(pieces, objects, times, 0, float.NaN); return; }
+            var byKey = new SortedDictionary<(int, float), List<VirtueCore.Models.ModelGeometry.LineSpec>>();
             for (int i = 0; i < pieces.Count; i++)
             {
-                if (!byLabel.TryGetValue(labels[i], out var list)) byLabel[labels[i]] = list = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+                int l = labels != null && labels.Count == pieces.Count ? labels[i] : 0;
+                float o = orders != null && orders.Count == pieces.Count && EventMaterials.InBand(orders[i]) ? orders[i] : 0f;
+                if (!byKey.TryGetValue((l, o), out var list)) byKey[(l, o)] = list = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
                 list.Add(pieces[i]);
             }
-            foreach (var kv in byLabel) MergeSegments(kv.Value, objects, times, kv.Key);
+            foreach (var kv in byKey) MergeSegments(kv.Value, objects, times, kv.Key.Item1, kv.Key.Item2);
         }
 
-        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<GameObject> objects, List<float> times, int label)
+        private static void MergeSegments(List<VirtueCore.Models.ModelGeometry.LineSpec> pieces, List<GameObject> objects, List<float> times,
+                                          int label, float drawOrder)
         {
             if (pieces == null || pieces.Count == 0) return;
+            bool banded = EventMaterials.InBand(drawOrder);
             var solid = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
             var through = new List<VirtueCore.Models.ModelGeometry.LineSpec>();
+            // (in a band see-through pieces write depth and glowing ones don't:
+            // those apart)
+            var glowing = banded ? new List<VirtueCore.Models.ModelGeometry.LineSpec>() : through;
             foreach (var p in pieces)
-                (p.Glow < 0f && EventMaterials.IsOpaque(p.Color) ? solid : through).Add(p);
+                (p.Glow >= 0f ? glowing : EventMaterials.IsOpaque(p.Color) ? solid : through).Add(p);
             Shader shader = VirtueCore.Models.ModelGeometry.LineFieldShader;
             if (shader == null) { Debug.LogWarning("[EventGeometry] LineField shader not found; merged event lines won't show."); return; }
             EventMaterials.PrepareDepth();
-            foreach (var group in new[] { solid, through })
+            foreach (var group in banded ? new[] { solid, through, glowing } : new[] { solid, through })
             {
                 if (group.Count == 0) continue;
                 bool opaque = group == solid;
@@ -1154,6 +1174,7 @@ namespace VirtueCore.Events
                 renderer.receiveShadows = false;
                 renderer.enabled = false;
                 if (!opaque) VirtueCore.Models.DepthSorter.Attach(go, true);
+                if (banded) EventMaterials.Band(material, renderer, drawOrder, opaque, glow: group == glowing);
                 float first = float.PositiveInfinity;
                 foreach (var p in group) first = Mathf.Min(first, p.Start);
                 EventLabels.Note(go, label);

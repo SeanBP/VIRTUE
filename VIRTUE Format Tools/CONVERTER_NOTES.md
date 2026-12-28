@@ -37,6 +37,23 @@ what it leaves open, and how each old construct maps exactly.
   it as the last step (only the key's text changes; each file is checked before it's written).
 - A file that still says `group` fails to load with "\"group\" is now \"tags\"".
 
+## The format as revised 2026-12-28 (upgrade_v4.py, the very last step)
+- After `tags_v4.py`, `upgrade_v4.py <root>` rewrites every world and tour into the
+  revised 4.0.0 form (rules in `vworld_upgrade.py`, the same as the batch converter
+  that rewrote the shipped files):
+  - header `units`/`scale` go to the `library.defaults` entry with no `type` or `tags`;
+  - `params` merge into `functions`;
+  - rotation about z is negated;
+  - `name`/`name_position` become `name_tag` {text, position};
+  - `field`/`interp`/`text`/`file` are dropped from objects;
+  - `^` becomes `**`;
+  - a `C` function is added wherever formulas use C;
+  - tours: header `units` go to the untagged defaults entry.
+- Run it once per tree: on files already revised, it would turn rotations about z back.
+- Generators that write 4.0.0 themselves call `vworld_upgrade.upgrade_world` before they
+  write; copies of `vworld_upgrade.py` sit in the Astrophysics and Biochemistry event
+  tools folders. Keep the copies alike.
+
 ## Model objects and event objects (new loader)
 - Anything that depends on time (a `time` field, keyframes, or `t` / `time[..]` in a
   formula after functions are written out) is an event object, wherever it is written;
