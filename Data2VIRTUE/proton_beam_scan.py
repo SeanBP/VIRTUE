@@ -425,6 +425,8 @@ def scan_event(unpol, polar, wsig, eps, spins, seed):
     for k in range(7):
         y = Y0 + DY * math.log1p(10.0 ** k / E_E0) / LA
         objs.append(box([0, round(y, 4), GZ - 0.08], [0, round(y, 4), GZ + 0.08], 0.02, [0.8, 0.8, 0.8, 0.6]))
+        objs.append({"type": "name_tag", "text": ("1 GeV", "10 GeV", "100 GeV", "1 TeV", "10 TeV", "100 TeV", "1 PeV")[k],
+                     "position": [0, round(y, 4), round(GZ - 0.3, 4)]})   # the tick's label, beyond its outer end
     objs.append({"type": "curve", "thickness": 0.07, "color": [1.0, 1.0, 1.0, 0.9], "segment": 1e9, "time": [-1e30, 1e30],
                  "position": ["0", f"{Y0}+s*({DY}*{LU}/{LA:.5f})", f"{GZ}"]})
     print(("polarized" if spins else "unpolarized") + ": slots, partons shown per species", counts, "objects", len(objs))
@@ -471,9 +473,9 @@ def main():
         events.append(scan_event(unpol, polar, wsig, eps, True, a.seed + 1))
     if a.which in ("both", "unpolarized"):
         events.append(scan_event(unpol, polar, wsig, eps, False, a.seed))
-    doc = {"header": {"version": "4.0.0", "title": "Proton beam energy scan",
-                      "units": {"length": "fm", "time": "ys", "energy": "GeV", "angle": "deg"}, "scale": 3e15},
-           "library": {"defaults": [{"type": "events", "time_before": 0, "time_after": E_T, "speed": 0.2, "show_time": False},
+    doc = {"header": {"version": "4.0.0", "title": "Proton beam energy scan"},
+           "library": {"defaults": [{"units": {"length": "fm", "time": "ys", "energy": "GeV", "angle": "deg"}, "scale": 3e15},
+                                    {"type": "events", "time_before": 0, "time_after": E_T, "speed": 0.2, "show_time": False},
                                     {"type": "spheroid", "glow": False}]},
            "events": events}
     with open(a.out, "w", encoding="utf-8") as f:

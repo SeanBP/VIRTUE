@@ -2,10 +2,13 @@
 towers, jet cones and hits. Used by atlas_jive2virtue.py and atlas_ntuple2virtue.py; copy it for converters of
 other experiments.
 
-A world file has a header, a library and a list of events. The header's "include" brings in the detector's model
+A world file has a header, a library and a list of events (the format as revised on 2026-12-28: units in an
+untagged library.defaults entry, named values in "functions", no built-in C). The header's "include" brings in the
+detector's model
 world file, so events line up with the detector without generating it; a path that starts with "/" is resolved
 from the root of the place the events file is in (VIRTUE's data folder or the app), so the file can sit anywhere.
-Lengths here are in mm, times in ns, energies in GeV and angles in radians (the header's units).
+Lengths here are in mm, times in ns, energies in GeV and angles in radians (the file's units entry); the file
+defines C, the speed of light in those units, itself.
 """
 import json
 import math
@@ -22,17 +25,17 @@ def tidy(x, digits=10):
 
 
 def helix_library(b_dir):
-    """Params and functions every track uses. A track is a curve whose position is a function of time: it starts
+    """Named values and functions every track uses. A track is a curve whose position is a function of time: it starts
     at (hx0, hy0, hz0) along the unit vector (hux, huy, huz) and has travelled hd() = C (t - time[0]) (C is the
     speed of light in the file's units). With curvature hk (1/mm) it turns about the field direction (hbx, hby,
     hbz); with hk = 0 it is straight."""
-    params = {"hx0": 0, "hy0": 0, "hz0": 0, "hbx": tidy(b_dir[0]), "hby": tidy(b_dir[1]), "hbz": tidy(b_dir[2])}
+    params = {"C": C_MM_NS, "hx0": 0, "hy0": 0, "hz0": 0, "hbx": tidy(b_dir[0]), "hby": tidy(b_dir[1]), "hbz": tidy(b_dir[2])}
     cr = {"x": "hby*huz-hbz*huy", "y": "hbz*hux-hbx*huz", "z": "hbx*huy-hby*hux"}
     functions = {"hd()": "C*(t-time[0])", "hp()": "hux*hbx+huy*hby+huz*hbz"}
     for a in "xyz":
         functions[f"h{a}()"] = (f"h{a}0+hp()*hd()*hb{a}+sin(hk*hd())/hk*(hu{a}-hp()*hb{a})"
                                f"+(1-cos(hk*hd()))/hk*({cr[a]})")
-    return params, functions
+    return {**params, **functions}
 
 
 def direction(theta, phi):
@@ -53,7 +56,7 @@ def track(position, theta, phi, q_over_p, time, color, B_T=0.0, thickness=None):
         pos = ["hx()", "hy()", "hz()"]
     else:
         pos = ["hx0+hux*hd()", "hy0+huy*hd()", "hz0+huz*hd()"]
-    obj = {"type": "curve", "time": list(time), "color": color, "position": pos, "params": params}
+    obj = {"type": "curve", "time": list(time), "color": color, "position": pos, "functions": params}
     if thickness is not None:
         obj["thickness"] = thickness
     return obj
@@ -74,7 +77,7 @@ BAR = {"type": "hexahedron",          # a sx x sy bar rising sz along its local 
 
 def tower(position, width, length, time, color):
     """A calorimeter tower: a width x width bar of the given length, pointing away from the origin."""
-    return {"collection": "bar", "position": list(position), "params": {"sx": width, "sy": width, "sz": length},
+    return {"collection": "bar", "position": list(position), "functions": {"sx": width, "sy": width, "sz": length},
             "rotation": look_rotation(position), "time": time, "color": color}
 
 
@@ -99,16 +102,17 @@ def world(title, model, events, b_dir=(0.0, 0.0, 1.0), source=None, playback=Non
     """The whole file. model = (path of the detector's model world file, alias); events = list of
     {"text", "color_bar", "objects"}; playback = event defaults (time_before, time_after, speed); segment = the
     length of the straight pieces tracks are drawn with (mm)."""
-    header = {"version": "4.0.0", "title": title, "units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"}}
+    header = {"version": "4.0.0", "title": title}
+    units = {"units": {"length": "mm", "time": "ns", "energy": "GeV", "angle": "rad"}}
     if source:
         header["info"] = {"source": source}
     header["include"] = [{"file": model[0], "as": model[1]}]
-    params, functions = helix_library(b_dir)
+    functions = helix_library(b_dir)
     ev_defaults = {"type": "events", **(playback or {}), "color_bar": {"show": True, "scale": "log"}, "objects": beams()}
     curve = {"type": "curve", "color": [1, 1, 1, 1]}
     if segment:
         curve["segment"] = segment
-    library = {"params": params, "functions": functions, "defaults": [ev_defaults, curve], "collections": {"bar": BAR}}
+    library = {"functions": functions, "defaults": [units, ev_defaults, curve], "collections": {"bar": BAR}}
     return {"header": header, "library": library, "events": events}
 
 

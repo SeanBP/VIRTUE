@@ -40,11 +40,11 @@ These commands produced the files in `examples/`. `atlas_jive2virtue.py` accepts
 
 ## How the conversion works
 
-Everything in this section follows VIRTUE's 4.0.0 world-file format. A copy of the format is in the user guide.
+Everything in this section follows VIRTUE's 4.0.0 world-file format, as revised on 2026-12-28. A copy of the format is in the user guide.
 
 - **Model.** The header's `include` brings in the ATLAS model with the alias `ATLAS`. A converter for another detector names that detector's model file instead.
-- **Frame and units.** Positions are in the ATLAS frame. The header's `units` are mm, ns, GeV and radians. x points toward the center of the LHC and y points upward. VIRTUE mirrors x when it displays the file, as it does for the model.
-- **Tracks and field.** Each charged track is a curve whose position is a helix formula of time. The formula is defined once in the file's library (`hx()`, `hy()`, `hz()`). A track's own params give its start point, direction and curvature `hk`, which is 0.2998 B q/p per meter for the 2 T solenoid. Tracks with no curvature are straight lines. The field direction (`hbx`, `hby`, `hbz`) is `[0, 0, -1]`; in VIRTUE's mirrored display, this reproduces the curvature that ATLAS measures.
+- **Frame and units.** Positions are in the ATLAS frame. The file's units, given in the library's defaults entry without a type or tags, are mm, ns, GeV and radians. The library also defines `C`, the speed of light in these units (299.792458 mm/ns), since VIRTUE has no built-in value. x points toward the center of the LHC and y points upward. VIRTUE mirrors x when it displays the file, as it does for the model.
+- **Tracks and field.** Each charged track is a curve whose position is a helix formula of time. The formula is defined once in the file's library (`hx()`, `hy()`, `hz()`). A track's own `functions` give, as named values, its start point, direction and curvature `hk`, which is 0.2998 B q/p per meter for the 2 T solenoid. Tracks with no curvature are straight lines. The field direction (`hbx`, `hby`, `hbz`) is `[0, 0, -1]`; in VIRTUE's mirrored display, this reproduces the curvature that ATLAS measures.
 - **Where tracks stop.** A track grows from its start point while t runs through its `"time": [start, end]`, so its end time stops it in the right place:
   - inner-detector tracks stop at the transition radiation tracker (TRT), r = 1.08 m and |z| = 2.72 m; the scripts compute this point with the same helix VIRTUE uses;
   - muons continue as straight segments through the calorimeters and the muon spectrometer.
