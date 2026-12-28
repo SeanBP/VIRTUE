@@ -82,7 +82,7 @@ namespace VirtueCore.Events
             // (a glow that changes: GlowChange, read as particles' is)
             GlowChange.Add(go, renderer, GlowChange.SpriteGlow,
                 FormulaValues.GlowAt(hit, hit.time_ns, hit.time_end), hit.time_ns, hit.time_end);
-            EventNameTag.Add(go, hit, rgba, hit.time_ns, hit.time_end);
+            EventNameTag.Add(go, hit, rgba, hit.time_ns, hit.time_end, totScale);
             return go;
         }
 
@@ -431,7 +431,7 @@ namespace VirtueCore.Events
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 HitShape(hitObject, JsonHitObject, totScale, false);
-                EventNameTag.Add(hitObject, JsonHitObject, JsonHitObject.color_rgba, JsonHitObject.time_ns, JsonHitObject.time_end);
+                EventNameTag.Add(hitObject, JsonHitObject, JsonHitObject.color_rgba, JsonHitObject.time_ns, JsonHitObject.time_end, totScale);
                 EventLabels.Note(hitObject, JsonHitObject);
                 eventHitObjects[j] = hitObject;
             }
@@ -465,7 +465,7 @@ namespace VirtueCore.Events
                 VanishAt.Add(eventBlockObjects[j], JsonBlockObject.time_end);
                 ChangingColor.Add(eventBlockObjects[j], ColorFormula.For(JsonBlockObject, JsonBlockObject.color_rgba), JsonBlockObject.time_ns, JsonBlockObject.time_end);
                 BlockShape(eventBlockObjects[j], JsonBlockObject, totScale);
-                EventNameTag.Add(eventBlockObjects[j], JsonBlockObject, JsonBlockObject.color_rgba, JsonBlockObject.time_ns, JsonBlockObject.time_end);
+                EventNameTag.Add(eventBlockObjects[j], JsonBlockObject, JsonBlockObject.color_rgba, JsonBlockObject.time_ns, JsonBlockObject.time_end, totScale);
                 EventLabels.Note(eventBlockObjects[j], JsonBlockObject);
             }
             return (eventBlockObjects, blockTimeData);
@@ -531,15 +531,38 @@ namespace VirtueCore.Events
             return (objects, times);
         }
 
-        // A glowing spheroid that can join its event's glow batch: one whose
-        // sizes and turn never change (its place, colour and glow may) and
-        // which has no name tag. The others are objects of their own
+        // A glowing spheroid that can join its event's glow batch: one with
+        // no name tag (its place, colour, glow, sizes and turn may all
+        // change; one whose sizes or turn change goes in a batch of such,
+        // GlowBatch.Item.shapeAt). Named ones are objects of their own
         // (StretchedGlow).
         private static bool Batchable(Hexahedrons data) =>
-            data != null && data.IsSpheroid && data.Glows && string.IsNullOrEmpty(data.name) &&
-            !FormulaValues.Has(data, "spheroid_size") && !FormulaValues.Has(data, "rotation");
+            data != null && data.IsSpheroid && data.Glows && string.IsNullOrEmpty(data.name);
 
-        [ThreadStatic] private static float[] placeBuffer;
+        [ThreadStatic] private static float[] placeBuffer, sizeBuffer, turnBuffer;
+
+        // S = M M^T for sizes `sz` (file units, across) times `metres`, turned
+        // by Euler angles `e` (degrees, file order) as its object would be:
+        // Unity's turn (z, then x, then y; y mirrored with x), worked out
+        // here as the batch's worker threads call it.
+        private static void Spheroid(float[] sz, float[] e, float metres, float[] into)
+        {
+            const double D = Math.PI / 180.0;
+            double ax = e[0] * D, ay = -e[1] * D, az = e[2] * D;
+            double cx = Math.Cos(ax), sx = Math.Sin(ax), cy = Math.Cos(ay), sy = Math.Sin(ay), cz = Math.Cos(az), sz2 = Math.Sin(az);
+            // R = Ry Rx Rz
+            double r00 = cy * cz + sy * sx * sz2, r01 = -cy * sz2 + sy * sx * cz, r02 = sy * cx;
+            double r10 = cx * sz2, r11 = cx * cz, r12 = -sx;
+            double r20 = -sy * cz + cy * sx * sz2, r21 = sy * sz2 + cy * sx * cz, r22 = cy * cx;
+            double h0 = 0.5 * Math.Abs(sz[0]) * metres, h1 = 0.5 * Math.Abs(sz[1]) * metres, h2 = 0.5 * Math.Abs(sz[2]) * metres;
+            h0 *= h0; h1 *= h1; h2 *= h2;
+            into[0] = (float)(r00 * r00 * h0 + r01 * r01 * h1 + r02 * r02 * h2);
+            into[1] = (float)(r10 * r10 * h0 + r11 * r11 * h1 + r12 * r12 * h2);
+            into[2] = (float)(r20 * r20 * h0 + r21 * r21 * h1 + r22 * r22 * h2);
+            into[3] = (float)(r00 * r10 * h0 + r01 * r11 * h1 + r02 * r12 * h2);
+            into[4] = (float)(r00 * r20 * h0 + r01 * r21 * h1 + r02 * r22 * h2);
+            into[5] = (float)(r10 * r20 * h0 + r11 * r21 * h1 + r12 * r22 * h2);
+        }
 
         // Its GlowBatch item, in metres before display scale (metres: metres
         // per file unit, totScale over the glows' display scale): S from its
@@ -576,12 +599,29 @@ namespace VirtueCore.Events
                 var fixedAt = new Vector3(-p0[0] * metres, p0[1] * metres, p0[2] * metres);
                 at = (double t, out Vector3 w) => { w = fixedAt; return true; };
             }
+            // (sizes or a turn that change: S worked out at any time, on the
+            // batch's worker threads)
+            Func<double, float[], float[]> shapeAt = null;
+            bool sizes = FormulaValues.Has(data, "spheroid_size"), turns = FormulaValues.Has(data, "rotation");
+            if (sizes || turns)
+            {
+                shapeAt = (t, into) =>
+                {
+                    double tc = Math.Min(Math.Max(t, start), end);
+                    float[] s = sizes ? FormulaValues.At(data, "spheroid_size", sz, tc, sizeBuffer ??= new float[3]) : sz;
+                    float[] r = turns ? FormulaValues.At(data, "rotation", e, tc, turnBuffer ??= new float[3]) : e;
+                    Spheroid(s, r, metres, into);
+                    return into;
+                };
+                // (its widest at the start: the size its curve's error is measured in)
+            }
             return new GlowBatch.Item
             {
                 start = start, end = end,
                 at = at,
                 size = widest,
                 axes = new[] { S(0, 0), S(1, 1), S(2, 2), S(0, 1), S(0, 2), S(1, 2) },
+                shapeAt = shapeAt,
                 color = data.color_rgba != null && data.color_rgba.Length >= 4 ? data.color_rgba : new float[] { 1f, 1f, 1f, 1f },
                 colorAt = data.colorAt,
                 glow = data.glow,
@@ -679,7 +719,7 @@ namespace VirtueCore.Events
                 VanishAt.Add(hexahedron, data.time_end);
                 ChangingColor.Add(hexahedron, ColorFormula.For(data, data.color_rgba), data.time_ns, data.time_end);
                 HexahedronShape(hexahedron, data, totScale);
-                EventNameTag.Add(hexahedron, data, data.color_rgba, data.time_ns, data.time_end);
+                EventNameTag.Add(hexahedron, data, data.color_rgba, data.time_ns, data.time_end, totScale);
                 EventLabels.Note(hexahedron, data);
                 objects[j] = hexahedron;
             }
@@ -713,7 +753,7 @@ namespace VirtueCore.Events
                 VanishAt.Add(eventClusterObjects[j], JsonClusterObject.time_end);
                 ChangingColor.Add(eventClusterObjects[j], ColorFormula.For(JsonClusterObject, JsonClusterObject.color_rgba), JsonClusterObject.time_ns, JsonClusterObject.time_end);
                 ClusterShape(eventClusterObjects[j], JsonClusterObject, totScale);
-                EventNameTag.Add(eventClusterObjects[j], JsonClusterObject, JsonClusterObject.color_rgba, JsonClusterObject.time_ns, JsonClusterObject.time_end);
+                EventNameTag.Add(eventClusterObjects[j], JsonClusterObject, JsonClusterObject.color_rgba, JsonClusterObject.time_ns, JsonClusterObject.time_end, totScale);
                 EventLabels.Note(eventClusterObjects[j], JsonClusterObject);
             }
             return (eventClusterObjects, clusterTimeData);
@@ -763,7 +803,7 @@ namespace VirtueCore.Events
                 VanishAt.Add(eventJetObjects[j], JsonJetObject.time_end);
                 ChangingColor.Add(eventJetObjects[j], ColorFormula.For(JsonJetObject, JsonJetObject.color_rgba), JsonJetObject.time_ns, JsonJetObject.time_end);
                 JetShape(eventJetObjects[j], JsonJetObject, totScale);
-                EventNameTag.Add(eventJetObjects[j], JsonJetObject, JsonJetObject.color_rgba, JsonJetObject.time_ns, JsonJetObject.time_end);
+                EventNameTag.Add(eventJetObjects[j], JsonJetObject, JsonJetObject.color_rgba, JsonJetObject.time_ns, JsonJetObject.time_end, totScale);
                 EventLabels.Note(eventJetObjects[j], JsonJetObject);
             }
 
@@ -915,7 +955,7 @@ namespace VirtueCore.Events
                 {
                     AddPathTrack(track.path, units, scale, track.segment, trackSegmentLength, own,
                         lineWidth, color, order, eventTracks, eventTrackTimes);
-                    EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
+                    EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd, units * scale);
                     NoteSegments(eventTracks, firstSegment, track);
                     continue;
                 }
@@ -950,7 +990,7 @@ namespace VirtueCore.Events
 
                     AddSegment(eventTracks, eventTrackTimes, startPosition * scale, endPosition * scale, lineWidth, color, order, t + seg + startTime);
                 }
-                EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd);
+                EventNameTag.AddTrack(eventTracks, firstSegment, track, segmentStart, segmentEnd, units * scale);
                 NoteSegments(eventTracks, firstSegment, track);
             }
 
@@ -1015,7 +1055,7 @@ namespace VirtueCore.Events
                 renderer.SetPosition(0, new Vector3(-line.start[0], line.start[1], line.start[2]) * (units * scale));
                 renderer.SetPosition(1, new Vector3(-line.end[0], line.end[1], line.end[2]) * (units * scale));
                 VanishAt.Add(segment, line.time_end);
-                EventNameTag.Add(segment, line, line.color_rgba, line.time_ns, line.time_end);
+                EventNameTag.Add(segment, line, line.color_rgba, line.time_ns, line.time_end, units * scale);
                 EventLabels.Note(segment, line);
                 objects.Add(segment);
                 times.Add(line.time_ns);

@@ -175,18 +175,17 @@ namespace VirtueCore.Tours
         public bool wait = true;
 
         // The color bar while the scene shows (stops and transitions alike):
-        // hidden in tours unless the scene asks (SceneFormat writes "show").
+        // hidden in tours unless the scene's event block asks for it
+        // (SceneFormat moves event.color_bar here).
         public TourColorBar color_bar = new TourColorBar();
     }
 
-    // A tour scene's "color_bar": {"show", "scale" ("lin" | "log"; missing:
-    // the event file's), "range" ([min, max] labels; missing: the event's)}.
+    // A tour scene's event.color_bar: {"show": true | false} only; what the
+    // bar shows is always the world file's (Sean 2026-12-27).
     [System.Serializable]
     public class TourColorBar
     {
         public bool show;
-        public string scale = "";
-        public float[] range = new float[0];
     }
 
     [System.Serializable]

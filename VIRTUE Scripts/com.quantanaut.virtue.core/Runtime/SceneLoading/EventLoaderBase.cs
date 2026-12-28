@@ -120,8 +120,11 @@ namespace VirtueCore.SceneLoading
         private Vector3 bFieldDirection = Vector3.forward;
         private float[] trackerGeometry;
 
-        // (also read by DevProbe, by name)
-        public string filename = "Particle Physics/BNL/EIC/ePIC.vworld.json";
+        // (also read by DevProbe, by name.) Not serialized: the scenes still
+        // hold an old name ("BNL/ePIC Events.json") that would override this
+        // and, after the renames, match no file.
+        [NonSerialized] public string filename = StartupFile;
+        private const string StartupFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
         protected string lastFilename = null;
         private string targetVersion = VirtueCore.Shared.FileFormat.Version;
         // Only format FileFormat.Version is read: no older versions.
@@ -414,7 +417,10 @@ namespace VirtueCore.SceneLoading
             }
             else
             {
-                // No listed event files (none at all, or all hidden): start empty.
+                // No listed event files (none at all, or all hidden): start
+                // empty; files listed but not the startup one: a broken build.
+                if (fileNames != null && fileNames.Count > 0)
+                    Debug.LogError("Startup file not found: " + filename + " (" + fileNames.Count + " files listed)");
                 ShowEmptyEvent();
                 FileSelection.ShowSelection(fileDropdown, -1);
                 return;
@@ -987,7 +993,8 @@ namespace VirtueCore.SceneLoading
             try
             {
                 if (reading.IsFaulted)
-                    throw reading.Exception.InnerException ?? reading.Exception;
+                    // (rethrown with the worker thread's stack, for the log)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reading.Exception.InnerException ?? reading.Exception).Throw();
                 (fileContents, eventDataWrapper) = reading.Result;
 
                 headerVersion = eventDataWrapper.header.version;
@@ -996,7 +1003,7 @@ namespace VirtueCore.SceneLoading
             {
                 bar?.Hide();
                 errorText.text = "Error reading world file: " + ex.Message;
-                UnityEngine.Debug.LogError("Error reading world file: " + ex.Message);
+                UnityEngine.Debug.LogError("Error reading world file: " + ex);
                 // Finish the load as "nothing loaded" -- leaving loadingEvent set
                 // here used to leave anything waiting for the load (starting or
                 // leaving a tour, the next file) waiting forever.
@@ -1529,26 +1536,22 @@ namespace VirtueCore.SceneLoading
             }
         }
 
-        // A tour scene's color bar (its "color_bar"): in a tour the bar shows
-        // only for a scene that asks for it, in its scale (else the event
-        // file's), labelled with its range (else the event's).
+        // A tour scene's color bar (its event block's "color_bar": {"show"}):
+        // in a tour the bar shows only for a scene that asks for it; what it
+        // shows (scale, range, labels) is always the world file's (Sean
+        // 2026-12-27).
         private VirtueCore.Tours.TourColorBar tourBar;
-        private float?[] tourMin = new float?[1], tourMax = new float?[1];
-        private readonly VirtueCore.Shared.EnergyLabels tourMinLabel = new VirtueCore.Shared.EnergyLabels();
-        private readonly VirtueCore.Shared.EnergyLabels tourMaxLabel = new VirtueCore.Shared.EnergyLabels();
 
         public void SetTourColorBar(VirtueCore.Tours.TourColorBar bar)
         {
             tourBar = bar != null && bar.show ? bar : null;
-            // (new arrays, so the labels are made again)
-            bool ranged = tourBar != null && tourBar.range != null && tourBar.range.Length == 2;
-            tourMin = new float?[] { ranged ? tourBar.range[0] : (float?)null };
-            tourMax = new float?[] { ranged ? tourBar.range[1] : (float?)null };
         }
 
         private void TourColorBar()
         {
-            if (tourBar == null)
+            // (none in the world file: none in the tour either)
+            bool log = color_bar != null && color_bar.Contains("log");
+            if (tourBar == null || !log && !(color_bar != null && color_bar.Contains("lin")))
             {
                 MaxText.text = "";
                 MinText.text = "";
@@ -1556,15 +1559,9 @@ namespace VirtueCore.SceneLoading
                 LinColorbar.SetActive(false);
                 return;
             }
-            bool log = !string.IsNullOrEmpty(tourBar.scale) ? tourBar.scale == "log" : color_bar != null && color_bar.Contains("log");
             LogColorbar.SetActive(log);
             LinColorbar.SetActive(!log);
-            if (tourMin[0] != null)
-            {
-                MinText.text = tourMinLabel.Get(tourMin, 0, energy_unit);
-                MaxText.text = tourMaxLabel.Get(tourMax, 0, energy_unit);
-            }
-            else if (maxTexts != null && iEvt >= 0 && iEvt < maxTexts.Length && maxTexts[iEvt] != null && minTexts[iEvt] != null)
+            if (maxTexts != null && iEvt >= 0 && iEvt < maxTexts.Length && maxTexts[iEvt] != null && minTexts[iEvt] != null)
             {
                 MaxText.text = maxLabels.Get(maxTexts, iEvt, energy_unit);
                 MinText.text = minLabels.Get(minTexts, iEvt, energy_unit);

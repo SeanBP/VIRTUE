@@ -1205,66 +1205,39 @@ namespace VirtueCore.Models
         private static bool Tagged(string name) =>
             !string.IsNullOrEmpty(name) && !VirtueCore.Events.NameTagLabel.InTour;
 
-        // A model object's name tag: its name in a bubble (NameTagBubble),
-        // facing the camera, with a line from the bubble's bottom to the
-        // object's nearest point. Every tag sits the same way from its object,
-        // up and to the right of the corner of its bounds (+x, +y, +z), unless
-        // the object gives "name_position": then the bubble's bottom is there,
-        // from the object's position. The tag follows the object
-        // (ModelNameTag), so the explode slider carries it along.
+        // A model object's name tag: its name in a bubble, facing the camera
+        // and the same size on screen at any distance, with a line from the
+        // bubble's bottom to the object's nearest point. Every tag sits the
+        // same way from its object, up and to the right of the corner of its
+        // bounds (+x, +y, +z), unless the object gives "name_position": then
+        // the bubble's bottom is there, from the object's position. Drawn with
+        // every other model tag (NameTagBatch); the tag follows the object
+        // (ModelNameTag), so the explode slider carries it along. One handle
+        // object stands for the tag (its text, line and pivot alike): turned
+        // on and off with the tag switch.
         public static NameTagResult CreateNameTag(GameObject gameObject, string name, float[] rot, int renderQueue, float lineThickness)
         {
             Transform part = gameObject.transform;
             MeshFilter filter = gameObject.GetComponent<MeshFilter>();
             Mesh mesh = filter != null ? filter.sharedMesh : null;
 
-            // The text in its bubble, its bottom middle at the pivot.
-            GameObject pivotObject = new GameObject("Text Pivot");
-            GameObject textObject = new GameObject("NameTagText");
-            TextMesh textMesh = VirtueCore.Events.NameTagBubble.Text(textObject, name);
-            Vector3 bottom = VirtueCore.Events.NameTagBubble.Add(textMesh, false);
-            textObject.transform.SetParent(pivotObject.transform, false);
-            textObject.transform.localPosition = -bottom;
-            pivotObject.transform.localScale = new Vector3(TagScale, TagScale, TagScale);
-            float height = VirtueCore.Events.NameTagBubble.LastHeight * TagScale;   // (the bubble's, in Unity units)
-
+            bool placed = tagOffset != null && tagOffset.Length >= 3;
             Vector3 at;
-            if (tagOffset != null && tagOffset.Length >= 3)
+            if (placed)
             {
                 Vector3 origin = tagOrigin ?? part.position;
                 at = origin + new Vector3(-tagOffset[0], tagOffset[1], tagOffset[2]) * tagUnits;
             }
-            else
-            {
-                Bounds b = WorldBounds(part, mesh);
-                at = b.max + new Vector3(0.4f, 0.6f, 0f) * height;
-            }
+            else at = WorldBounds(part, mesh).max;
             Vector3 end = mesh != null ? NearestOnMesh(part, mesh, at) : part.position;
 
-            // The line, from the bubble's bottom to the object.
-            GameObject lineObject = new GameObject("Name Tag Line");
-            LineRenderer lineRenderer = lineObject.AddComponent<LineRenderer>();
-            lineRenderer.sharedMaterial = SharedMaterials.ModelLine();
-            lineRenderer.startWidth = lineThickness;
-            lineRenderer.endWidth = lineThickness;
-            lineRenderer.positionCount = 2;
-            lineRenderer.useWorldSpace = true;
-            lineRenderer.SetPosition(0, at);
-            lineRenderer.SetPosition(1, end);
-            lineObject.transform.SetParent(pivotObject.transform, false);
-            lineObject.SetActive(false);
-
-            pivotObject.transform.position = at;
-            var follow = textObject.AddComponent<VirtueCore.Events.ModelNameTag>();
-            follow.Set(part, pivotObject.transform, lineRenderer, part.InverseTransformPoint(at), part.InverseTransformPoint(end), lineThickness);
-            textObject.SetActive(false);
-
-            return new NameTagResult { Text = textObject, Line = lineObject, Pivot = pivotObject };
+            var handle = new GameObject("Name Tag");
+            handle.transform.position = at;
+            handle.AddComponent<VirtueCore.Events.ModelNameTag>()
+                  .Set(part, name, part.InverseTransformPoint(at), part.InverseTransformPoint(end), !placed);
+            handle.SetActive(false);
+            return new NameTagResult { Text = handle, Line = handle, Pivot = handle };
         }
-
-        // A model tag's size: its text at this scale (Unity units per the
-        // text's own), as model tags always were.
-        private const float TagScale = 0.3f;
 
         // A piece's bounds in world space (its mesh's corners moved), or its
         // position alone without a mesh.
@@ -1303,7 +1276,7 @@ namespace VirtueCore.Models
         }
 
         // (the usual closest-point test: a corner, an edge or the face)
-        private static Vector3 NearestOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        internal static Vector3 NearestOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
         {
             Vector3 ab = b - a, ac = c - a, ap = p - a;
             float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);

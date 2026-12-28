@@ -85,7 +85,7 @@ namespace VirtueCore.Events
 
         // Formula fields that are lengths (the others: angles, glow).
         private static readonly HashSet<string> LengthFields = new HashSet<string>
-            { "position", "size", "length", "granularity", "width", "thickness", "corners", "profile_zr", "spheroid_size" };
+            { "position", "size", "length", "granularity", "width", "thickness", "corners", "profile_zr", "spheroid_size", "name_position" };
 
         private static List<T> Converted<T>(List<T> list, double per, double by) where T : EventObject
         {
@@ -111,6 +111,7 @@ namespace VirtueCore.Events
                 foreach (var kv in x.formulas)
                     c.formulas[kv.Key] = Array.ConvertAll(kv.Value, f => Wrap(f, LengthFields.Contains(kv.Key)));
             }
+            c.name_position = Ls(c.name_position);
             switch (c)
             {
                 case Hits o:
@@ -254,7 +255,31 @@ namespace VirtueCore.Events
                 }
                 return pl.Turned(e);
             }
+            // (an offset that changes, a tag's name_position: turned and
+            // scaled with the object, not moved)
+            float[] Offset(string key, float[] v)
+            {
+                if (v == null || v.Length < 3) return v;
+                var a = F(key);
+                if (a != null)
+                {
+                    var f = (Func<double, double>[])a.Clone();
+                    double v0 = v[0], v1 = v[1], v2 = v[2];
+                    double At(int k, double t) => k < f.Length && f[k] != null ? f[k](t) : (k == 0 ? v0 : k == 1 ? v1 : v2);
+                    var g = new Func<double, double>[3];
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int r = i;
+                        g[i] = t => pl.m[3 * r] * At(0, t) + pl.m[3 * r + 1] * At(1, t) + pl.m[3 * r + 2] * At(2, t);
+                    }
+                    fs[key] = g;
+                }
+                var o = new float[3];
+                for (int r = 0; r < 3; r++) o[r] = (float)(pl.m[3 * r] * v[0] + pl.m[3 * r + 1] * v[1] + pl.m[3 * r + 2] * v[2]);
+                return o;
+            }
             void Times(ref float time, ref float timeNs, ref float timeEnd) { time = P(time); timeNs = P(timeNs); timeEnd = P(timeEnd); }
+            c.name_position = Offset("name_position", c.name_position);
             switch (c)
             {
                 case Particle o:
@@ -767,6 +792,7 @@ namespace VirtueCore.Events
                 values == null ? null : (float[])FormulaValues.At(o, key, values, t, new float[values.Length]).Clone();
             // (a glow formula's value is kept within 0 to 1: it always glows)
             if (FormulaValues.Has(o, "glow")) o.glow = Math.Max(0f, Math.Min(1f, One("glow", 1f)));
+            if (FormulaValues.Has(o, "name_position")) o.name_position = Many("name_position", o.name_position);
             switch (o)
             {
                 case Particle p:

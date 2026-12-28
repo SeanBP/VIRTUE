@@ -26,6 +26,12 @@
 // and COLOR (xy, xz, yz), its outline the ellipse of V S V^T's top-left
 // 2 x 2 in view space, half-axes under a pixel drawn a pixel wide and
 // dimmer by the ratio.
+//
+// With VIRTUE_SHAPED (a batch of glowing spheroids whose stretch or turn
+// changes, GlowBatch.Item.shapeAt), S is given at the two times instead and
+// blended straight between them: xx, yy, zz in NORMAL and COLOR, xy in the
+// places' w, xz in their changes' w, yz in TEXCOORD4/7's y. Then drawn as
+// with VIRTUE_STRETCHED.
 Shader "Hidden/VIRTUE/EventGlow"
 {
     Properties
@@ -53,7 +59,7 @@ Shader "Hidden/VIRTUE/EventGlow"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
-            #pragma multi_compile_local __ VIRTUE_STRETCHED
+            #pragma multi_compile_local __ VIRTUE_STRETCHED VIRTUE_SHAPED
             #pragma target 3.0
             #include "UnityCG.cginc"
 
@@ -80,6 +86,10 @@ Shader "Hidden/VIRTUE/EventGlow"
             #ifdef VIRTUE_STRETCHED
                 float3 sd : NORMAL;          // S: xx, yy, zz
                 float4 so : COLOR;           //    xy, xz, yz
+            #endif
+            #ifdef VIRTUE_SHAPED
+                float3 sd0 : NORMAL;         // S's xx, yy, zz at one time
+                float3 sd1 : COLOR;          //   and at the other
             #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -112,13 +122,21 @@ Shader "Hidden/VIRTUE/EventGlow"
                 float3 view = UnityObjectToViewPos(p.xyz);
                 float w = mul(UNITY_MATRIX_P, float4(view, 1)).w;   // 1 in an orthographic view
 
-            #ifdef VIRTUE_STRETCHED
+            #if defined(VIRTUE_STRETCHED) || defined(VIRTUE_SHAPED)
                 // S in view space, V S V^T, grown as the size is; the outline
                 // the ellipse of its top-left 2 x 2, by its axes.
+              #ifdef VIRTUE_SHAPED
+                float3 sd = lerp(v.sd0, v.sd1, s);
+                float3 so = float3(lerp(v.p0.w, v.p1.w, s), lerp(v.v0.w, v.v1.w, s), lerp(v.g0.y, v.g1.y, s));
+                float3x3 S = float3x3(sd.x, so.x, so.y,
+                                      so.x, sd.y, so.z,
+                                      so.y, so.z, sd.z) * (_Grow * _Grow);
+              #else
                 float grown = (v.p0.w > 0.0 && v.p1.w > 0.0 ? max(p.w, 0.0) : 1.0) * _Grow;
                 float3x3 S = float3x3(v.sd.x, v.so.x, v.so.y,
                                       v.so.x, v.sd.y, v.so.z,
                                       v.so.y, v.so.z, v.sd.z) * (grown * grown);
+              #endif
                 float3x3 V = (float3x3)UNITY_MATRIX_MV;
                 float3x3 SV = mul(mul(V, S), transpose(V));
                 float ea = SV[0][0], eb = SV[0][1], ec = SV[1][1];

@@ -118,21 +118,24 @@ namespace VirtueCore.Events
             {
                 var s = new Set { label = label };
                 var plain = new List<GlowBatch.Item>(items.Count);
-                List<GlowBatch.Item> plainStretched = null;
-                Dictionary<float, List<GlowBatch.Item>> bands = null, bandsStretched = null;
+                List<GlowBatch.Item> plainStretched = null, plainShaped = null;
+                Dictionary<float, List<GlowBatch.Item>> bands = null, bandsStretched = null, bandsShaped = null;
                 foreach (GlowBatch.Item item in items)
                 {
                     // (stretched glows, GlowBatch.Item.axes, go in batches of
-                    // their own: another vertex layout and shader variant)
-                    bool stretched = item.axes != null;
+                    // their own: another vertex layout and shader variant;
+                    // those whose shape changes, Item.shapeAt, in others again)
+                    bool shaped = item.shapeAt != null, stretched = !shaped && item.axes != null;
                     if (!VirtueCore.Shared.EventMaterials.InBand(item.drawOrder))
                     {
-                        if (stretched) (plainStretched ??= new List<GlowBatch.Item>()).Add(item);
+                        if (shaped) (plainShaped ??= new List<GlowBatch.Item>()).Add(item);
+                        else if (stretched) (plainStretched ??= new List<GlowBatch.Item>()).Add(item);
                         else plain.Add(item);
                         continue;
                     }
-                    var into = stretched ? (bandsStretched ??= new Dictionary<float, List<GlowBatch.Item>>())
-                                         : (bands ??= new Dictionary<float, List<GlowBatch.Item>>());
+                    var into = shaped ? (bandsShaped ??= new Dictionary<float, List<GlowBatch.Item>>())
+                             : stretched ? (bandsStretched ??= new Dictionary<float, List<GlowBatch.Item>>())
+                             : (bands ??= new Dictionary<float, List<GlowBatch.Item>>());
                     if (!into.TryGetValue(item.drawOrder, out var list)) into[item.drawOrder] = list = new List<GlowBatch.Item>();
                     list.Add(item);
                 }
@@ -143,6 +146,9 @@ namespace VirtueCore.Events
                 if (plainStretched != null) s.banded.Add(new GlowBatch(plainStretched, scale));
                 if (bandsStretched != null)
                     foreach (var kv in bandsStretched) s.banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
+                if (plainShaped != null) s.banded.Add(new GlowBatch(plainShaped, scale));
+                if (bandsShaped != null)
+                    foreach (var kv in bandsShaped) s.banded.Add(new GlowBatch(kv.Value, scale, kv.Key));
                 return s;
             }
 
@@ -198,6 +204,8 @@ namespace VirtueCore.Events
             public bool still;              // a bent curve none of whose points move
             public bool placed;             // (still, and placed)
             public float units = 1f;        // metres per its event's length unit (EventParticles.Units)
+            public TagPoint point;          // (its tag's line end)
+            public float[] offsetNow;       // (its name_position now)
         }
 
         // A particle given a "name": its tag follows it while it shows.
@@ -206,9 +214,13 @@ namespace VirtueCore.Events
             public Item item;
             public string name;
             public float radius;                    // metres, before display scale
+            public float units;                     // metres per its file length unit, before display scale
+            public Particle particle;               // (its name_position)
             public Func<double, double>[] colorAt;
             public float peak;
             public NameTagLabel tag;                // made when it first shows
+            public TagBall ball;
+            public float[] offsetNow;
         }
 
         private readonly List<Tagged> headerTags = new List<Tagged>();
@@ -332,7 +344,7 @@ namespace VirtueCore.Events
             if (string.IsNullOrEmpty(p.name)) return null;
             return new Tagged
             {
-                item = item, name = p.name, radius = 0.5f * p.size * u.units, colorAt = p.colorAt,
+                item = item, name = p.name, radius = 0.5f * p.size * u.units, units = u.units, particle = p, colorAt = p.colorAt,
                 peak = NameTagLabel.PeakAlpha(p.colorAt, p.color_rgba, item.start, item.end)
             };
         }
@@ -354,8 +366,15 @@ namespace VirtueCore.Events
                     if (!MakeTags) continue;
                     g.tag = new NameTagLabel(g.name);
                 }
-                g.tag.Show(VirtueCore.Shared.WorldOrigin.ToRender(world * scale), g.radius * scale,
-                    NameTagLabel.AlphaOf(g.colorAt, t, g.peak));
+                // (a ball: its tag up and to the right of its bounds' corner,
+                // or at its name_position, the line to its surface)
+                Vector3 centre = VirtueCore.Shared.WorldOrigin.ToRender(world * scale);
+                float r = g.radius * scale;
+                g.ball ??= new TagBall();
+                g.ball.centre = centre;
+                g.ball.radius = r;
+                g.tag.Show(new Bounds(centre, Vector3.one * (2f * r)), centre, Quaternion.identity, g.units * scale,
+                    EventNameTag.OffsetAt(g.particle, t, ref g.offsetNow), g.ball, NameTagLabel.AlphaOf(g.colorAt, t, g.peak));
             }
         }
 
@@ -427,9 +446,13 @@ namespace VirtueCore.Events
                     if (m.peak < 0f)
                         m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);
                     m.tag ??= new NameTagLabel(m.line.name);
-                    Vector3 at = middle != null ? m.points[m.points.Length / 2] : 0.5f * (la + lb);
-                    m.tag.Show(m.renderer.transform.TransformPoint(at), m.renderer.startWidth,
-                        NameTagLabel.AlphaOf(m.line.colorAt, t, m.peak));
+                    // (at its middle point along it, s = 0.5 by length)
+                    Vector3 mid = m.renderer.transform.TransformPoint(
+                        middle != null ? EventNameTag.MiddleAlong(m.points, m.points.Length) : 0.5f * (la + lb));
+                    m.point ??= new TagPoint();
+                    m.point.at = mid;
+                    m.tag.Show(new Bounds(mid, Vector3.one * m.renderer.startWidth), mid, Quaternion.identity, m.units * scale,
+                        EventNameTag.OffsetAt(m.line, t, ref m.offsetNow), m.point, NameTagLabel.AlphaOf(m.line.colorAt, t, m.peak));
                 }
             }
         }

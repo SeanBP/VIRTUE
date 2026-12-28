@@ -120,6 +120,11 @@ namespace VirtueCore.Events
         // Optional, as on model components: a name tag shown over the object
         // while it shows, following it (see EventNameTags).
         public string name = "";
+        // Optional: where its tag's bubble sits (its bottom), from the
+        // object's position, in the file's length unit, turned with the
+        // object; numbers, or formulas of t / keys (FormulaFields). Fewer than
+        // 3 values: the standard place (EventNameTags).
+        public float[] name_position;
         // What a tour stop's objects.show / objects.outline name it by
         // (SceneFormat; see EventLabels): its tags, whether it is one of the
         // top file's top-level objects rather than an event's own, and the

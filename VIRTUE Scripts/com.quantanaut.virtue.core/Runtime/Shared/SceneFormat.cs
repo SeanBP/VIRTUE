@@ -1434,11 +1434,7 @@ namespace VirtueCore.Shared
         {
             for (int i = 0; i < objs.Count; i++)
                 if (objs[i] is Dictionary<string, object> o)
-                {
                     Check(o, ObjectFields, where + ", object " + i);
-                    if (inEvent && o.ContainsKey("name_position"))
-                        throw new FormatException(where + ", object " + i + ": \"name_position\" works on static objects only");
-                }
         }
 
         private static void Check(Dictionary<string, object> d, HashSet<string> known, string where)
@@ -1660,6 +1656,9 @@ namespace VirtueCore.Shared
             root.ContainsKey("stops") ||
             root.ContainsKey("scenes") && root.TryGetValue("header", out object h) && h is Dictionary<string, object> hd && hd.ContainsKey("include");
 
+        private static readonly HashSet<string> TourHeaderFields = new HashSet<string>
+            { "version", "title", "units", "include", "hidden", "camera_editor", "info" };
+
         // A 4.0.0 tour as the old tour layout. files: the old header's
         // model_file / event_file (the loader's names for the tour's files);
         // eventsText: the events file the tour plays (event names to indices,
@@ -1688,13 +1687,21 @@ namespace VirtueCore.Shared
             // model's alias in that file ("sky/Stars").
             string tourAlias = header.TryGetValue("include", out object incv) && incv is List<object> inc && inc.Count > 0 &&
                                inc[0] is Dictionary<string, object> first && first.TryGetValue("as", out object asv) ? asv as string : null;
+            // (the moving objects' references take it off even when the
+            // file is its own model, named by the same alias: "S/shaped" is
+            // the top file's event "shaped", as the bare "shaped" is)
+            string eventAlias = tourAlias;
             if (tourAlias == modelAlias) tourAlias = null;
             // The old header as it was (its version keeps its numbering rules),
             // with the new one's own fields on top.
             var oh = files != null ? new Dictionary<string, object>(files) : new Dictionary<string, object> { { "version", "4.0.0" } };
             oh.Remove("defaults");
             foreach (var kv in header)
+            {
+                if (!TourHeaderFields.Contains(kv.Key))
+                    throw new FormatException("header: unknown field \"" + kv.Key + "\"" + NameTagHint(kv.Key));
                 if (kv.Key != "version" && kv.Key != "include") oh[kv.Key] = kv.Value;
+            }
             List<StopDefault> defs = TourDefaults(root);
             // (each distinct set of defaults a stop gets, in the old layout)
             var oldDefaults = new Dictionary<string, Dictionary<string, object>>();
@@ -1745,11 +1752,11 @@ namespace VirtueCore.Shared
                     if (path == null) stopCount++;
                     Dictionary<string, object> d = StopDefaults(defs, s, "scene " + i, out string key);
                     var defObjects = d != null && d.TryGetValue("objects", out object dov) ? dov as Dictionary<string, object> : null;
-                    Dictionary<string, object> o = OldScene(s, names, modelAlias, tourAlias, "scene " + i, defObjects ?? NoDefaults, eventLabels);
+                    Dictionary<string, object> o = OldScene(s, names, modelAlias, tourAlias, "scene " + i, defObjects ?? NoDefaults, eventLabels, eventAlias);
                     if (d != null)
                     {
                         if (!oldDefaults.TryGetValue(key, out Dictionary<string, object> od))
-                            oldDefaults[key] = od = OldScene(d, names, modelAlias, tourAlias, "library.defaults", null);
+                            oldDefaults[key] = od = OldScene(d, names, modelAlias, tourAlias, "library.defaults", null, null, eventAlias);
                         FillStop(o, od);
                     }
                     if (path != null)
@@ -1772,31 +1779,19 @@ namespace VirtueCore.Shared
             return new Dictionary<string, object> { { "header", oh }, { "scenes", scenes } };
         }
 
-        // A tour scene's color_bar, checked, with "show" written (given: true
-        // unless it says otherwise; TourColorBar).
+        // A tour scene's event.color_bar, checked: {"show": true | false} and
+        // nothing else -- a tour only turns the bar on or off; its scale,
+        // range and labels are the world file's (Sean 2026-12-27).
         private static Dictionary<string, object> TourColorBar(object v, string where)
         {
-            if (!(v is Dictionary<string, object> d)) throw new FormatException(where + " must be {\"show\", \"scale\", \"range\"}");
-            var o = new Dictionary<string, object> { { "show", true } };
-            foreach (var kv in d)
-                switch (kv.Key)
-                {
-                    case "show":
-                        if (!(kv.Value is bool)) throw new FormatException(where + ": \"show\" must be true or false");
-                        o["show"] = kv.Value;
-                        break;
-                    case "scale":
-                        if (!(kv.Value is string sc) || sc != "lin" && sc != "log") throw new FormatException(where + ": \"scale\" must be \"lin\" or \"log\"");
-                        o["scale"] = sc;
-                        break;
-                    case "range":
-                        if (!(Numbers(kv.Value, 2) is double[] r)) throw new FormatException(where + ": \"range\" must be [min, max]");
-                        o["range"] = new List<object> { r[0], r[1] };
-                        break;
-                    default:
-                        throw new FormatException(where + ": unknown setting \"" + kv.Key + "\"");
-                }
-            return o;
+            if (!(v is Dictionary<string, object> d) || !(d.TryGetValue("show", out object sv) && sv is bool))
+                throw new FormatException(where + " must be {\"show\": true} or {\"show\": false}");
+            foreach (string k in d.Keys)
+                if (k == "range" || k == "scale")
+                    throw new FormatException(where + ": \"" + k + "\" can't be set in a tour; the color bar's scale and range come from the world file");
+                else if (k != "show")
+                    throw new FormatException(where + ": unknown setting \"" + k + "\"");
+            return new Dictionary<string, object> { { "show", sv } };
         }
 
         // ---- tour transitions (S9): a scene whose camera moves on its own clock
@@ -1912,11 +1907,13 @@ namespace VirtueCore.Shared
                         case "tags":
                             sd.tags = StopTags(kv.Value, where);
                             break;
+                        case "color_bar":
+                            throw new FormatException(where + ": \"color_bar\" isn't a scene field: a tour only shows or hides the bar, " +
+                                                      "with \"event\": {\"color_bar\": {\"show\": true}}");
                         case "objects":
                         case "camera":
                         case "text":
                         case "event":
-                        case "color_bar":
                             if (!(kv.Value is Dictionary<string, object>)) throw new FormatException(where + ": \"" + kv.Key + "\" must be an object");
                             sd.fields[kv.Key] = kv.Value;
                             break;
@@ -1968,7 +1965,7 @@ namespace VirtueCore.Shared
             if (matched.Count == 0) return null;
             var result = new Dictionary<string, object>();
             var from = new List<string>();
-            foreach (string field in new[] { "objects", "camera", "text", "event", "color_bar" })
+            foreach (string field in new[] { "objects", "camera", "text", "event" })
             {
                 var subKeys = new List<string>();
                 foreach (var m in matched)
@@ -2042,19 +2039,24 @@ namespace VirtueCore.Shared
             return Equals(a, b);
         }
 
-        // A stop's defaults (old layout) into it, as the old loader filled
-        // header.defaults: inside model, event, camera and text key by key,
-        // and only into those the stop has (one with no "event" plays none;
-        // one whose objects.show is empty or missing shows nothing).
+        // A scene's defaults (old layout) into it: inside model, camera, text,
+        // color_bar and event key by key, the scene's own value winning; a
+        // field the scene lacks is added whole (Sean 2026-12-27). Not "event":
+        // the scene plays an event only when its objects select one (OldScene).
         private static void FillStop(Dictionary<string, object> o, Dictionary<string, object> d)
         {
             foreach (var kv in d)
             {
                 if (kv.Value is Dictionary<string, object> inner)
                 {
-                    if (o.TryGetValue(kv.Key, out object v) && v is Dictionary<string, object> mine)
-                        foreach (var ikv in inner)
-                            if (!mine.ContainsKey(ikv.Key)) mine[ikv.Key] = ikv.Value;
+                    if (o.TryGetValue(kv.Key, out object v))
+                    {
+                        if (v is Dictionary<string, object> mine)
+                            foreach (var ikv in inner)
+                                if (!mine.ContainsKey(ikv.Key)) mine[ikv.Key] = ikv.Value;
+                    }
+                    else if (kv.Key != "event")
+                        o[kv.Key] = new Dictionary<string, object>(inner);
                 }
                 else if (!o.ContainsKey(kv.Key))
                     o[kv.Key] = kv.Value;
@@ -2068,10 +2070,22 @@ namespace VirtueCore.Shared
 
         private static readonly Dictionary<string, object> NoDefaults = new Dictionary<string, object>();
 
+        // Name tags have one switch, the menu's Show Name Tags button: no
+        // world or tour file field turns them on or off (Sean 2026-12-27).
+        private static bool IsNameTagField(string k)
+        {
+            string n = k.Replace("_", "").Replace(" ", "").ToLowerInvariant();
+            return n.Contains("nametag") || n == "names" || n == "shownames" || n == "labels";
+        }
+
+        private static string NameTagHint(string k) =>
+            IsNameTagField(k) ? " (name tags are turned on and off only by the menu's Show Name Tags button)" : "";
+
         // defObjects: the tour's library.defaults.objects (NoDefaults: none);
         // null for library.defaults itself.
         private static Dictionary<string, object> OldScene(Dictionary<string, object> s, List<string> names, string alias, string tourAlias, string where,
-                                                           Dictionary<string, object> defObjects, List<HashSet<string>> eventLabels = null)
+                                                           Dictionary<string, object> defObjects, List<HashSet<string>> eventLabels = null,
+                                                           string eventAlias = null)
         {
             var o = new Dictionary<string, object>();
             bool isDefaults = defObjects == null;
@@ -2084,8 +2098,9 @@ namespace VirtueCore.Shared
                     case "objects":
                         if (!(kv.Value is Dictionary<string, object> objs)) throw new FormatException(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...]}");
                         var model = new Dictionary<string, object>();
-                        if (objs.TryGetValue("show", out object show)) model["components"] = OldRefs(show, alias, tourAlias, where, hasEvent);
-                        if (objs.TryGetValue("outline", out object outline)) model["lines_active"] = OldRefs(outline, alias, tourAlias, where, hasEvent);
+                        bool ownModel = eventAlias != null && alias == eventAlias;
+                        if (objs.TryGetValue("show", out object show)) model["components"] = OldRefs(show, alias, tourAlias, where, hasEvent, ownModel);
+                        if (objs.TryGetValue("outline", out object outline)) model["lines_active"] = OldRefs(outline, alias, tourAlias, where, hasEvent, ownModel);
                         o["model"] = model;
                         break;
                     case "event":
@@ -2100,10 +2115,12 @@ namespace VirtueCore.Shared
                                 throw new FormatException(where + ": event." + e.Key + " isn't read: moving objects go in the stop's objects." + e.Key);
                             if (e.Key == EventShow || e.Key == EventOutline || e.Key == "index")
                                 throw new FormatException(where + ": unknown event setting \"" + e.Key + "\"");
+                            if (IsNameTagField(e.Key))
+                                throw new FormatException(where + ": unknown event setting \"" + e.Key + "\"" + NameTagHint(e.Key));
                             if (e.Key == "color_bar")
                             {
-                                // (the scene's own color_bar wins over its event's)
-                                if (!s.ContainsKey("color_bar")) o["color_bar"] = TourColorBar(e.Value, where + ", event.color_bar");
+                                // (the scene's color bar switch; TourScene.color_bar)
+                                o["color_bar"] = TourColorBar(e.Value, where + ", event.color_bar");
                                 continue;
                             }
                             settings[e.Key] = e.Value;
@@ -2111,33 +2128,37 @@ namespace VirtueCore.Shared
                         o["event"] = null;   // (its place kept; filled below)
                         break;
                     case "color_bar":
-                        o["color_bar"] = TourColorBar(kv.Value, where + ", color_bar");
-                        break;
+                        throw new FormatException(where + ": \"color_bar\" isn't a scene field: a tour only shows or hides the bar, " +
+                                                  "with \"event\": {\"color_bar\": {\"show\": true}}");
                     case "file":
                         throw new FormatException(where + ": stops showing another include (\"file\") aren't read yet");
                     case "tags":
                         break;   // (what library.defaults entries match it by: StopDefaults)
-                    default:
+                    case "camera":
+                    case "text":
+                    case "wait":
+                    case "autoplay_seconds":
                         o[kv.Key] = kv.Value;
                         break;
+                    default:
+                        throw new FormatException(where + ": unknown field \"" + kv.Key + "\"" + NameTagHint(kv.Key));
                 }
             if (isDefaults)
             {
                 if (settings != null) o["event"] = settings;
                 return o;
             }
-            // The stop's objects lists, for its moving objects (one its "objects"
-            // leaves out from the defaults, as FileFormat fills the static side's
-            // -- only into a stop that has "objects"), pick the event it plays:
-            // the one whose own objects they select.
+            // The scene's objects lists, for its moving objects (one its
+            // "objects" leaves out from the defaults, as FillStop fills the
+            // static side's), pick the event it plays: the one whose own
+            // objects they select.
             var so = s.TryGetValue("objects", out object sov) ? sov as Dictionary<string, object> : null;
             List<object> showRefs = null, outlineRefs = null;
             foreach (string key in new[] { "show", "outline" })
             {
-                object refs = so == null ? null
-                            : so.TryGetValue(key, out object r0) ? r0
+                object refs = so != null && so.TryGetValue(key, out object r0) ? r0
                             : defObjects != null && defObjects.TryGetValue(key, out object r1) ? r1 : null;
-                if (key == "show") showRefs = EventRefs(refs, tourAlias); else outlineRefs = EventRefs(refs, tourAlias);
+                if (key == "show") showRefs = EventRefs(refs, eventAlias ?? tourAlias); else outlineRefs = EventRefs(refs, eventAlias ?? tourAlias);
             }
             var picked = new List<int>();
             if (eventLabels != null)
@@ -2156,6 +2177,9 @@ namespace VirtueCore.Shared
                 o.Remove("event");
                 return o;
             }
+            // (the event named by its name: all its objects, EventLabels)
+            foreach (List<object> refs in new[] { showRefs, outlineRefs })
+                if (refs != null && refs.Exists(x => x is string r && ByName(eventLabels[picked[0]], r))) refs.Add(EventToken);
             var oe = new Dictionary<string, object>();
             if (settings != null) foreach (var kv in settings) oe[kv.Key] = kv.Value;
             oe["index"] = (double)picked[0];
@@ -2173,28 +2197,51 @@ namespace VirtueCore.Shared
         {
             if (labels.Count == 0 || refs == null) return false;
             foreach (object x in refs)
-            {
-                if (!(x is string r)) continue;
-                List<string> segs = SplitRef(r);
-                if (segs.Count == 1)
-                {
-                    if (segs[0] == "*" || labels.Contains(segs[0])) return true;
-                    continue;
-                }
-                // (an event referenced from an include: its labels through
-                // the alias, ScanEvents)
-                var sb = new StringBuilder();
-                sb.Append(RefLabel);
-                for (int i = 0; i < segs.Count - 1; i++) sb.Append(EscapeRef(segs[i])).Append('/');
-                string last = segs[segs.Count - 1];
-                if (last == "*")
-                {
-                    string p = sb.ToString();
-                    foreach (string l in labels) if (l.StartsWith(p, StringComparison.Ordinal)) return true;
-                }
-                else if (labels.Contains(sb.Append(EscapeRef(last)).ToString())) return true;
-            }
+                if (x is string r && (SelectsOne(labels, r, false) || ByName(labels, r))) return true;
             return false;
+        }
+
+        // An event's name goes among its labels marked (NameMark), so a stop
+        // picks it by name as by a tag ("Jet", "ATLAS/Higgs candidate"), and
+        // its objects then show whatever their own tags (EventToken).
+        public const char NameMark = '\u0002';
+        public const string EventToken = "\u0002event";
+
+        // Whether a reference picks the event by its name.
+        private static bool ByName(HashSet<string> labels, string r) => SelectsOne(labels, r, true);
+
+        // One reference against an event's labels; byName: against its name.
+        // ("*" goes by its objects' labels, never its name alone: an event
+        // with no objects isn't selected by it.)
+        private static bool SelectsOne(HashSet<string> labels, string r, bool byName)
+        {
+            List<string> segs = SplitRef(r);
+            string mark = byName ? NameMark.ToString() : "";
+            if (segs.Count == 1)
+            {
+                if (segs[0] == "*")
+                {
+                    if (byName) return false;
+                    foreach (string l in labels) if (l.Length == 0 || l[0] != NameMark) return true;
+                    return false;
+                }
+                return labels.Contains(mark + segs[0]);
+            }
+            // (an event referenced from an include: its labels through
+            // the alias, ScanEvents)
+            var sb = new StringBuilder();
+            sb.Append(RefLabel);
+            for (int i = 0; i < segs.Count - 1; i++) sb.Append(EscapeRef(segs[i])).Append('/');
+            string last = segs[segs.Count - 1];
+            if (last == "*")
+            {
+                if (byName) return false;
+                string p = sb.ToString();
+                foreach (string l in labels)
+                    if (l.StartsWith(p, StringComparison.Ordinal) && !(l.Length > p.Length && l[p.Length] == NameMark)) return true;
+                return false;
+            }
+            return labels.Contains(sb.Append(mark).Append(EscapeRef(last)).ToString());
         }
 
         // References as the old lists: the model's own parts by label or
@@ -2203,7 +2250,9 @@ namespace VirtueCore.Shared
         // everything, "tourAlias/alias/..." the same as "alias/...".
         // withEvent: the stop plays an event, whose objects a bare label may
         // name too (EventLabels), so a label nothing static has isn't wrong.
-        private static List<object> OldRefs(object v, string alias, string tourAlias, string where, bool withEvent)
+        // ownModel: the tour's top file is its own model (named by the tour's
+        // alias), so a bare label is its own, as "alias/label" is.
+        private static List<object> OldRefs(object v, string alias, string tourAlias, string where, bool withEvent, bool ownModel = false)
         {
             var list = v is List<object> l ? l : new List<object> { v };
             var o = new List<object>();
@@ -2221,7 +2270,7 @@ namespace VirtueCore.Shared
                     else continue;                       // (the events file's own objects: not in converted tours)
                 }
                 else if (alias != null && segs.Count > 1 && segs[0] == alias) segs.RemoveAt(0);
-                else if (alias != null)
+                else if (alias != null && !(ownModel && segs.Count == 1))
                 {
                     // Nothing in the tour's file goes by this name: say so,
                     // rather than show nothing without a word.
@@ -2418,6 +2467,12 @@ namespace VirtueCore.Shared
                                 i = Ws(text, i + 1);
                                 int evs = i;
                                 if (ek == "tags") { i = SkipValue(text, i); AddTags(MiniJson.Parse(text.Substring(evs, i - evs)), labels); }
+                                else if (ek == "name")
+                                {
+                                    // (the event's name picks it as a tag does: NameMark)
+                                    i = SkipValue(text, i);
+                                    if (MiniJson.Parse(text.Substring(evs, i - evs)) is string en && en.Length > 0) labels.Add(NameMark + en);
+                                }
                                 else if (ek == "objects" && text[i] == '[') { any = text[Ws(text, i + 1)] != ']'; i = ScanLabels(text, i, labels, cols); }
                                 else i = SkipValue(text, i);
                                 i = Ws(text, i);
@@ -3852,14 +3907,18 @@ namespace VirtueCore.Shared
         private static readonly Dictionary<string, int> devCounts = new Dictionary<string, int>();
 
         // Time spent per kind in EventLeaf since the last call (the rest of the
-        // translation is resolving collections).
+        // translation is resolving collections). Locked: a tour reads its
+        // static and animated objects on two threads at once.
         public static string DevReport()
         {
             var sb = new StringBuilder();
-            foreach (var kv in devTicks)
-                sb.Append(kv.Key).Append(' ').Append(devCounts[kv.Key]).Append(": ")
-                  .Append((kv.Value / (double)System.Diagnostics.Stopwatch.Frequency).ToString("0.00", CultureInfo.InvariantCulture)).Append(" s; ");
-            devTicks.Clear(); devCounts.Clear();
+            lock (devTicks)
+            {
+                foreach (var kv in devTicks)
+                    sb.Append(kv.Key).Append(' ').Append(devCounts[kv.Key]).Append(": ")
+                      .Append((kv.Value / (double)System.Diagnostics.Stopwatch.Frequency).ToString("0.00", CultureInfo.InvariantCulture)).Append(" s; ");
+                devTicks.Clear(); devCounts.Clear();
+            }
             return sb.ToString();
         }
 #endif
@@ -3904,10 +3963,14 @@ namespace VirtueCore.Shared
 #if VIRTUE_DEV
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 string kind = EventLeaf(leaf, cx, where, out Dictionary<string, object> old);
-                devTicks.TryGetValue(kind, out long acc);
-                devTicks[kind] = acc + System.Diagnostics.Stopwatch.GetTimestamp() - t0;
-                devCounts.TryGetValue(kind, out int cnt);
-                devCounts[kind] = cnt + 1;
+                long spent = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                lock (devTicks)
+                {
+                    devTicks.TryGetValue(kind, out long acc);
+                    devTicks[kind] = acc + spent;
+                    devCounts.TryGetValue(kind, out int cnt);
+                    devCounts[kind] = cnt + 1;
+                }
 #else
                 string kind = EventLeaf(leaf, cx, where, out Dictionary<string, object> old);
 #endif
@@ -4021,11 +4084,12 @@ namespace VirtueCore.Shared
                         o["spheroid_size"] = Inline(three, cx, ref usesTime);
                         o["position"] = leaf.position != null ? Inline(leaf.position, cx, ref usesTime) : new List<object> { 0.0, 0.0, 0.0 };
                         if (leaf.rotation != null) o["rotation"] = Inline(leaf.rotation, cx, ref usesTime);
-                        // (a keyed position: shown over its keys only, and its time, as a particle)
-                        if (keyed) o["time"] = KeyedTime((Dictionary<string, object>)leaf.position, time, where);
                         break;
                     }
-                    if (keyed || time is List<object>)
+                    // (keys, like formulas, hold their end values: when the
+                    // object shows is its time alone -- a particle over its
+                    // time, else a hit, shown throughout; Sean 2026-12-27)
+                    if (time is List<object>)
                     {
                         kind = "particles";
                         if (!keyed && leaf.step != null)
@@ -4036,8 +4100,6 @@ namespace VirtueCore.Shared
                         }
                         else
                             o["path"] = PathOf(leaf.position ?? new List<object> { 0.0, 0.0, 0.0 }, cx, ref usesTime);
-                        // shown over its keys only (and its time, if it has one)
-                        if (keyed) o["time"] = KeyedTime((Dictionary<string, object>)leaf.position, time, where);
                     }
                     else
                     {
@@ -4162,6 +4224,15 @@ namespace VirtueCore.Shared
                 if (col is List<object>) o["color"] = Inline(col, cx, ref usesTime);
             }
             if (o.TryGetValue("glow", out object gl) && gl is string) o["glow"] = Inline(gl, cx, ref usesTime);
+            // (its tag's place from its position: numbers, formulas of t or
+            // keys, whole or per axis; EventObject.name_position)
+            if (o.TryGetValue("name_position", out object np))
+            {
+                np = cx.Array(np, 3, "name_position", where);
+                if (!(np is List<object> npl && npl.Count == 3) && !(np is Dictionary<string, object> npd && npd.ContainsKey("keys")))
+                    throw new FormatException(where + ": \"name_position\" must be [x, y, z] (numbers, formulas or keys) or keys");
+                o["name_position"] = Inline(np, cx, ref usesTime);
+            }
             // fields of the new format the loader's kinds don't take (those it does were set above)
             foreach (string k in EventDrop)
             {
@@ -4172,18 +4243,6 @@ namespace VirtueCore.Shared
             if (usesTime || (ps != null && ps.ContainsKey("__t0"))) ps = WithTimes(ps, o.TryGetValue("time", out object tt) ? tt : null);
             if (ps != null && ps.Count > 0) o["params"] = ps;
             return kind;
-        }
-
-        // A keyed position's showing: its keys' range, within its time if it has one.
-        private static List<object> KeyedTime(Dictionary<string, object> keyed, object time, string where)
-        {
-            List<object> range = KeyRange(keyed, where);
-            if (time is List<object> tl && tl.Count == 2 && tl[0] is double a && tl[1] is double b)
-                range = new List<object> { Math.Max(a, (double)range[0]), Math.Min(b, (double)range[1]) };
-            else if (time is double ts)
-                range = new List<object> { Math.Max(ts, (double)range[0]), range[1] };
-            if ((double)range[1] < (double)range[0]) range[1] = range[0];
-            return range;
         }
 
         // How many values each key has after its time.
@@ -4200,15 +4259,6 @@ namespace VirtueCore.Shared
             var rows = ((List<object>)keyed["keys"]).ConvertAll(r =>
                 r is List<object> row && row.Count == 2 ? (object)new List<object> { row[0], row[1], row[1], row[1] } : r);
             return new Dictionary<string, object>(keyed) { ["keys"] = rows };
-        }
-
-        private static List<object> KeyRange(Dictionary<string, object> keyed, string where)
-        {
-            if (!(keyed.TryGetValue("keys", out object kv) && kv is List<object> keys && keys.Count > 0 &&
-                  keys[0] is List<object> a && a.Count > 0 && a[0] is double t0 &&
-                  keys[keys.Count - 1] is List<object> b && b.Count > 0 && b[0] is double t1))
-                throw new FormatException(where + ": \"keys\" must be a list of [t, x, y, z]");
-            return new List<object> { t0, t1 };
         }
 
         private static bool HasKeys(object v)

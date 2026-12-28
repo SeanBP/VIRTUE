@@ -186,6 +186,10 @@ namespace VirtueCore.Events
         {
             if (r.Length == 0) return false;
             string last = r[r.Length - 1];
+            // (the stop named its event by the event's name: every object of
+            // the event playing, its own and its references', not the top
+            // level's; SceneFormat.EventToken)
+            if (r.Length == 1 && last == VirtueCore.Shared.SceneFormat.EventToken) return !e.top;
             if (r.Length == 1)
             {
                 // ("*": the top file's, as the model side's "all"; an event

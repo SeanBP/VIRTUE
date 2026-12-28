@@ -58,6 +58,11 @@ namespace VirtueCore.Events
             // metres squared before display scale, times grows squared; null:
             // round, size across. A batch holds round items or stretched ones.
             public float[] axes;
+            // A glow whose stretch or turn changes: S at time t, as `axes`
+            // (into the buffer given, which it returns), worked out on the
+            // worker threads at each key and blended straight between keys
+            // (EventGlow's VIRTUE_SHAPED). A batch holds such items alone.
+            public Func<double, float[], float[]> shapeAt;
         }
 
         // Real time between worked-out positions, in seconds.
@@ -88,19 +93,54 @@ namespace VirtueCore.Events
             public ushort glow, unused;
         }
 
-        // Every particle's place, colour and glow at one time.
+        // In a batch of glows whose shape changes, one corner's data at one
+        // time: as Corner, with S (display units squared): xx, yy, zz on
+        // their own (NORMAL in stream 1, COLOR in 2), xy in the place's w,
+        // xz in the change's w, yz beside the glow -- all four blended
+        // straight between the two times. (In the order of the attributes,
+        // as Unity lays them out: place, S's diagonal, change, colour, glow.)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ShapedCorner
+        {
+            public Vector4 place;
+            public Vector3 diagonal;
+            public Vector4 velocity;
+            public Half4 color;
+            public float glow, yz;
+        }
+
+        // A stream's data for every corner: Corners, or ShapedCorners in a
+        // batch of glows whose shape changes.
+        private sealed class Data
+        {
+            public readonly Corner[] plain;
+            public readonly ShapedCorner[] shaped;
+            public readonly int Length;
+
+            public Data(int corners, bool isShaped)
+            {
+                Length = corners;
+                if (isShaped) shaped = new ShapedCorner[corners];
+                else plain = new Corner[corners];
+            }
+        }
+
+        // Every particle's place, colour and glow at one time (and in a
+        // batch of glows whose shape changes, S: six numbers each).
         private sealed class Key
         {
             public double time;
             public readonly Vector4[] places;
             public readonly Half4[] colors;
             public readonly ushort[] glows;
+            public readonly float[] shapes;
 
-            public Key(int n)
+            public Key(int n, bool shaped)
             {
                 places = new Vector4[n];
                 colors = new Half4[n];
                 glows = new ushort[n];
+                if (shaped) shapes = new float[6 * n];
             }
 
             public void CopyFrom(Key other)
@@ -109,6 +149,7 @@ namespace VirtueCore.Events
                 Array.Copy(other.places, places, places.Length);
                 Array.Copy(other.colors, colors, colors.Length);
                 Array.Copy(other.glows, glows, glows.Length);
+                if (shapes != null) Array.Copy(other.shapes, shapes, shapes.Length);
             }
         }
 
@@ -131,8 +172,8 @@ namespace VirtueCore.Events
         private readonly Key[] keys = new Key[4];
         private Key next;
         private int slot;
-        private Corner[] ready;
-        private Corner[] shown;   // [2]'s vertex data
+        private Data ready;
+        private Data shown;   // [2]'s vertex data
         private double span = 1.0;      // how long a step the keys are meant for
         private bool started, moving;
         // The keys of the last jump, kept for the next one: it is usually to
@@ -172,6 +213,7 @@ namespace VirtueCore.Events
 
         private static Shader shader;
         private readonly bool stretched;   // a batch of stretched glows (Item.axes; EventGlow's VIRTUE_STRETCHED)
+        private readonly bool shaped;      // a batch of glows whose shape changes (Item.shapeAt; VIRTUE_SHAPED)
 
         public GlowBatch(List<Item> list, float scale, float drawOrder = float.NaN)
         {
@@ -188,7 +230,8 @@ namespace VirtueCore.Events
             // way: place, its change, colour, glow; stream 0: size, start,
             // end, dither offset, corner -- and, in a batch of stretched
             // glows, first S: xx, yy, zz (NORMAL), xy, xz, yz, unused (COLOR))
-            stretched = n > 0 && items[0].axes != null;
+            shaped = n > 0 && items[0].shapeAt != null;
+            stretched = !shaped && n > 0 && items[0].axes != null;
             int Floats = stretched ? 13 : 6, s0 = stretched ? 7 : 0;
             var still = new float[4 * n * Floats];
             var triangles = new int[6 * n];
@@ -223,7 +266,23 @@ namespace VirtueCore.Events
                 // (in the attributes' order, as Unity needs; streams 1 and 2
                 // each hold place, change, colour, glow in that order, as
                 // Corner does)
-                if (stretched)
+                if (shaped)
+                    // (streams 1 and 2 laid out alike: place, S's diagonal,
+                    // change, colour, glow and S's yz -- ShapedCorner)
+                    mesh.SetVertexBufferParams(4 * n,
+                        new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float32, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 3, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 2, 0),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float16, 4, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float32, 2, 1),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float32, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord6, VertexAttributeFormat.Float16, 4, 2),
+                        new VertexAttributeDescriptor(VertexAttribute.TexCoord7, VertexAttributeFormat.Float32, 2, 2));
+                else if (stretched)
                     mesh.SetVertexBufferParams(4 * n,
                         new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 1),
                         new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
@@ -265,6 +324,7 @@ namespace VirtueCore.Events
             {
                 material = new Material(shader) { name = "Event Glow", renderQueue = RenderOrder.EventQueue };
                 if (stretched) material.EnableKeyword("VIRTUE_STRETCHED");
+                if (shaped) material.EnableKeyword("VIRTUE_SHAPED");
                 EventMaterials.PrepareDepth();
             }
 
@@ -285,13 +345,13 @@ namespace VirtueCore.Events
 
             for (int i = 0; i < 4; i++)
             {
-                keys[i] = new Key(n);
-                jump[i] = new Key(n);
+                keys[i] = new Key(n, shaped);
+                jump[i] = new Key(n, shaped);
             }
-            jump[4] = new Key(n);
-            next = new Key(n);
-            ready = new Corner[4 * n];
-            shown = new Corner[4 * n];
+            jump[4] = new Key(n, shaped);
+            next = new Key(n, shaped);
+            ready = new Data(4 * n, shaped);
+            shown = new Data(4 * n, shaped);
         }
 
         // ---- Back to front ----
@@ -515,7 +575,7 @@ namespace VirtueCore.Events
                 SendAhead(true);   // (the rest of it)
                 slot = 1 - slot;
                 NextMesh();
-                Corner[] free = shown; shown = ready; ready = free;
+                Data free = shown; shown = ready; ready = free;
 #if VIRTUE_DEV
                 CheckBuffers();
 #endif
@@ -906,7 +966,7 @@ namespace VirtueCore.Events
             if (step > 0.0) span = step;
             next.time = keys[3].time + span;
             Key a = keys[1], b = keys[2], c = keys[3], d = next;
-            Corner[] into = ready;
+            Data into = ready;
             working = Task.Run(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -942,6 +1002,17 @@ namespace VirtueCore.Events
                 else if (error < 0.05) realStep = Math.Min(LongestStep, 1.2 * realStep);
                 // (never shorter than the work, with room to spare)
                 realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
+                if (shaped)
+                {
+                    double thin;
+                    lock (thinLock) { thin = keyThinning; keyThinning = 0.0; }
+#if VIRTUE_DEV
+                    if (thin > WorstThinning + 0.005)
+                        Debug.Log(string.Format("[GlowShape] worst thinning so far {0:P1} (key t={1:F4}, span={2:F4}, error={3:F3})",
+                            thin, keys[3].time, span, error));
+#endif
+                    if (thin > WorstThinning) WorstThinning = thin;
+                }
 #if VIRTUE_DEV
                 if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3} ceiling={8:F4}",
                     keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart, spanCeiling));
@@ -953,7 +1024,7 @@ namespace VirtueCore.Events
 
 
         // Vertex data to the shown mesh, all at once (a jump).
-        private void Upload(Corner[] corners, int to) => Send(current, 1 + to, corners, 0, corners.Length);
+        private void Upload(Data corners, int to) => Send(current, 1 + to, corners, 0, corners.Length);
 
         // The next mesh's data, a slice a frame: shown (to be [1]'s) as
         // soon as there's a next mesh, ready ([2]'s) once worked out; all
@@ -984,7 +1055,7 @@ namespace VirtueCore.Events
         private readonly GraphicsBuffer[] buffers = new GraphicsBuffer[6];
         private bool direct = true;
 
-        private void Send(int mesh, int stream, Corner[] corners, int from, int count)
+        private void Send(int mesh, int stream, Data corners, int from, int count)
         {
             if (direct)
             {
@@ -992,7 +1063,8 @@ namespace VirtueCore.Events
                 {
                     int k = 2 * mesh + stream - 1;
                     buffers[k] ??= meshes[mesh].GetVertexBuffer(stream);
-                    buffers[k].SetData(corners, from, from, count);
+                    if (corners.shaped != null) buffers[k].SetData(corners.shaped, from, from, count);
+                    else buffers[k].SetData(corners.plain, from, from, count);
                     return;
                 }
                 catch (Exception ex)
@@ -1001,7 +1073,8 @@ namespace VirtueCore.Events
                     direct = false;
                 }
             }
-            meshes[mesh].SetVertexBufferData(corners, from, from, count, stream, Quiet);
+            if (corners.shaped != null) meshes[mesh].SetVertexBufferData(corners.shaped, from, from, count, stream, Quiet);
+            else meshes[mesh].SetVertexBufferData(corners.plain, from, from, count, stream, Quiet);
         }
 
 #if VIRTUE_DEV
@@ -1015,10 +1088,11 @@ namespace VirtueCore.Events
 
         private void CheckBuffers()
         {
-            if (!Check || checks++ > 40) return;
+            if (!Check || checks++ > 40 || shown.plain == null) return;
             var back = new Corner[shown.Length];
-            int Bad(int stream, Corner[] want)
+            int Bad(int stream, Data wanted)
             {
+                Corner[] want = wanted.plain;
                 using (GraphicsBuffer b = meshes[current].GetVertexBuffer(stream)) b.GetData(back);
                 int bad = 0;
                 for (int i = 0; i < want.Length; i++)
@@ -1130,8 +1204,11 @@ namespace VirtueCore.Events
             ushort[] glows = key.glows;
             // (the real time of the key, which is on mirrored time backward)
             double t = dir * key.time, lo = t - 4.0 * span, hi = t + 4.0 * span;
+            float[] shapes = key.shapes;
+            float scale2 = scale * scale;
             InChunks((i, end) =>
             {
+                float[] s = shapes != null ? new float[6] : null;
                 for (; i < end; i++)
                 {
                     Item item = items[i];
@@ -1144,6 +1221,13 @@ namespace VirtueCore.Events
                     colors[i] = item.colorAt == null ? fixedColors[i]
                         : Halves(item.color, item.colorAt, Math.Min(Math.Max(t, item.start), item.end));
                     glows[i] = item.glowAt == null ? fixedGlows[i] : GlowHalf(item.glowAt(t));
+                    if (s != null)
+                    {
+                        // (S at the key, in display units squared; its own
+                        // shapeAt keeps to its time, as the place does)
+                        float[] at = item.shapeAt(t, s);
+                        for (int k = 0; k < 6; k++) shapes[6 * i + k] = at[k] * scale2;
+                    }
                 }
             });
         }
@@ -1165,8 +1249,14 @@ namespace VirtueCore.Events
         // A mesh stream's data at key b: each sprite's place, how fast it
         // changes there (from the keys either side) and colour, four times
         // over.
-        private void Corners(Key a, Key b, Key c, Corner[] into)
+        private void Corners(Key a, Key b, Key c, Data data)
         {
+            if (data.shaped != null)
+            {
+                ShapedCorners(a, b, c, data.shaped);
+                return;
+            }
+            Corner[] into = data.plain;
             InChunks((i, end) =>
             {
                 for (; i < end; i++)
@@ -1175,6 +1265,41 @@ namespace VirtueCore.Events
                     for (int o = 4 * i, last = o + 4; o < last; o++) into[o] = corner;
                 }
             });
+        }
+
+        // The same with S at key b (ShapedCorner).
+        private void ShapedCorners(Key a, Key b, Key c, ShapedCorner[] into)
+        {
+            InChunks((i, end) =>
+            {
+                for (; i < end; i++)
+                {
+                    float[] s = b.shapes;
+                    int k = 6 * i;
+                    Vector4 place = b.places[i], velocity = Velocity(a, b, c, i);
+                    place.w = s[k + 3];
+                    velocity.w = s[k + 4];
+                    var corner = new ShapedCorner
+                    {
+                        place = place,
+                        diagonal = new Vector3(s[k], s[k + 1], s[k + 2]),
+                        velocity = velocity,
+                        color = b.colors[i],
+                        glow = HalfToFloat(b.glows[i]),
+                        yz = s[k + 5]
+                    };
+                    for (int o = 4 * i, last = o + 4; o < last; o++) into[o] = corner;
+                }
+            });
+        }
+
+        // A half from 0 up as a float (GlowHalf's back; in C#, for the
+        // worker threads).
+        private static float HalfToFloat(ushort h)
+        {
+            int exponent = (h >> 10) & 0x1F, mantissa = h & 0x3FF;
+            if (exponent == 0) return mantissa * (1f / (1 << 24));
+            return new FloatBits { bits = ((exponent - 15 + 127) << 23) | (mantissa << 13) }.value;
         }
 
         private static Vector4 Velocity(Key a, Key b, Key c, int i)
@@ -1263,6 +1388,17 @@ namespace VirtueCore.Events
                             item.glowAt != null ? BlendError(new[] { item.glowAt }, rb, middle, rc) : 0f);
                         if (!(error >= blend)) error = blend;
                     }
+                    if (curves && b.shapes != null && pb.x < 1e20f && pc.x < 1e20f)
+                    {
+                        // (S blended straight from b to c, halfway, against S
+                        // there: twice its widest axis's shrink -- the thinning
+                        // of a fast turn -- or of its change in S at large,
+                        // counted as the places' error is)
+                        float thin = ShapeError(item, b.shapes, c.shapes, i, middle, out double shrink);
+                        if (!(error >= thin)) error = thin;
+                        if (shrink > 0.0)
+                            lock (thinLock) if (shrink > keyThinning) keyThinning = shrink;
+                    }
                     into[i] = error;
                 }
                 System.Threading.Interlocked.Add(ref showing, shown);
@@ -1290,6 +1426,98 @@ namespace VirtueCore.Events
                 if (off > worst) worst = off;
             }
             return (float)(2.0 * worst);
+        }
+
+        // The largest shrink of a shape-changing glow's widest axis seen in
+        // the keys' blends: within the last key (worked out behind), and the
+        // worst since the batch was made (both fractions, 0.03 = 3%).
+        private readonly object thinLock = new object();
+        private double keyThinning;
+        public double WorstThinning { get; private set; }
+
+        // How far S blended straight from keys b to c is off S halfway (in
+        // the places' error units, 0.2 too far), and how much its widest axis
+        // shrinks there (`shrink`, a fraction).
+        private float ShapeError(Item item, float[] sb, float[] sc, int i, double middle, out double shrink)
+        {
+            shrink = 0.0;
+            var s = new float[6];
+            float[] at = item.shapeAt(middle, s);
+            double scale2 = (double)scale * scale;
+            int k = 6 * i;
+            double t0 = at[0] * scale2, t1 = at[1] * scale2, t2 = at[2] * scale2, t3 = at[3] * scale2, t4 = at[4] * scale2, t5 = at[5] * scale2;
+            double b0 = 0.5 * (sb[k] + sc[k]), b1 = 0.5 * (sb[k + 1] + sc[k + 1]), b2 = 0.5 * (sb[k + 2] + sc[k + 2]);
+            double b3 = 0.5 * (sb[k + 3] + sc[k + 3]), b4 = 0.5 * (sb[k + 4] + sc[k + 4]), b5 = 0.5 * (sb[k + 5] + sc[k + 5]);
+            double trueWide = LargestEigen(t0, t1, t2, t3, t4, t5), blendWide = LargestEigen(b0, b1, b2, b3, b4, b5);
+            if (!(trueWide > 0.0)) return 0f;
+            // (axes are square roots of S's eigenvalues)
+            shrink = Math.Max(0.0, 1.0 - Math.Sqrt(Math.Max(blendWide, 0.0) / trueWide));
+            // How far off its radius is in the worst direction, as a fraction
+            // of the true radius there: the blend's S against the true S (the
+            // eigenvalues of L^-1 Sb L^-T, St = L L^T). A thin axis doubled
+            // shows edge-on as much as the widest halved. (Both with axes
+            // under a twentieth of the widest counted as a twentieth, so a
+            // flat glow's thickness isn't judged to the hair.)
+            double floor = 0.0025 * trueWide;
+            t0 += floor; t1 += floor; t2 += floor; b0 += floor; b1 += floor; b2 += floor;
+            // (Cholesky of the true S: xx yy zz xy xz yz = t0 t1 t2 t3 t4 t5)
+            double l00 = Math.Sqrt(t0), l10 = t3 / l00, l20 = t4 / l00;
+            double l11 = Math.Sqrt(Math.Max(t1 - l10 * l10, 1e-30)), l21 = (t5 - l20 * l10) / l11;
+            double l22 = Math.Sqrt(Math.Max(t2 - l20 * l20 - l21 * l21, 1e-30));
+            // (its inverse, lower triangular)
+            double i00 = 1.0 / l00, i11 = 1.0 / l11, i22 = 1.0 / l22;
+            double i10 = -l10 * i00 * i11, i21 = -l21 * i11 * i22, i20 = -(l20 * i00 + l21 * i10) * i22;
+            // (rows of Linv times Sb, then times Linv^T)
+            double r0x = i00 * b0, r0y = i00 * b3, r0z = i00 * b4;
+            double r1x = i10 * b0 + i11 * b3, r1y = i10 * b3 + i11 * b1, r1z = i10 * b4 + i11 * b5;
+            double r2x = i20 * b0 + i21 * b3 + i22 * b4, r2y = i20 * b3 + i21 * b1 + i22 * b5, r2z = i20 * b4 + i21 * b5 + i22 * b2;
+            double m00 = r0x * i00;
+            double m11 = r1x * i10 + r1y * i11;
+            double m22 = r2x * i20 + r2y * i21 + r2z * i22;
+            double m01 = r0x * i10 + r0y * i11;
+            double m02 = r0x * i20 + r0y * i21 + r0z * i22;
+            double m12 = r1x * i20 + r1y * i21 + r1z * i22;
+            double most = LargestEigen(m00, m11, m22, m01, m02, m12);
+            double least = (m00 + m11 + m22) - most - MiddleEigen(m00, m11, m22, m01, m02, m12);
+            double off = Math.Max(Math.Sqrt(Math.Max(most, 0.0)) - 1.0, 1.0 - Math.Sqrt(Math.Max(least, 0.0)));
+            return (float)(2.0 * Math.Max(shrink, off));
+        }
+
+        // The middle eigenvalue of the same (as LargestEigen, the next root).
+        private static double MiddleEigen(double a, double b, double c, double d, double e, double f)
+        {
+            double p1 = d * d + e * e + f * f;
+            if (p1 <= 1e-30 * (a * a + b * b + c * c))
+            {
+                double hi = Math.Max(a, Math.Max(b, c)), lo = Math.Min(a, Math.Min(b, c));
+                return a + b + c - hi - lo;
+            }
+            double q = (a + b + c) / 3.0;
+            double p2 = (a - q) * (a - q) + (b - q) * (b - q) + (c - q) * (c - q) + 2.0 * p1;
+            double p = Math.Sqrt(p2 / 6.0);
+            if (!(p > 0.0)) return q;
+            double ba = (a - q) / p, bb = (b - q) / p, bc = (c - q) / p, bd = d / p, be = e / p, bf = f / p;
+            double det = ba * (bb * bc - bf * bf) - bd * (bd * bc - bf * be) + be * (bd * bf - bb * be);
+            double r = Math.Max(-1.0, Math.Min(1.0, 0.5 * det));
+            double phi = Math.Acos(r) / 3.0;
+            double largest = q + 2.0 * p * Math.Cos(phi), smallest = q + 2.0 * p * Math.Cos(phi + 2.0 * Math.PI / 3.0);
+            return 3.0 * q - largest - smallest;
+        }
+
+        // The largest eigenvalue of the symmetric 3 x 3 with diagonal a, b, c
+        // and xy d, xz e, yz f (closed form, by the angle of its deviator).
+        private static double LargestEigen(double a, double b, double c, double d, double e, double f)
+        {
+            double p1 = d * d + e * e + f * f;
+            if (p1 <= 1e-30 * (a * a + b * b + c * c)) return Math.Max(a, Math.Max(b, c));
+            double q = (a + b + c) / 3.0;
+            double p2 = (a - q) * (a - q) + (b - q) * (b - q) + (c - q) * (c - q) + 2.0 * p1;
+            double p = Math.Sqrt(p2 / 6.0);
+            if (!(p > 0.0)) return q;
+            double ba = (a - q) / p, bb = (b - q) / p, bc = (c - q) / p, bd = d / p, be = e / p, bf = f / p;
+            double det = ba * (bb * bc - bf * bf) - bd * (bd * bc - bf * be) + be * (bd * bf - bb * be);
+            double r = Math.Max(-1.0, Math.Min(1.0, 0.5 * det));
+            return q + 2.0 * p * Math.Cos(Math.Acos(r) / 3.0);
         }
     }
 }

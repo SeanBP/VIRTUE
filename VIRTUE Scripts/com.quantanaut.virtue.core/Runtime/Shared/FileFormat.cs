@@ -465,14 +465,14 @@ namespace VirtueCore.Shared
         // colour may (besides "color", and the paths).
         public static readonly Dictionary<string, string[]> FormulaFields = new Dictionary<string, string[]>
         {
-            { "hits", new[] { "position", "size", "glow" } },
-            { "particles", new[] { "size", "glow" } },
-            { "blocks", new[] { "position", "size", "rotation" } },
-            { "hexahedrons", new[] { "position", "rotation", "corners", "profile_zr", "arc", "spheroid_size", "glow" } },
-            { "clusters", new[] { "position", "length", "granularity", "rotation" } },
-            { "jets", new[] { "position", "length", "angles", "R" } },
-            { "tracks", new[] { "width", "glow" } },
-            { "lines", new[] { "thickness", "glow" } },
+            { "hits", new[] { "position", "size", "glow", "name_position" } },
+            { "particles", new[] { "size", "glow", "name_position" } },
+            { "blocks", new[] { "position", "size", "rotation", "name_position" } },
+            { "hexahedrons", new[] { "position", "rotation", "corners", "profile_zr", "arc", "spheroid_size", "glow", "name_position" } },
+            { "clusters", new[] { "position", "length", "granularity", "rotation", "name_position" } },
+            { "jets", new[] { "position", "length", "angles", "R", "name_position" } },
+            { "tracks", new[] { "width", "glow", "name_position" } },
+            { "lines", new[] { "thickness", "glow", "name_position" } },
         };
 
         // Set while normalizing a file that has a field given as a formula,
