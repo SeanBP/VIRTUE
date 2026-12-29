@@ -12,8 +12,9 @@ namespace VirtueCore.Events
     //
     // Every tag, model or event, keeps the same size on screen however near
     // or far its object is, and always faces the camera; all are drawn
-    // together (NameTagBatch). All name tags are shown or hidden together
-    // (NameTagLabel.Shown).
+    // together (NameTagBatch). Outside tours all name tags are shown or
+    // hidden together (NameTagLabel.Shown); in a tour each scene shows those
+    // of the objects its objects.name_tags lists (NameTagLabel.InTour).
 
     // One event tag: a slot in the event tags' batch (NameTagBatch), placed
     // each frame its object shows. Made only when first shown.
@@ -40,15 +41,35 @@ namespace VirtueCore.Events
             set { shown = value; VirtueCore.Shared.SavedSettings.SetBool(ShownKey, value); }
         }
 
-        // Tours never show name tags: from a tour's loading until it ends,
-        // none is made (model or event) or shown, whatever Shown says. Set by
-        // the core tour loaders (LoadTourFile / RestoreTourReturnState); the
-        // model and events are rebuilt after a tour, so the user's tags come
-        // back with them.
-        public static bool InTour { get; set; }
+        // From a tour's loading until it ends, Shown (the button) counts for
+        // nothing: a tour scene shows the name tags of the objects it lists in
+        // objects.name_tags (and shows), none other, and the tour's model and
+        // events are built with tags for only the objects some scene lists.
+        // Set by the core tour loaders (LoadTourFile / RestoreTourReturnState);
+        // the model and events are rebuilt after a tour, so the user's tags
+        // come back with them. Ending a tour forgets its lists.
+        private static bool inTour;
+        public static bool InTour
+        {
+            get => inTour;
+            set
+            {
+                inTour = value;
+                if (!value) { TourTags = TourEventTags = false; TourStaticTags = null; }
+            }
+        }
 
-        // Whether name tags show (and so are worth making) right now.
-        public static bool Visible => Shown && !InTour;
+        // The playing tour's lists (ComponentMakerBase.LoadTourFile): whether
+        // any scene lists objects for tags; whether any lists an event's; and
+        // which static objects get a tag built (null: none).
+        public static bool TourTags { get; set; }
+        public static bool TourEventTags { get; set; }
+        public static Func<VirtueCore.Models.Components, bool> TourStaticTags { get; set; }
+
+        // Whether name tags may show (and so are worth making) right now:
+        // outside tours, the button's; in a tour, whether it lists any (each
+        // object's own: ModelNameTag.TourOn, EventLabels.TagsShown).
+        public static bool Visible => InTour ? TourTags : Shown;
 
         public NameTagLabel(string name) => this.name = name ?? "";
 
@@ -268,6 +289,12 @@ namespace VirtueCore.Events
         {
             // (none made while tags are off: each is a text, a bubble and a line)
             if (tag == null && !NameTagLabel.Visible) return;
+            // (a tour: only the objects its scene lists)
+            if (!EventLabels.TagsShown(obj != null ? obj.label : 0))
+            {
+                Hide();
+                return;
+            }
             if (target == null && segments == null)
             {
                 target = GetComponent<Renderer>();
@@ -408,6 +435,11 @@ namespace VirtueCore.Events
         private NameTagBatch batch;
         private int slot = -1;
 
+        // The file object the tag is for (a field part's member, or the
+        // part's own), and, in a tour, whether the scene lists and shows it.
+        public VirtueCore.Models.Components Source { get; set; }
+        public bool TourOn { get; set; }
+
         public void Set(Transform part, string label, Vector3 at, Vector3 end, bool stepped)
         {
             this.part = part;
@@ -428,7 +460,8 @@ namespace VirtueCore.Events
                 Destroy(gameObject);
                 return;
             }
-            bool on = NameTagLabel.Visible && part.gameObject.activeInHierarchy && (partRenderer == null || partRenderer.enabled);
+            bool on = NameTagLabel.Visible && (!NameTagLabel.InTour || TourOn) &&
+                      part.gameObject.activeInHierarchy && (partRenderer == null || partRenderer.enabled);
             if (!on)
             {
                 Hide();

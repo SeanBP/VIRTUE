@@ -182,16 +182,15 @@ public class GridMaker : MonoBehaviour
         FitCaptions();
     }
 
-    // The two grid buttons' captions share one size: the buttons' usual
-    // size, or, when one is too long for its button at that size (a longer
-    // unit: "Show 5 Mpc Grid"), the largest at which both fit with a
-    // margin at each side.
+    // Each grid button's caption at the buttons' usual size, or, when it is
+    // too long for its button at that size (a longer unit: "Show 5 Mpc
+    // Grid"), the largest at which it fits with a margin at each side. Each
+    // button's on its own: one long caption doesn't shrink the other.
     private readonly Dictionary<UnityEngine.UI.Text, int> fullSize = new Dictionary<UnityEngine.UI.Text, int>();
     private const float CaptionMargin = 0.05f;   // of the button's width, each side
 
     private void FitCaptions()
     {
-        float shrink = 1f;
         foreach (var kv in fullSize)
         {
             UnityEngine.UI.Text caption = kv.Key;
@@ -199,10 +198,9 @@ public class GridMaker : MonoBehaviour
             caption.fontSize = kv.Value;
             float room = caption.rectTransform.rect.width * (1f - 2f * CaptionMargin);
             float width = caption.preferredWidth;
-            if (room > 0f && width > room) shrink = Mathf.Min(shrink, room / width);
+            if (room > 0f && width > room)
+                caption.fontSize = Mathf.Max(1, Mathf.FloorToInt(kv.Value * room / width));
         }
-        foreach (var kv in fullSize)
-            if (kv.Key != null) kv.Key.fontSize = Mathf.Max(1, Mathf.FloorToInt(kv.Value * shrink));
     }
 
     // The lines placed and sized for the model's scale, and the captions

@@ -127,6 +127,14 @@ namespace VirtueCore.Models
             for (int i = 0; i < b.parts.Count; i++)
                 if (b.parts[i] != null) b.parts[i].SetActive(Shows(b, i));
             ApplyLines(b);
+            // (a tour: the tags of the parts the stop lists in objects.name_tags)
+            foreach (GameObject t in b.tags)
+            {
+                if (t == null || !t.TryGetComponent(out ModelNameTag tag)) continue;
+                Components s = tag.Source;
+                string[] tagsOf = s?.tags != null && s.tags.Length > 0 ? s.tags : !string.IsNullOrEmpty(s?.group) ? new[] { s.group } : null;
+                tag.TourOn = s != null && EventLabels.TagsPart(s.name, tagsOf, s.event_include, s.referenced, s.ref_tags);
+            }
         }
 
         private static bool Shows(Built b, int i)
@@ -190,7 +198,11 @@ namespace VirtueCore.Models
                 instance = go.AddComponent<EventModel>();
             }
             var sorted = model.components.OrderBy(c => c.index == -1 && !c.draw_order_given ? int.MaxValue : c.index).ToList();
-            ComponentsBuildResult r = ModelGeometry.BuildComponents(sorted, buildScale, LineThickness, false);
+            // (a tour: tags only if some scene lists an event's objects for them)
+            ModelGeometry.TourTagFilter = NameTagLabel.TourEventTags ? (c => true) : (System.Func<Components, bool>)(c => false);
+            ComponentsBuildResult r;
+            try { r = ModelGeometry.BuildComponents(sorted, buildScale, LineThickness, false); }
+            finally { ModelGeometry.TourTagFilter = null; }
             if (r.Warnings.Count > 0) Debug.LogWarning(name + ": " + string.Join("\n", r.Warnings));
             var b = new Built { root = new GameObject(name) };
             for (int i = 0; i < r.DetectorParts.Count; i++)

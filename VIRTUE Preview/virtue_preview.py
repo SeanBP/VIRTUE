@@ -1734,7 +1734,8 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
             for l in p.lines:
                 for a, b in zip(l[:-1], l[1:]):
                     items.append((cam.sort_distance((a + b) / 2), "line", (a, b)))
-        if labels and p.tag is not None:
+        # (labels: True, every shown part's tag; in a tour, the set of parts its scene's objects.name_tags lists)
+        if p.tag is not None and (k in labels if isinstance(labels, set) else labels):
             items.append((cam.sort_distance(p.tag[0]), "tag", p))
     items.sort(key=lambda it: -it[0])
     q_polys = []
@@ -1767,7 +1768,7 @@ def render(path, fmt, W, H, cam, parts, visible, lines_on, event, labels, title,
             objs.append((cam.sort_distance(g[1] if g[0] == "blob" else (g[1] + g[2]) / 2), "glow", g, None))
         objs.sort(key=lambda o: -o[0])
         paint(ax, cam, [o[1:] if o[1] == "poly" else ("glow", o[2]) for o in objs], 4.0, 4.9, W, H, ss)
-        if labels:                                               # event tags: over everything, back to front
+        if labels is True:                                       # event tags: over everything, back to front
             for at, end, stepped, name in sorted(event.tags, key=lambda t: -cam.sort_distance(t[0])):
                 draw_tag(ax, cam, at, end, stepped, name, pt_per_px, 5)
 
@@ -1940,7 +1941,7 @@ def main():
                     help="show events as they stand this long after the collision, in the event file's units.time (ns by default), particles included while "
                          "inside their time (default: fully played: objects with one time, whole tracks, "
                          "no particles)")
-    ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags')")
+    ap.add_argument("--labels", action="store_true", help="show name tags (VIRTUE's 'Show Nametags'; a tour shows those its scenes list in objects.name_tags instead)")
     ap.add_argument("--wireframe", action="store_true",
                     help="without a tour: show every part's outline (VIRTUE's 'Show Wireframe')")
     ap.add_argument("--no-text", action="store_true", help="leave out the tour text box")
@@ -2068,6 +2069,9 @@ def main():
         ms = sc.get("model") or {}
         vis = sorted(scene_parts(ms.get("components"), k))
         lines_on = scene_parts(ms.get("lines_active"), k)
+        # (tours: name tags of the shown parts the scene lists in objects.name_tags, whatever --labels says;
+        # the event's tags aren't drawn in tours)
+        tags_on = scene_parts(ms.get("tags_active"), k) & set(vis) if ms.get("tags_active") is not None else set()
         evi = (sc.get("event") or {}).get("index", -1)
         evi = int(round(evi)) if isinstance(evi, (int, float)) and not isinstance(evi, bool) else -1
         if evi not in cache:
@@ -2075,7 +2079,7 @@ def main():
         text = sc.get("text") or {}
         title, body = text.get("title", ""), text.get("body", "")
         path = os.path.join(a.out, f"scene_{k:02d}_{slug(text.get('title', ''))}".rstrip("_") + f".{ext}")
-        render(path, fmt, W, H, cam, parts, vis, lines_on, cache[evi], a.labels, title, body, a.ssaa,
+        render(path, fmt, W, H, cam, parts, vis, lines_on, cache[evi], tags_on, title, body, a.ssaa,
                "none" if a.no_text else a.ui)
         print(f"wrote {path}" + (" (orthographic)" if ortho else "") + (f" (event {evi})" if cache[evi] else ""))
 

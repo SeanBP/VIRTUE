@@ -381,9 +381,16 @@ namespace VirtueCore.SceneLoading
         public bool PreparingTour { get; private set; }
         public float TourProgress { get; private set; }
 
-        public void LoadTourFile(string newFilename)
+        // tour: the tour being started, whose scenes' objects.name_tags say
+        // which objects get name tags (null: none does).
+        public void LoadTourFile(string newFilename, VirtueCore.Tours.TourFile tour = null)
         {
-            VirtueCore.Events.NameTagLabel.InTour = true;   // (so the tour's model is built without tags)
+            // (so the tour's model is built with tags for only the objects its
+            // scenes list, and the button's tags stay off)
+            VirtueCore.Events.NameTagLabel.InTour = true;
+            VirtueCore.Events.NameTagLabel.TourTags = tour != null && tour.HasNameTags;
+            VirtueCore.Events.NameTagLabel.TourEventTags = tour != null && tour.HasEventNameTags;
+            VirtueCore.Events.NameTagLabel.TourStaticTags = tour?.StaticTagFilter();
             PreparingTour = true;
             TourProgress = 0f;
             // (a second call replaces the first, rather than both running)
@@ -499,6 +506,10 @@ namespace VirtueCore.SceneLoading
                 PartLookup.ResolveInto(partLookup, modelSettings.components, modelSettings.component_groups,
                                        modelSettings.legacyNumbering, selected, unknownGroups);
             }
+            // (objects.name_tags: labels nothing static has may be the event's)
+            HashSet<int> tagSet = new HashSet<int>();
+            PartLookup.ResolveInto(partLookup, modelSettings.tags_active, modelSettings.tag_groups,
+                                   modelSettings.legacyNumbering, tagSet);
             if (unknownGroups.Count > 0)
                 UnityEngine.Debug.LogWarning("Tour scene names groups the model doesn't have: " + string.Join(", ", unknownGroups));
 
@@ -509,6 +520,7 @@ namespace VirtueCore.SceneLoading
             var partSelected = new bool[count];
             var partLines = new bool[count];
             Dictionary<int, float[]> pieceTargets = null;
+            var tagged = new HashSet<Components>();   // (the objects whose tags show: listed and shown)
             if (partLookup != null)
             {
                 var slots = new Dictionary<int, int>();   // field part: how many pieces its mesh holds
@@ -522,6 +534,7 @@ namespace VirtueCore.SceneLoading
                     bool on = activateAll || (selected != null && selected.Contains(p));
                     if (on) partSelected[part] = true;
                     if (on && lineActiveSet.Contains(p)) partLines[part] = true;
+                    if (on && tagSet.Contains(p) && partLookup.PieceSources[p] != null) tagged.Add(partLookup.PieceSources[p]);
                     if (slot < 0) continue;
                     pieceTargets ??= new Dictionary<int, float[]>();
                     if (!pieceTargets.TryGetValue(part, out float[] targets))
@@ -548,6 +561,12 @@ namespace VirtueCore.SceneLoading
                 foreach (var kv in pieceTargets)
                     if (detectorParts[kv.Key] != null)
                         VirtueCore.Models.PieceStates.For(detectorParts[kv.Key], kv.Value.Length).FadeTo(kv.Value, seconds);
+
+            // The scene's name tags: those of the objects it lists and shows
+            // (only listed objects have tags in a tour: NameTagLabel.TourStaticTags).
+            for (int i = 0; i < nameTagObjects.Count; i++)
+                if (nameTagObjects[i] != null && nameTagObjects[i].TryGetComponent(out VirtueCore.Events.ModelNameTag tag))
+                    tag.TourOn = tag.Source != null && tagged.Contains(tag.Source);
 
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
@@ -1186,8 +1205,9 @@ namespace VirtueCore.SceneLoading
             // Name tags face the camera -- only worth doing while they're shown
             // (a large model has thousands of them).
             // Name tags (model and event) have one switch, NameTagLabel.Shown:
-            // the model's are shown or hidden to match, once it's built (and
-            // hidden during tours, NameTagLabel.Visible).
+            // the model's are shown or hidden to match, once it's built (in
+            // tours, each scene's objects.name_tags instead: NameTagLabel.Visible,
+            // ModelNameTag.TourOn).
             if (!loadingModel && tagsActive != VirtueCore.Events.NameTagLabel.Visible)
                 ApplyTagsToggle();
 

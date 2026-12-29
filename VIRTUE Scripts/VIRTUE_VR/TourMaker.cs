@@ -178,8 +178,9 @@ public class TourMaker : MonoBehaviour, ITourStage
         if (tour == null)
             return;
 
-        // Name tags are off during a tour (its scenes are framed without
-        // them); Quit Tour puts back the user's choice (PauseMenu.Reset).
+        // The button's name tags are off during a tour (its scenes show the
+        // tags their objects.name_tags list, NameTagLabel.InTour); Quit Tour
+        // puts back the user's choice (PauseMenu.Reset).
         if (currentTour == null) TagsBeforeTour = VirtueCore.Events.NameTagLabel.Shown;
         currentTour = tour;
         // The tour's rig position, model and events aren't the user's
@@ -282,7 +283,7 @@ public class TourMaker : MonoBehaviour, ITourStage
         {
             // Resolved by ComponentMaker like any other model reference, so
             // it can be a plain name or include a subfolder.
-            componentMaker.LoadTourFile(currentTour.header.model_file);
+            componentMaker.LoadTourFile(currentTour.header.model_file, currentTour);
             while (componentMaker.loadingModel || componentMaker.PreparingTour)
             {
                 if (token != tourLoadToken) yield break;
@@ -309,6 +310,9 @@ public class TourMaker : MonoBehaviour, ITourStage
             eventLoader.LoadTourFile(eventsFilePath);
             yield return new WaitUntil(() => eventLoader.loadingTour == false);
             LoadingBar.ClearRange();
+            // (hidden here too: a tour of the world already shown reloads
+            // nothing, so the event loader's own load, which hides it, never runs)
+            if (bar != null) bar.Hide();
 
         }
 

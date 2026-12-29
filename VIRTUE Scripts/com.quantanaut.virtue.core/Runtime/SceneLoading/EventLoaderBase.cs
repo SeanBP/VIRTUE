@@ -637,7 +637,7 @@ namespace VirtueCore.SceneLoading
         {
             if (settings == null && !EventLabels.Filtering) return;
             if (settings == null) EventLabels.SetStop(null, null, false);
-            else EventLabels.SetStop(settings.show, settings.outline, true);
+            else EventLabels.SetStop(settings.show, settings.outline, true, settings.name_tags);
             particles.StopChanged();
             VirtueCore.Models.EventModel.StopChanged();
             // (outlines on the objects the stop names, off on the last stop's)

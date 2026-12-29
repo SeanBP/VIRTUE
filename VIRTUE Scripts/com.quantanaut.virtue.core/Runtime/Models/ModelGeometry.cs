@@ -631,11 +631,12 @@ namespace VirtueCore.Models
             List<NameTagResult> tags = null;
             foreach (Components c in shown)
             {
-                if (!Tagged(c.name) || c.no_tag) continue;
+                if (!Tagged(c.name, c) || c.no_tag) continue;
                 float[] p = c.position ?? new float[] { 0f, 0f, 0f };
                 GameObject anchor = GlowAnchor(go.transform, c, scale, new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
                 tagOffset = c.name_position;   // (each member's own, from its middle)
                 tagOrigin = null;
+                tagSource = c;
                 (tags ??= new List<NameTagResult>()).Add(CreateNameTag(anchor, c.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness));
             }
             return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null, MoreTags = tags };
@@ -707,7 +708,7 @@ namespace VirtueCore.Models
             for (int i = 0; i < n; i++)
             {
                 Components c = members[i];
-                if (!Tagged(c.name) || c.no_tag) continue;   // (the anchor is only for the tag)
+                if (!Tagged(c.name, c) || c.no_tag) continue;   // (the anchor is only for the tag)
                 Vector3 a = specs[i].A, b = specs[i].B;
                 float width = specs[i].Width;
                 var anchor = new GameObject("Line Anchor", typeof(MeshFilter));
@@ -718,6 +719,7 @@ namespace VirtueCore.Models
                 anchor.AddComponent<FieldAnchor>().home = anchor.transform.localPosition;
                 tagOffset = c.name_position;   // (each member's own, from its middle)
                 tagOrigin = null;
+                tagSource = c;
                 (tags ??= new List<NameTagResult>()).Add(CreateNameTag(anchor, c.name, new float[] { 0f, 0f, 0f }, renderQueue, lineThickness));
             }
             return new PieceResult { Piece = go, Lines = new List<GameObject>(), NameTag = null, MoreTags = tags };
@@ -1246,11 +1248,26 @@ namespace VirtueCore.Models
         private static Vector3? tagOrigin;
         private static float tagUnits = 1f;
 
-        // Whether a piece named `name` gets a name tag: any name, except while
-        // a tour loads or plays (tours never show tags; the model is rebuilt,
-        // tags and all, after the tour).
-        private static bool Tagged(string name) =>
-            !string.IsNullOrEmpty(name) && !VirtueCore.Events.NameTagLabel.InTour;
+        // The object being built (set while BuildComponents builds each one;
+        // a field's members, each in turn, as their tags are made).
+        private static Components tagSource;
+
+        // While a tour loads or plays: which objects get a tag built (null:
+        // the tour's static objects', NameTagLabel.TourStaticTags). EventModel
+        // sets its own around its builds.
+        public static System.Func<Components, bool> TourTagFilter;
+
+        // Whether a piece named `name` (file object c: null, the one being
+        // built) gets a name tag: any name, except while a tour loads or
+        // plays, when only objects some scene lists in objects.name_tags get
+        // one (the model is rebuilt, tags and all, after the tour).
+        private static bool Tagged(string name, Components c = null)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (!VirtueCore.Events.NameTagLabel.InTour) return true;
+            var filter = TourTagFilter ?? VirtueCore.Events.NameTagLabel.TourStaticTags;
+            return filter != null && filter(c ?? tagSource);
+        }
 
         // A model object's name tag: its name in a bubble, facing the camera
         // and the same size on screen at any distance, with a line from the
@@ -1280,8 +1297,9 @@ namespace VirtueCore.Models
 
             var handle = new GameObject("Name Tag");
             handle.transform.position = at;
-            handle.AddComponent<VirtueCore.Events.ModelNameTag>()
-                  .Set(part, name, part.InverseTransformPoint(at), part.InverseTransformPoint(end), !placed);
+            var tag = handle.AddComponent<VirtueCore.Events.ModelNameTag>();
+            tag.Set(part, name, part.InverseTransformPoint(at), part.InverseTransformPoint(end), !placed);
+            tag.Source = tagSource;
             handle.SetActive(false);
             return new NameTagResult { Text = handle, Line = handle, Pivot = handle };
         }
@@ -1395,6 +1413,7 @@ namespace VirtueCore.Models
             foreach (var data in sortedComponents)
             {
                 string name = data.name;
+                tagSource = data;
                 // (its tag's place, from its position; a line's from its middle)
                 tagOffset = data.name_position;
                 tagOrigin = data.start != null && data.start.Length == 3 && data.end != null && data.end.Length == 3
@@ -1596,6 +1615,7 @@ namespace VirtueCore.Models
             }
 
             glowing = -1f;
+            tagSource = null;
             tagOffset = null;
             tagOrigin = null;
             tagUnits = 1f;

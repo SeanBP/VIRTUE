@@ -2652,14 +2652,20 @@ namespace VirtueCore.Shared
         }
 
         // Keys of a stop's "event" (old layout) holding its objects.show /
-        // objects.outline for the event side (EventLabels), the tour's own
-        // name for its file taken off.
-        public const string EventShow = "objects_show", EventOutline = "objects_outline";
+        // objects.outline / objects.name_tags for the event side
+        // (EventLabels), the tour's own name for its file taken off.
+        public const string EventShow = "objects_show", EventOutline = "objects_outline", EventNameTags = "objects_name_tags";
+
+        // Key of a stop's "model" (old layout) holding its objects.name_tags
+        // for the static side (TourData.ModelSettings.tags_active).
+        public const string ModelNameTags = "tags_active";
 
         private static readonly Dictionary<string, object> NoDefaults = new Dictionary<string, object>();
 
-        // Name tags have one switch, the menu's Show Name Tags button: no
-        // world or tour file field turns them on or off (Sean 2026-12-27).
+        // Outside tours name tags have one switch, the menu's Show Name Tags
+        // button; in a tour a scene's objects.name_tags lists the objects
+        // whose tags it shows (Sean 2026-12-27, 2026-12-29). No other field
+        // turns them on or off.
         private static bool IsNameTagField(string k)
         {
             string n = k.Replace("_", "").Replace(" ", "").ToLowerInvariant();
@@ -2667,7 +2673,7 @@ namespace VirtueCore.Shared
         }
 
         private static string NameTagHint(string k) =>
-            IsNameTagField(k) ? " (name tags are turned on and off only by the menu's Show Name Tags button)" : "";
+            IsNameTagField(k) ? " (a tour scene lists the objects whose name tags it shows in \"objects\": {\"name_tags\": [...]})" : "";
 
         // defObjects: the tour's library.defaults.objects (NoDefaults: none);
         // null for library.defaults itself.
@@ -2684,11 +2690,16 @@ namespace VirtueCore.Shared
                 switch (kv.Key)
                 {
                     case "objects":
-                        if (!(kv.Value is Dictionary<string, object> objs)) throw new FormatException(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...]}");
+                        if (!(kv.Value is Dictionary<string, object> objs))
+                            throw new FormatException(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...], \"name_tags\": [...]}");
+                        foreach (string ok in objs.Keys)
+                            if (ok != "show" && ok != "outline" && ok != "name_tags")
+                                throw new FormatException(where + ": unknown field \"objects." + ok + "\" (\"objects\" holds show, outline and name_tags)");
                         var model = new Dictionary<string, object>();
                         bool ownModel = eventAlias != null && alias == eventAlias;
                         if (objs.TryGetValue("show", out object show)) model["components"] = OldRefs(show, alias, tourAlias, where, hasEvent, ownModel);
                         if (objs.TryGetValue("outline", out object outline)) model["lines_active"] = OldRefs(outline, alias, tourAlias, where, hasEvent, ownModel);
+                        if (objs.TryGetValue("name_tags", out object tagged)) model[ModelNameTags] = OldRefs(tagged, alias, tourAlias, where, hasEvent, ownModel);
                         o["model"] = model;
                         break;
                     case "event":
@@ -2701,7 +2712,7 @@ namespace VirtueCore.Shared
                                                           "objects.outline select (by the event's tags)");
                             if (e.Key == "show" || e.Key == "outline")
                                 throw new FormatException(where + ": event." + e.Key + " isn't read: moving objects go in the stop's objects." + e.Key);
-                            if (e.Key == EventShow || e.Key == EventOutline || e.Key == "index")
+                            if (e.Key == EventShow || e.Key == EventOutline || e.Key == EventNameTags || e.Key == "index")
                                 throw new FormatException(where + ": unknown event setting \"" + e.Key + "\"");
                             if (IsNameTagField(e.Key))
                                 throw new FormatException(where + ": unknown event setting \"" + e.Key + "\"" + NameTagHint(e.Key));
@@ -2741,32 +2752,33 @@ namespace VirtueCore.Shared
             // static side's), pick the event it plays: the one whose own
             // objects they select.
             var so = s.TryGetValue("objects", out object sov) ? sov as Dictionary<string, object> : null;
-            List<object> showRefs = null, outlineRefs = null;
-            foreach (string key in new[] { "show", "outline" })
+            List<object> showRefs = null, outlineRefs = null, tagRefs = null;
+            foreach (string key in new[] { "show", "outline", "name_tags" })
             {
                 object refs = so != null && so.TryGetValue(key, out object r0) ? r0
                             : defObjects != null && defObjects.TryGetValue(key, out object r1) ? r1 : null;
-                if (key == "show") showRefs = EventRefs(refs, eventAlias ?? tourAlias); else outlineRefs = EventRefs(refs, eventAlias ?? tourAlias);
+                List<object> er = EventRefs(refs, eventAlias ?? tourAlias);
+                if (key == "show") showRefs = er; else if (key == "outline") outlineRefs = er; else tagRefs = er;
             }
             var picked = new List<int>();
             if (eventLabels != null)
             {
                 for (int k = 0; k < eventLabels.Count; k++)
-                    if (Selects(eventLabels[k], showRefs) || Selects(eventLabels[k], outlineRefs)) picked.Add(k);
+                    if (Selects(eventLabels[k], showRefs) || Selects(eventLabels[k], outlineRefs) || Selects(eventLabels[k], tagRefs)) picked.Add(k);
                 // ("*" shows every object, but never chooses among events: the
                 // other references do, and with none it plays the only event)
-                if (picked.Count == 0 && eventLabels.Count == 1 && (HasWildcard(showRefs) || HasWildcard(outlineRefs))) picked.Add(0);
+                if (picked.Count == 0 && eventLabels.Count == 1 && (HasWildcard(showRefs) || HasWildcard(outlineRefs) || HasWildcard(tagRefs))) picked.Add(0);
             }
             if (picked.Count > 1)
             {
                 var which = picked.ConvertAll(k => k < names.Count && names[k] != null ? "\"" + names[k] + "\"" : "event " + (k + 1));
-                throw new FormatException(where + ": objects.show / objects.outline select objects of " + picked.Count + " events (" +
+                throw new FormatException(where + ": objects.show / objects.outline / objects.name_tags select objects of " + picked.Count + " events (" +
                                           string.Join(", ", which) + "); a stop plays one");
             }
             if (picked.Count == 0)
             {
                 if (settings != null && settings.Count > 0)
-                    throw new FormatException(where + ": event settings, but objects.show / objects.outline select no event's objects");
+                    throw new FormatException(where + ": event settings, but objects.show / objects.outline / objects.name_tags select no event's objects");
                 o.Remove("event");
                 return o;
             }
@@ -2775,6 +2787,7 @@ namespace VirtueCore.Shared
             oe["index"] = (double)picked[0];
             oe[EventShow] = showRefs;
             oe[EventOutline] = outlineRefs;
+            if (tagRefs.Count > 0) oe[EventNameTags] = tagRefs;
             o["event"] = oe;
             return o;
         }

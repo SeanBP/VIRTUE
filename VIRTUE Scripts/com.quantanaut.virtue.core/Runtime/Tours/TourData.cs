@@ -125,6 +125,8 @@ namespace VirtueCore.Tours
         [System.NonSerialized] public bool filtered;
         [System.NonSerialized] public List<string> show = new List<string>();
         [System.NonSerialized] public List<string> outline = new List<string>();
+        // ...and whose name tags show, from its objects.name_tags.
+        [System.NonSerialized] public List<string> name_tags = new List<string>();
     }
 
     [System.Serializable]
@@ -140,6 +142,10 @@ namespace VirtueCore.Tours
         [System.NonSerialized] public List<string> component_groups = new List<string>();
         [System.NonSerialized] public List<int> lines_active = new List<int>();
         [System.NonSerialized] public List<string> line_groups = new List<string>();
+        // The static objects whose name tags the scene shows (its
+        // objects.name_tags; only those it shows): "tags_active".
+        [System.NonSerialized] public List<int> tags_active = new List<int>();
+        [System.NonSerialized] public List<string> tag_groups = new List<string>();
         // Tours before 3.3.0: numbers count parts after sorting by render
         // index instead of in file order.
         [System.NonSerialized] public bool legacyNumbering;
@@ -242,6 +248,7 @@ namespace VirtueCore.Tours
                 {
                     ReadPartRefs(rawModel, "components", ms.components, ms.component_groups);
                     ReadPartRefs(rawModel, "lines_active", ms.lines_active, ms.line_groups);
+                    ReadPartRefs(rawModel, VirtueCore.Shared.SceneFormat.ModelNameTags, ms.tags_active, ms.tag_groups);
                 }
 
                 // (a transition: its camera path, SceneFormat.TransitionPath)
@@ -260,9 +267,92 @@ namespace VirtueCore.Tours
                     es.filtered = true;
                     ReadRefs(showValue, es.show);
                     if (rawEvent.TryGetValue(VirtueCore.Shared.SceneFormat.EventOutline, out object outlineValue)) ReadRefs(outlineValue, es.outline);
+                    if (rawEvent.TryGetValue(VirtueCore.Shared.SceneFormat.EventNameTags, out object tagsValue)) ReadRefs(tagsValue, es.name_tags);
                 }
             }
             return tour;
+        }
+
+        // Whether any scene lists objects in its objects.name_tags (static
+        // ones, or an event's).
+        public bool HasNameTags
+        {
+            get
+            {
+                if (scenes == null) return false;
+                foreach (TourScene s in scenes)
+                {
+                    if (s == null) continue;
+                    if (s.model_settings != null && (s.model_settings.tags_active.Count > 0 || s.model_settings.tag_groups.Count > 0)) return true;
+                    if (s.event_settings != null && s.event_settings.name_tags.Count > 0) return true;
+                }
+                return false;
+            }
+        }
+
+        // Whether any scene's event side lists objects for name tags.
+        public bool HasEventNameTags
+        {
+            get
+            {
+                if (scenes == null) return false;
+                foreach (TourScene s in scenes)
+                    if (s?.event_settings != null && s.event_settings.name_tags.Count > 0) return true;
+                return false;
+            }
+        }
+
+        // Which static objects get a name tag built while the tour plays:
+        // those any scene's objects.name_tags could name (by the rules of
+        // VirtueCore.Models.PartLookup, generously: a scene still shows only
+        // its own). Null: none.
+        public System.Func<VirtueCore.Models.Components, bool> StaticTagFilter()
+        {
+            if (scenes == null) return null;
+            var numbers = new HashSet<int>();
+            var groups = new List<string>();
+            bool legacy = false;
+            foreach (TourScene s in scenes)
+            {
+                ModelSettings ms = s?.model_settings;
+                if (ms == null) continue;
+                numbers.UnionWith(ms.tags_active);
+                foreach (string g in ms.tag_groups) if (!string.IsNullOrWhiteSpace(g)) groups.Add(g.Trim());
+                legacy |= ms.legacyNumbering;
+            }
+            if (numbers.Count == 0 && groups.Count == 0) return null;
+            return c => MayName(c, numbers, groups, legacy);
+        }
+
+        private static bool MayName(VirtueCore.Models.Components c, HashSet<int> numbers, List<string> groups, bool legacy)
+        {
+            if (c == null) return false;
+            // (numbering before 3.3.0 counts built parts, unknown before the build)
+            if (numbers.Count > 0 && (legacy || numbers.Contains(c.listPosition))) return true;
+            foreach (string g in groups)
+            {
+                if (g.Equals("all", System.StringComparison.OrdinalIgnoreCase)) return true;
+                if (!string.IsNullOrEmpty(c.include_ref) && c.include_ref.Equals(g, System.StringComparison.OrdinalIgnoreCase)) return true;
+                bool prefix = g.Length > 2 && g.EndsWith("/*") && !g.EndsWith("//*");
+                string p = prefix ? g.Substring(0, g.Length - 1) : null;
+                if (prefix && !string.IsNullOrEmpty(c.include_ref) && c.include_ref.StartsWith(p, System.StringComparison.OrdinalIgnoreCase)) return true;
+                if (c.tags != null && c.tags.Length > 0)
+                {
+                    foreach (string t in c.tags)
+                    {
+                        string tt = t == null ? "" : t.Trim();
+                        if (tt.Equals(g, System.StringComparison.OrdinalIgnoreCase)) return true;
+                        if (prefix && tt.StartsWith(p, System.StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+                else if (c.group != null)
+                {
+                    string gg = c.group.Trim();
+                    if (gg.Equals(g, System.StringComparison.OrdinalIgnoreCase)) return true;
+                    if (prefix && gg.StartsWith(p, System.StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
         }
 
         // A 4.0.0 tour in the layout below. Its include is an events file (whose

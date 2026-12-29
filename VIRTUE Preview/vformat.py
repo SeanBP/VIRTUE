@@ -3321,6 +3321,8 @@ _TOUR_HEADER_FIELDS = {"version", "title", "units", "include", "hidden", "camera
 TRANSITION_PATH_KEY = "transition_path"
 EVENT_SHOW = "objects_show"
 EVENT_OUTLINE = "objects_outline"
+EVENT_NAME_TAGS = "objects_name_tags"
+MODEL_NAME_TAGS = "tags_active"
 REF_LABEL = "\u0001"
 
 
@@ -3691,7 +3693,7 @@ def _is_name_tag_field(k):
 
 
 def _name_tag_hint(k):
-    return " (name tags are turned on and off only by the menu's Show Name Tags button)" if _is_name_tag_field(k) else ""
+    return " (a tour scene lists the objects whose name tags it shows in \"objects\": {\"name_tags\": [...]})" if _is_name_tag_field(k) else ""
 
 
 def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=None, event_alias=None):
@@ -3702,13 +3704,18 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
     for k, v in s.items():
         if k == "objects":
             if not isinstance(v, dict):
-                raise FormatError(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...]}")
+                raise FormatError(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...], \"name_tags\": [...]}")
+            for ok in v:
+                if ok not in ("show", "outline", "name_tags"):
+                    raise FormatError(where + ": unknown field \"objects." + ok + "\" (\"objects\" holds show, outline and name_tags)")
             model = {}
             own_model = event_alias is not None and alias == event_alias
             if "show" in v:
                 model["components"] = _old_refs(v["show"], alias, tour_alias, where, has_event, own_model)
             if "outline" in v:
                 model["lines_active"] = _old_refs(v["outline"], alias, tour_alias, where, has_event, own_model)
+            if "name_tags" in v:
+                model[MODEL_NAME_TAGS] = _old_refs(v["name_tags"], alias, tour_alias, where, has_event, own_model)
             o["model"] = model
         elif k == "event":
             if not isinstance(v, dict):
@@ -3720,7 +3727,7 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
                                       "objects.outline select (by the event's tags)")
                 if ek == "show" or ek == "outline":
                     raise FormatError(where + ": event." + ek + " isn't read: moving objects go in the stop's objects." + ek)
-                if ek == EVENT_SHOW or ek == EVENT_OUTLINE or ek == "index":
+                if ek == EVENT_SHOW or ek == EVENT_OUTLINE or ek == EVENT_NAME_TAGS or ek == "index":
                     raise FormatError(where + ": unknown event setting \"" + ek + "\"")
                 if _is_name_tag_field(ek):
                     raise FormatError(where + ": unknown event setting \"" + ek + "\"" + _name_tag_hint(ek))
@@ -3745,8 +3752,8 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
             o["event"] = settings
         return o
     so = _as_dict(s.get("objects")) if "objects" in s else None
-    show_refs = outline_refs = None
-    for key in ("show", "outline"):
+    show_refs = outline_refs = tag_refs = None
+    for key in ("show", "outline", "name_tags"):
         if so is not None and key in so:
             refs = so[key]
         elif def_objects is not None and key in def_objects:
@@ -3756,24 +3763,26 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
         r = _event_refs(refs, event_alias if event_alias is not None else tour_alias)
         if key == "show":
             show_refs = r
-        else:
+        elif key == "outline":
             outline_refs = r
+        else:
+            tag_refs = r
     picked = []
     if event_labels is not None:
         for k in range(len(event_labels)):
-            if _selects(event_labels[k], show_refs) or _selects(event_labels[k], outline_refs):
+            if _selects(event_labels[k], show_refs) or _selects(event_labels[k], outline_refs) or _selects(event_labels[k], tag_refs):
                 picked.append(k)
         # ("*" shows every object, but never chooses among events: the other
         # references do, and with none it plays the only event)
-        if not picked and len(event_labels) == 1 and (_has_wildcard(show_refs) or _has_wildcard(outline_refs)):
+        if not picked and len(event_labels) == 1 and (_has_wildcard(show_refs) or _has_wildcard(outline_refs) or _has_wildcard(tag_refs)):
             picked.append(0)
     if len(picked) > 1:
         which = [("\"" + names[k] + "\"" if k < len(names) and names[k] is not None else "event " + str(k + 1)) for k in picked]
-        raise FormatError(where + ": objects.show / objects.outline select objects of " + str(len(picked)) + " events (" +
+        raise FormatError(where + ": objects.show / objects.outline / objects.name_tags select objects of " + str(len(picked)) + " events (" +
                           ", ".join(which) + "); a stop plays one")
     if len(picked) == 0:
         if settings is not None and len(settings) > 0:
-            raise FormatError(where + ": event settings, but objects.show / objects.outline select no event's objects")
+            raise FormatError(where + ": event settings, but objects.show / objects.outline / objects.name_tags select no event's objects")
         o.pop("event", None)
         return o
     oe = {}
@@ -3783,6 +3792,8 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
     oe["index"] = float(picked[0])
     oe[EVENT_SHOW] = show_refs
     oe[EVENT_OUTLINE] = outline_refs
+    if len(tag_refs) > 0:
+        oe[EVENT_NAME_TAGS] = tag_refs
     o["event"] = oe
     return o
 

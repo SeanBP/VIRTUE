@@ -354,7 +354,7 @@ namespace VirtueCore.Events
             foreach (Tagged g in tags)
             {
                 Item item = g.item;
-                if (t < item.start || t > item.end || !item.at(t, out Vector3 world))
+                if (t < item.start || t > item.end || !item.at(t, out Vector3 world) || !EventLabels.TagsShown(g.particle.label))
                 {
                     g.tag?.Hide();
                     continue;
@@ -441,7 +441,9 @@ namespace VirtueCore.Events
                 if (m.color != null) m.color.Apply((float)t);
                 if (m.shape != null) m.shape.Apply((float)t);
                 if (!m.renderer.enabled) m.renderer.enabled = true;
-                if (!string.IsNullOrEmpty(m.line.name) && (m.tag != null || MakeTags))
+                if (!string.IsNullOrEmpty(m.line.name) && !EventLabels.TagsShown(m.line.label))
+                    m.tag?.Hide();   // (a tour: only the objects its scene lists)
+                else if (!string.IsNullOrEmpty(m.line.name) && (m.tag != null || MakeTags))
                 {
                     if (m.peak < 0f)
                         m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);

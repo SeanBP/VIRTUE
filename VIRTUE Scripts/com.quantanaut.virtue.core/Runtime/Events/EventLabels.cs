@@ -3,8 +3,8 @@ using UnityEngine;
 
 namespace VirtueCore.Events
 {
-    // What a tour stop's objects.show and objects.outline say about moving
-    // objects (and an event's still ones, EventModel). Each moving object
+    // What a tour stop's objects.show, objects.outline and objects.name_tags
+    // say about moving objects (and an event's still ones, EventModel). Each moving object
     // has a label (EventObject.label): where it is and what it goes by --
     //   * the top file's (the selected event's own, the events' defaults',
     //     the top level's): "*", or a tag or its name. An event's tags are
@@ -42,9 +42,9 @@ namespace VirtueCore.Events
         private static readonly Dictionary<GameObject, int> objects = new Dictionary<GameObject, int>();
 
         private static bool filtering;
-        private static List<string[]> show, outline;   // the stop's references, split ("/")
-        private static bool[] shown, outlined;         // per label, worked out for the stop
-        private static bool anyOutline;
+        private static List<string[]> show, outline, named;   // the stop's references, split ("/")
+        private static bool[] shown, outlined, tagged;        // per label, worked out for the stop
+        private static bool anyOutline, anyTags;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -54,9 +54,9 @@ namespace VirtueCore.Events
             index.Clear();
             objects.Clear();
             filtering = false;
-            show = outline = null;
-            shown = outlined = null;
-            anyOutline = false;
+            show = outline = named = null;
+            shown = outlined = tagged = null;
+            anyOutline = anyTags = false;
         }
 
         // An object's label (0: the event's own, no tags, no name).
@@ -104,15 +104,18 @@ namespace VirtueCore.Events
         public static bool Filtering => filtering;
         public static bool AnyOutline => filtering && anyOutline;
 
-        // A tour stop's lists (from its objects.show / objects.outline, the
-        // tour's own name for its file taken off), or null outside a stop.
-        public static void SetStop(List<string> showRefs, List<string> outlineRefs, bool filter)
+        // A tour stop's lists (from its objects.show / objects.outline /
+        // objects.name_tags, the tour's own name for its file taken off), or
+        // null outside a stop.
+        public static void SetStop(List<string> showRefs, List<string> outlineRefs, bool filter, List<string> tagRefs = null)
         {
             filtering = filter;
             show = Split(showRefs);
             outline = Split(outlineRefs);
+            named = Split(tagRefs);
             anyOutline = outline != null && outline.Count > 0;
-            shown = outlined = null;
+            anyTags = named != null && named.Count > 0;
+            shown = outlined = tagged = null;
             Work();
         }
 
@@ -135,14 +138,37 @@ namespace VirtueCore.Events
                 int n = entries.Count;
                 var s = new bool[n];
                 var o = new bool[n];
+                var g = new bool[n];
                 for (int i = 0; i < n; i++)
                 {
                     s[i] = Matches(entries[i], show);
                     o[i] = s[i] && Matches(entries[i], outline);
+                    g[i] = s[i] && Matches(entries[i], named);
                 }
                 shown = s;
                 outlined = o;
+                tagged = g;
             }
+        }
+
+        // Whether an object's name tag may show (with the tag switch,
+        // NameTagLabel.Visible): outside tours, any; in a tour, only those of
+        // the objects the stop shows and lists in its objects.name_tags.
+        public static bool TagsShown(int label)
+        {
+            if (!NameTagLabel.InTour) return true;
+            if (!filtering || !anyTags) return false;
+            if (tagged == null || label >= tagged.Length) Work();
+            return label >= 0 && label < tagged.Length && tagged[label];
+        }
+
+        // The same for an event's still part (EventModel).
+        public static bool TagsPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null)
+        {
+            if (!NameTagLabel.InTour) return true;
+            if (!filtering || !anyTags) return false;
+            Entry e = Part(name, tags, include, referenced, refTags);
+            return Matches(e, show) && Matches(e, named);
         }
 
         public static bool Shows(int label)

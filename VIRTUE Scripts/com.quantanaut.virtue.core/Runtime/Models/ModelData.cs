@@ -156,6 +156,8 @@ namespace VirtueCore.Models
         // The built pieces: each one's part and its place in that part's mesh
         // (-1: the whole part).
         public readonly int[] PieceParts, PieceSlots;
+        // ...and the file object each one is (null: none known).
+        public readonly Components[] PieceSources;
         public int PieceCount => partCount;
 
         public PartLookup(System.Collections.Generic.IList<BuiltPiece> pieces, int componentCount)
@@ -164,11 +166,13 @@ namespace VirtueCore.Models
             byListPosition = new System.Collections.Generic.List<int>[System.Math.Max(componentCount, 0)];
             PieceParts = new int[pieces.Count];
             PieceSlots = new int[pieces.Count];
+            PieceSources = new Components[pieces.Count];
 
             for (int part = 0; part < pieces.Count; part++)
             {
                 PieceParts[part] = pieces[part].Part;
                 PieceSlots[part] = pieces[part].Slot;
+                PieceSources[part] = pieces[part].Source;
                 if (!byPart.TryGetValue(pieces[part].Part, out var ofPart))
                     byPart[pieces[part].Part] = ofPart = new System.Collections.Generic.List<int>();
                 ofPart.Add(part);
