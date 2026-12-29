@@ -36,6 +36,8 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
     sorted back to front).
   * Lighting: flat white ambient plus the scene's two directional lights. Model meshes carry no normals in
     VIRTUE, so they show their plain colour; spheres, cubes and cones of events (and spheroids) are lit.
+    An opaque object with "accept_light": true (static parts, animated hexahedrons and hit spheres) takes
+    ModelLit's light instead, face by face, as 3D models do.
   * Camera: 60 deg vertical field of view, clip planes 0.05 m and 2500 m, black background. A tour scene with
     camera.projection "orthographic"/"ortho" uses an orthographic camera of half-height
     max(|position - focus|, 0.2) / 3, as TourData.cs sizes it.
@@ -474,6 +476,7 @@ def image_mosaic(V4, path, rgba):
 # 3D model files (a "model" object: ModelFiles / TriLib in VIRTUE)
 # ----------------------------------------------------------------------------------------------------------
 MODEL_AMBIENT, MODEL_DIRECT = 0.4, 0.6   # Hidden/VIRTUE/ModelLit: its own light, and its share of the scene's
+OPAQUE_ALPHA = 0.99                      # EventMaterials.OpaqueAlpha: accept_light lights opaque objects only
 _model_meshes = {}
 
 
@@ -1043,6 +1046,8 @@ def build_model(model):
             part.tri_rgba = image_rgba
         if model_tc is not False:
             part.model_lit, part.tri_rgba = True, model_tc
+        elif c.get("accept_light") is True and glow is None and image_rgba is None and len(rgba) > 3 and rgba[3] >= OPAQUE_ALPHA:
+            part.model_lit = True                               # accept_light: lit as a 3D model is
         if glow is not None:
             part.glow = glow
             part.center = np.asarray(pos, float) if glow[0][0] == "blob" else (glow[0][1] + glow[0][2]) / 2
@@ -1354,7 +1359,7 @@ def build_event(header, ev, time=None):
         if shown(h):
             hit = (to_unity(num(h, h["position"], f"hit {k}, position"), tot),
                    num(h, h.get("size", 0.0), f"hit {k}, size") * tot / 2,
-                   colour(h, [1, 1, 1, 1], f"hit {k}, color"))
+                   colour(h, [1, 1, 1, 1], f"hit {k}, color"), h.get("accept_light") is True)
             g = glow_of(h, f"hit {k}")
             if len(hit[2]) < 4 or hit[2][3] > 0.002:
                 out.tag_ball(h, hit[0], hit[1])
@@ -1384,8 +1389,10 @@ def build_event(header, ev, time=None):
                 m.tri_rgba = IC
                 out.meshes.append(m)
                 continue
-            out.meshes.append(Mesh(V, TRIANGLE_TRIS if x.get("triangle") else HEXA_TRIS,
-                                   colour(x, [0.5, 0.5, 0.5, 0.5], f"hexahedron {k}, color"), False, EVENT_QUEUE))
+            m = Mesh(V, TRIANGLE_TRIS if x.get("triangle") else HEXA_TRIS,
+                     colour(x, [0.5, 0.5, 0.5, 0.5], f"hexahedron {k}, color"), False, EVENT_QUEUE)
+            m.model_lit = x.get("accept_light") is True and m.rgba[3] >= OPAQUE_ALPHA   # accept_light
+            out.meshes.append(m)
     for k, c in enumerate(objs("clusters")):
         if shown(c):
             p = to_unity(num(c, c["position"], f"cluster {k}, position"), tot)
@@ -1731,6 +1738,13 @@ def hit_polygons(cam, hits, n=20):
     f = np.full(len(P), AMBIENT)
     for L, inten in LIGHTS:
         f += inten * np.interp(view @ L, SPHERE_CS, SPHERE_TABLE)
+    # (accept_light, opaque: ModelLit's light, its own 0.4 and 0.6 of the scene's)
+    lit = np.array([len(h) > 3 and h[3] for h in hits], bool)[ok] & (rgba[:, 3] >= OPAQUE_ALPHA)
+    if lit.any():
+        g = np.full(len(P), MODEL_AMBIENT)
+        for L, inten in LIGHTS:
+            g += MODEL_DIRECT * inten * np.interp(view @ L, SPHERE_CS, SPHERE_TABLE)
+        f = np.where(lit, g, f)
     rgba[:, :3] = np.clip(rgba[:, :3] * f[:, None], 0, 1)
     a = 2 * math.pi * np.arange(n) / n
     ring = np.column_stack([np.cos(a), np.sin(a)])

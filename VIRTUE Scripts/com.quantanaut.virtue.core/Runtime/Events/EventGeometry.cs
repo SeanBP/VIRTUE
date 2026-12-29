@@ -64,6 +64,7 @@ namespace VirtueCore.Events
                                     RenderOrder.EventKind kind, int index)
         {
             SetEventMaterial(renderer, makeMaterial(rgba), kind, index, o.draw_order);
+            if (o.accept_light) EventMaterials.AcceptLight(renderer);
         }
 
         // An image's look (ImageFiles): its own material with its picture,
@@ -394,6 +395,7 @@ namespace VirtueCore.Events
             Material particleMaterial = makeMaterial(particleData.color_rgba ?? new float[] { 1f, 1f, 1f, 1f });
             // Pooled and reused, so all share one order (copied by Instantiate).
             SetEventMaterial(particle.GetComponent<MeshRenderer>(), particleMaterial, RenderOrder.EventKind.Particle, 0);
+            if (particleData.accept_light) EventMaterials.AcceptLight(particle.GetComponent<MeshRenderer>());
             return particle;
         }
 
@@ -407,6 +409,7 @@ namespace VirtueCore.Events
             // Set particle material and color
             Material particleMaterial = makeMaterial(particleData.color_rgba);
             SetEventMaterial(particle.GetComponent<MeshRenderer>(), particleMaterial, RenderOrder.EventKind.Particle, 0);
+            if (particleData.accept_light) EventMaterials.AcceptLight(particle.GetComponent<MeshRenderer>());
 
             // Store the final position and direction. ip.x is negated to match
             // the same right-handed-to-Unity-left-handed display convention
@@ -462,6 +465,7 @@ namespace VirtueCore.Events
 
                 Material material = makeMaterial(JsonHitObject.color_rgba);
                 SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j, JsonHitObject.draw_order);
+                if (JsonHitObject.accept_light) EventMaterials.AcceptLight(hitObject.GetComponent<MeshRenderer>());
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 HitShape(hitObject, JsonHitObject, totScale, false);

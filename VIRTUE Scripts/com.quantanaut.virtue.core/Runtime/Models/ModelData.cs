@@ -58,6 +58,9 @@ namespace VirtueCore.Models
         // its own file, as when that was the default (see ModelGeometry.OrderKey).
         public bool draw_order_default;
         public int default_order = -1;
+        // Optional ("accept_light"): an opaque part lit by the scene's
+        // lights (EventMaterials.AcceptLight); off by default.
+        public bool accept_light;
         public string name = "";
         // Optional label a tour can use to show or outline every part that
         // carries it, instead of listing the parts by number. Never shown.

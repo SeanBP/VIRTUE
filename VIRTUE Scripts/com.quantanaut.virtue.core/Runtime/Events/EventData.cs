@@ -146,6 +146,9 @@ namespace VirtueCore.Events
         // Optional: its draw order among event objects (lower drawn later,
         // on top); NaN, not given, is 0. See EventMaterials' bands.
         public float draw_order = float.NaN;
+        // Optional ("accept_light"): an opaque object lit by the scene's
+        // lights (EventMaterials.AcceptLight); off by default.
+        public bool accept_light;
         // A colour that changes: in the [r, g, b, a] form any of the four can
         // be a formula of t (read by EventFile.FromJson). colorAt[k] is
         // channel k's formula, null where it is the number in color_rgba;

@@ -1832,6 +1832,9 @@ namespace VirtueCore.Models
         private static void AppendPiece(ComponentsBuildResult result, PieceResult piece, Components source, List<Components> members = null)
         {
             int part = result.DetectorParts.Count;
+            // ("accept_light": an opaque part of its own lit by the scene's lights)
+            if (members == null && source != null && source.accept_light && piece.Piece != null)
+                EventMaterials.AcceptLight(piece.Piece.GetComponent<MeshRenderer>());
             if (members == null) result.Pieces.Add(new BuiltPiece { Part = part, Slot = -1, Source = source });
             else for (int i = 0; i < members.Count; i++) result.Pieces.Add(new BuiltPiece { Part = part, Slot = i, Source = members[i] });
             result.DetectorParts.Add(piece.Piece);

@@ -1984,6 +1984,21 @@ class _Resolver:
             if (not isinstance(glow, bool) and not isinstance(glow, str) and not (isinstance(glow, float) and 0.0 <= glow <= 1.0) and
                     not (isinstance(glow, dict) and "keys" in glow)):
                 raise FormatError(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)")
+        # "accept_light": true lights an opaque spheroid, hexahedron, triangle or tube by the scene's lights
+        if "accept_light" in f:
+            lit = f["accept_light"]
+            if not isinstance(lit, bool):
+                raise FormatError(where + ": \"accept_light\" must be true or false")
+            if lit:
+                t = leaf.type.strip().lower()
+                if getattr(leaf, "image", None) is not None:
+                    raise FormatError(where + ": an image shows its picture as it is: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
+                if t == "model":
+                    raise FormatError(where + ": 3D models are always lit by the scene's lights: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
+                if t == "curve":
+                    raise FormatError(where + ": curves aren't lit: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
+                if "glow" in f and f["glow"] is not False:
+                    raise FormatError(where + ": a glowing object gives off its own light: \"accept_light\" is for objects without \"glow\"")
         return leaf
 
     def _make_model(self, leaf, where):
@@ -3205,7 +3220,7 @@ _LIBRARY_FIELDS = {"params", "functions", "collections", "defaults"}
 _EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "speed",
                  "time_before", "time_after", "show_time", "color_bar", "event", "info"}
 _OBJECT_FIELDS = {"type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-                  "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file",
+                  "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file", "accept_light",
                   "name_position", GROUP_TAG}   # (GROUP_TAG: the file's "name_tag", as _name_tags reads it)
 
 

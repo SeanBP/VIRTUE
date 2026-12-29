@@ -31,6 +31,52 @@ namespace VirtueCore.Shared
 
         public static bool IsOpaque(Color color) => color.a >= OpaqueAlpha;
 
+        // "accept_light": an opaque object lit by the scene's lights, as the
+        // 3D models are -- on the "Accept Light" layer, the only one they
+        // reach, its material's _Lit on (EventDiffuse, ModelDiffuse). A mesh
+        // without normals is lit by its faces' own directions (_FlatNormals).
+        // A see-through object, or one whose material isn't one of those,
+        // is left as it is.
+        public static void AcceptLight(Renderer r)
+        {
+            if (r == null) return;
+            Material m = r.sharedMaterial;
+            if (m == null || !m.HasProperty("_Lit") || !IsOpaque(m.color)) return;
+            m.SetFloat("_Lit", 1f);
+            Mesh mesh = r.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
+            bool normals = mesh != null && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal);
+            m.SetFloat("_FlatNormals", normals ? 0f : 1f);
+            if (!normals) OutwardOnly(mesh);
+            int layer = LayerMask.NameToLayer("Accept Light");
+            if (layer >= 0) r.gameObject.layer = layer;
+        }
+
+        // A box or hexahedron (8 corners, every face drawn both ways round,
+        // ModelGeometry.BuildHexahedronMesh) keeps only its faces' outward
+        // sides: a static part writes no depth, so its far faces' inner
+        // sides, lit differently from the near faces, would show through.
+        // Its own mesh, changed in place (corners that move later keep these
+        // faces).
+        private static void OutwardOnly(Mesh mesh)
+        {
+            if (mesh == null || mesh.vertexCount != 8) return;
+            int[] tri = mesh.triangles;
+            if (tri.Length != 72) return;
+            Vector3[] v = mesh.vertices;
+            Vector3 center = Vector3.zero;
+            foreach (Vector3 p in v) center += p / 8f;
+            var keep = new System.Collections.Generic.List<int>(36);
+            for (int i = 0; i < tri.Length; i += 3)
+            {
+                Vector3 a = v[tri[i]], b = v[tri[i + 1]], c = v[tri[i + 2]];
+                if (Vector3.Dot(Vector3.Cross(b - a, c - a), (a + b + c) / 3f - center) > 0f)
+                {
+                    keep.Add(tri[i]); keep.Add(tri[i + 1]); keep.Add(tri[i + 2]);
+                }
+            }
+            if (keep.Count > 0) mesh.triangles = keep.ToArray();
+        }
+
         private static Shader diffuse, line, depthReset, depthOnly;
         private static Material occluderMaterial;
         private static bool loaded;

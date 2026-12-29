@@ -852,6 +852,24 @@ namespace VirtueCore.Shared
                         !(glow is Dictionary<string, object> gk && gk.ContainsKey("keys")))
                         throw new FormatException(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)");
                 }
+                // "accept_light": true lights an opaque spheroid, hexahedron,
+                // triangle or tube by the scene's lights (EventMaterials.AcceptLight)
+                if (leaf.fields.TryGetValue("accept_light", out object al))
+                {
+                    if (!(al is bool lit)) throw new FormatException(where + ": \"accept_light\" must be true or false");
+                    if (lit)
+                    {
+                        string type = leaf.type.Trim().ToLowerInvariant();
+                        if (leaf.image != null)
+                            throw new FormatException(where + ": an image shows its picture as it is: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes");
+                        if (type == "model")
+                            throw new FormatException(where + ": 3D models are always lit by the scene's lights: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes");
+                        if (type == "curve")
+                            throw new FormatException(where + ": curves aren't lit: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes");
+                        if (leaf.fields.TryGetValue("glow", out object gl) && !(gl is bool gb && !gb))
+                            throw new FormatException(where + ": a glowing object gives off its own light: \"accept_light\" is for objects without \"glow\"");
+                    }
+                }
                 return leaf;
             }
 
@@ -2059,7 +2077,7 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> ObjectFields = new HashSet<string>
         {
             "type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-            "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file",
+            "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file", "accept_light",
             "name_position", GroupTag   // (the file's "name_tag", as NameTags reads it)
         };
 
