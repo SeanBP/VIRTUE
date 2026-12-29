@@ -1065,6 +1065,26 @@ def is_image_path(path):
     return isinstance(path, str) and os.path.splitext(path)[1].lower() in IMAGE_EXTENSIONS
 
 
+MODEL_EXTENSIONS = (".fbx", ".obj", ".gltf", ".glb", ".stl", ".ply", ".3mf", ".dae")
+MODEL_EXTENSION_LIST = ".fbx, .obj, .gltf, .glb, .stl, .ply, .3mf, .dae"
+
+
+def is_model_path(path):
+    return isinstance(path, str) and os.path.splitext(path)[1].lower() in MODEL_EXTENSIONS
+
+
+def resolve_model(from_path, file):
+    """SceneFiles.ResolveModel: the full path a model object's "file" names (an include's rules)."""
+    if file is None or file.strip() == "":
+        raise FormatError("a 3D model needs a \"file\"")
+    f = file.strip()
+    if not is_model_path(f):
+        raise FormatError("3D model \"" + file + "\": not a 3D model file VIRTUE reads (" + MODEL_EXTENSION_LIST + ")")
+    if from_path is None:
+        raise FormatError("3D model \"" + file + "\": the world isn't a file, so its 3D models can't be found")
+    return resolve_include(from_path, f, _what="3D model")
+
+
 def resolve_image(from_path, file):
     """SceneFiles.ResolveImage: the full path an image object's "file" names (an include's rules)."""
     if file is None or file.strip() == "":
@@ -1639,7 +1659,7 @@ def _uses(text, name):
 # ------------------------------------------------------------- leaves
 
 class _Leaf:
-    __slots__ = ("type", "tags", "fields", "parameters", "position", "sharedPosition", "step", "rotation", "top", "triangle", "image")
+    __slots__ = ("type", "tags", "fields", "parameters", "position", "sharedPosition", "step", "rotation", "top", "triangle", "image", "model")
 
     def __init__(self, top):
         self.type = None
@@ -1657,6 +1677,8 @@ class _Leaf:
         # a scene file's "image", made a hexahedron (its rectangle twice) drawn
         # as that one face with its picture: the picture file's full path (_make_image)
         self.image = None
+        # a scene file's "model": its 3D model file's full path (_make_model)
+        self.model = None
 
 
 class _S:
@@ -1950,8 +1972,10 @@ class _Resolver:
             leaf.triangle = True
         if leaf.type is not None and leaf.type.strip().lower() == "image":
             self._make_image(leaf, where)
+        elif leaf.type is not None and leaf.type.strip().lower() == "model":
+            self._make_model(leaf, where)
         elif "file" in f:
-            raise FormatError(where + ": \"file\" is a field of images only")
+            raise FormatError(where + ": \"file\" is a field of images and 3D models only")
         if "glow" in f:
             glow = f["glow"]
             t = leaf.type.strip().lower()
@@ -1961,6 +1985,28 @@ class _Resolver:
                     not (isinstance(glow, dict) and "keys" in glow)):
                 raise FormatError(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)")
         return leaf
+
+    def _make_model(self, leaf, where):
+        """MakeModel: a 3D model ("file", "size" one number or [x, y, z] times the file's own numbers), static only."""
+        f = leaf.fields
+        if "glow" in f:
+            raise FormatError(where + ": " + GLOW_ONLY_MESSAGE)
+        for k in self._NOT_IMAGE_FIELDS:
+            if k in f:
+                raise FormatError(where + ": \"" + k + "\" isn't a field of 3D models")
+        file = f.get("file")
+        if not isinstance(file, str) or file.strip() == "":
+            raise FormatError(where + ": a 3D model needs a \"file\" (its 3D model file)")
+        try:
+            leaf.model = resolve_model(self.cx.file, file)
+        except FormatError as e:
+            raise FormatError(where + ": " + str(e))
+        if isinstance(f.get("size"), dict):
+            raise FormatError(where + ": a 3D model's size can't be keyframes (3D models are static)")
+        del f["file"]
+        if "color" not in f:
+            f["color"] = [1.0, 1.0, 1.0, 1.0]
+        leaf.type = "model"
 
     _NOT_IMAGE_FIELDS = ("vertices", "profile", "arc", "sides", "segment", "thickness")
 
@@ -3156,7 +3202,7 @@ _ROOT_FIELDS = {"header", "library", "objects", "events"}
 _HEADER_FIELDS = {"version", "title", "units", "scale", "include", "hidden", "finish_text", "info"}
 _INCLUDE_FIELDS = {"file", "as", "position", "rotation", "scale"}
 _LIBRARY_FIELDS = {"params", "functions", "collections", "defaults"}
-_EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "loop", "speed",
+_EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "speed",
                  "time_before", "time_after", "show_time", "color_bar", "event", "info"}
 _OBJECT_FIELDS = {"type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
                   "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file",
@@ -3217,6 +3263,8 @@ def _check(d, known, where):
         if k not in known:
             if k == "group":
                 raise FormatError(where + ": \"group\" is now \"tags\"")
+            if k == "loop":
+                raise FormatError(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping")
             raise FormatError(where + ": unknown field \"" + k + "\"" +
                               (" (notes go in \"info\", which VIRTUE never reads)" if k in ("source", "notes") else ""))
 
@@ -3533,6 +3581,8 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
                                   "whose camera has a \"time\" or formulas of t or keys")
             if "wait" in s and not isinstance(s["wait"], bool):
                 raise FormatError("scene " + str(i) + ": \"wait\" must be true or false")
+            if "loop" in s and not isinstance(s["loop"], bool):
+                raise FormatError("scene " + str(i) + ": \"loop\" must be true or false")
             if "autoplay_seconds" in s and not isinstance(s["autoplay_seconds"], float):
                 if not isinstance(s["autoplay_seconds"], str):
                     raise FormatError("scene " + str(i) + ": \"autoplay_seconds\" must be a number or a formula without t")
@@ -3726,9 +3776,9 @@ def _tour_defaults(root):
                 if not isinstance(v, dict):
                     raise FormatError(where + ": \"" + key + "\" must be an object")
                 sd.fields[key] = v
-            elif key == "wait":
+            elif key in ("wait", "loop"):
                 if not isinstance(v, bool):
-                    raise FormatError(where + ": \"wait\" must be true or false")
+                    raise FormatError(where + ": \"" + key + "\" must be true or false")
                 sd.fields[key] = v
             elif key == "autoplay_seconds":
                 # (a formula: worked out with the tour's functions, to_old_tour_scanned)
@@ -3797,7 +3847,7 @@ def _stop_defaults(defs, stop, where):
             merged[sk] = value
             frm.append(field + "." + sk + "=" + str(best[0].index))
         result[field] = merged
-    for field in ("wait", "autoplay_seconds"):
+    for field in ("wait", "loop", "autoplay_seconds"):
         best = None
         value = None
         for m in matched:
@@ -3875,6 +3925,8 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
                 if ek == "name":
                     raise FormatError(where + ": event.name isn't read: a stop plays the event whose objects its objects.show or " +
                                       "objects.outline select (by the event's tags)")
+                if ek == "loop":
+                    raise FormatError(where + ": event.loop isn't read: looping is the scene's own \"loop\": true (beside \"event\")")
                 if ek == "show" or ek == "outline":
                     raise FormatError(where + ": event." + ek + " isn't read: moving objects go in the stop's objects." + ek)
                 if ek == EVENT_SHOW or ek == EVENT_OUTLINE or ek == EVENT_NAME_TAGS or ek == "index":
@@ -3893,7 +3945,7 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
             raise FormatError(where + ": stops showing another include (\"file\") aren't read yet")
         elif k == "tags":
             pass
-        elif k in ("camera", "text", "wait", "autoplay_seconds"):
+        elif k in ("camera", "text", "wait", "loop", "autoplay_seconds"):
             o[k] = v
         else:
             raise FormatError(where + ": unknown field \"" + k + "\"" + _name_tag_hint(k))
@@ -4563,6 +4615,20 @@ def _model_leaf(leaf, cx, where):
             c["triangle"] = True
         if leaf.image is not None:
             c["image"] = leaf.image
+    elif t == "model":
+        c["type"] = "model"
+        c["model_file"] = leaf.model
+        msz = cx.array(c["size"], 0, "size", where) if "size" in c else 1.0
+        three = msz if isinstance(msz, list) else [msz, msz, msz]
+        if len(three) == 1:
+            three = [three[0]] * 3
+        if len(three) != 3:
+            raise FormatError(where + ": a 3D model's \"size\" must be one number or [x, y, z]")
+        sized = _point(three, cx, leaf.parameters, where + ", size")
+        for v in sized:
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not (v > 0) or v == float("inf"):
+                raise FormatError(where + ": a 3D model's size must be above 0")
+        c["size"] = sized
     elif t == "tube":
         _toroid(leaf, c, cx, where)
     elif t == "curve":
@@ -4908,7 +4974,6 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
     event_scale = None
     events_objects = None
     events_playback = None
-    events_loop = None   # (the events' "loop": each event's that gives none)
     if ev is not None:
         playback = {}
         for k, v in ev.items():
@@ -4921,9 +4986,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
             elif k == "scale":
                 event_scale = v
             elif k == "loop":
-                if not isinstance(v, bool):
-                    raise FormatError("library.defaults (events): \"loop\" must be true or false")
-                events_loop = v
+                raise FormatError("library.defaults (events): \"loop\" isn't a file setting: the event menu's Loop button sets looping")
             elif k in ("time_before", "time_after", "speed", "show_time"):
                 playback[k] = v
             elif k == "color_bar":
@@ -5009,15 +5072,11 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
                 elif k == "color_bar":
                     if isinstance(v, dict) and "range" in v:
                         oe["energy_scale"] = v["range"]
-                elif k == "loop":
-                    oe["loop"] = v
                 elif k in ("time_before", "time_after", "speed", "show_time"):
                     playback[k] = v
                 elif k == "objects":
                     if isinstance(v, list):
                         _kinds(v, eres, ecx, "event " + str(i), oe)
-            if events_loop is not None and "loop" not in oe:
-                oe["loop"] = events_loop
             if per_event_objects:
                 _kinds([dict(x) if isinstance(x, dict) else x for x in events_objects],
                        eres, ecx, "event " + str(i) + " (events' defaults)", oe)
@@ -5056,8 +5115,10 @@ def _referenced(e, target, where, header, refs, events, names, own_tags):
     if not isinstance(target, str) or len(target.strip()) == 0:
         raise FormatError(where + ": \"event\" must pick an included file's events by tag, e.g. \"ALIAS/tag\" or \"ALIAS/*\"")
     for k in e:
-        if k in ("event", "tags", "text", "speed", "time_before", "time_after", "loop", "show_time", "color_bar", "info"):
+        if k in ("event", "tags", "text", "speed", "time_before", "time_after", "show_time", "color_bar", "info"):
             continue
+        if k == "loop":
+            raise FormatError(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping")
         if k in ("units", "scale"):
             raise FormatError(where + ": a referenced event is in its own file's units and scale (\"" + k + "\" can't be given on a reference)")
         if k == "name":
@@ -5146,8 +5207,6 @@ def _referenced(e, target, where, header, refs, events, names, own_tags):
             elif key == "color_bar":
                 if isinstance(v, dict) and "range" in v:
                     oe["energy_scale"] = v["range"]
-            elif key == "loop":
-                oe["loop"] = v
             elif key in ("time_before", "time_after", "speed", "show_time"):
                 playback[key] = v
         if len(playback) > 0:
@@ -5540,6 +5599,8 @@ def _event_leaf(leaf, cx, where):
                 o["width"] = _inline(leaf.fields["thickness"], cx, ut)
             if "segment" in leaf.fields:
                 o["segment"] = _fixed(leaf.fields["segment"], cx, leaf.parameters, "segment", where)
+    elif t == "model":
+        raise FormatError(where + ": a 3D model is static: it can't have a \"time\", keyframes or formulas of t")
     else:
         raise FormatError(where + ": type \"" + leaf.type + "\" isn't drawn in events")
     if "color" in o:

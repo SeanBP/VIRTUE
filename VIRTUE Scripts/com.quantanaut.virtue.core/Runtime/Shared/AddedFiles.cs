@@ -20,7 +20,7 @@ namespace VirtueCore.Shared
 
         // The added files of a kind with one of the extensions (".json"),
         // by name. (One-tree layout: scene files for "Models" and "Events",
-        // tours for "Tours", and any other extension given, such as ".fbx".)
+        // tours for "Tours", and any other extension given, such as ".glb".)
         public static List<string> List(string kind, params string[] extensions)
         {
             var found = new List<string>();

@@ -47,6 +47,9 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
   * Images: an approximation -- the picture as a mosaic of flat cells (image_mosaic), each its part's average
     color times the image's color, clear cells left out; a picture Pillow can't read (.hdr) as a plain
     rectangle in the image's color.
+  * 3D models: STL, OBJ, PLY, glTF/GLB and 3MF files drawn from their triangles (model_mesh), one flat color
+    per triangle (material, averaged vertex colors, or an OBJ texture's average color), in ModelLit's light;
+    FBX and DAE as a gray box of the model's size, with a warning.
   * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
     out like the Lite UI (800x600 reference canvas, scaled to fit), its height fitted to the text as Lite's
     TourTextFit does, text wrapped and cut off where VIRTUE cuts it. A scene with no title and no body shows
@@ -371,7 +374,7 @@ def tour_look(cam_pos, focus, reference):
 class Mesh:
     """one renderer: world vertices, triangles (drawn in this order, back faces culled), colour, queue."""
     __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group", "glow", "tags",
-                 "tri_rgba")
+                 "tri_rgba", "model_lit")
 
     def __init__(self, V, T, rgba, lit, queue, name=""):
         self.V = np.asarray(V, float).reshape(-1, 3)
@@ -388,6 +391,7 @@ class Mesh:
         self.glow = None     # a glowing part's light, drawn instead of its triangles (see GlowLayer)
         self.tags = set()    # its labels, lower case (group and tags: what tour stops name parts by)
         self.tri_rgba = None  # a colour per triangle instead (an image's mosaic: image_mosaic)
+        self.model_lit = False  # a 3D model: Hidden/VIRTUE/ModelLit's light (its own plus the scene's), on tri_rgba
 
 
 def both_windings(quads):
@@ -464,6 +468,307 @@ def image_mosaic(V4, path, rgba):
                 T.append(t)
                 col.append(c)
     return P, np.array(T, int).reshape(-1, 3), np.array(col, float).reshape(-1, 4)
+
+
+# ----------------------------------------------------------------------------------------------------------
+# 3D model files (a "model" object: ModelFiles / TriLib in VIRTUE)
+# ----------------------------------------------------------------------------------------------------------
+MODEL_AMBIENT, MODEL_DIRECT = 0.4, 0.6   # Hidden/VIRTUE/ModelLit: its own light, and its share of the scene's
+_model_meshes = {}
+
+
+def _read_stl(path):
+    data = open(path, "rb").read()
+    if len(data) >= 84:
+        n = struct.unpack_from("<I", data, 80)[0]
+        if 84 + 50 * n == len(data):
+            rec = np.frombuffer(data, dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]),
+                                count=n, offset=84)
+            V = rec["v"].reshape(-1, 3).astype(float)
+            return V, np.arange(len(V)).reshape(-1, 3), None
+    pts = [[float(x) for x in ln.split()[1:4]] for ln in data.decode("latin-1").splitlines()
+           if ln.strip().lower().startswith("vertex")]
+    V = np.array(pts, float).reshape(-1, 3)
+    return V, np.arange(len(V) - len(V) % 3).reshape(-1, 3), None
+
+
+def _read_mtl(path):
+    """an OBJ's .mtl: each material's colour (Kd x d), or the average of its picture (map_Kd) times Kd."""
+    mats, cur = {}, None
+    try:
+        lines = open(path, encoding="latin-1").read().splitlines()
+    except OSError:
+        return mats
+    for ln in lines:
+        w = ln.split()
+        if not w:
+            continue
+        key = w[0].lower()
+        if key == "newmtl":
+            cur = " ".join(w[1:])
+            mats[cur] = [1.0, 1.0, 1.0, 1.0]
+        elif cur is None:
+            continue
+        elif key == "kd" and len(w) >= 4:
+            mats[cur][:3] = [float(x) for x in w[1:4]]
+        elif key == "d" and len(w) >= 2:
+            mats[cur][3] = float(w[1])
+        elif key == "tr" and len(w) >= 2:
+            mats[cur][3] = 1.0 - float(w[1])
+        elif key == "map_kd" and len(w) >= 2:
+            cells = image_cells(os.path.join(os.path.dirname(path), w[-1]))
+            if cells is not None:
+                avg = cells.reshape(-1, 4).mean(0)
+                mats[cur] = [mats[cur][k] * avg[k] for k in range(3)] + [mats[cur][3]]
+    return mats
+
+
+def _read_obj(path):
+    V, VC, T, TC, mats, col = [], [], [], [], {}, [1.0, 1.0, 1.0, 1.0]
+    for ln in open(path, encoding="latin-1").read().splitlines():
+        w = ln.split()
+        if not w:
+            continue
+        if w[0] == "v":
+            V.append([float(x) for x in w[1:4]])
+            VC.append([float(x) for x in w[4:7]] if len(w) >= 7 else None)
+        elif w[0] == "f":
+            ids = [int(x.split("/")[0]) for x in w[1:]]
+            ids = [i - 1 if i > 0 else len(V) + i for i in ids]
+            for k in range(1, len(ids) - 1):
+                T.append((ids[0], ids[k], ids[k + 1]))
+                TC.append(col)
+        elif w[0] == "mtllib":
+            mats.update(_read_mtl(os.path.join(os.path.dirname(path), " ".join(w[1:]))))
+        elif w[0] == "usemtl":
+            col = mats.get(" ".join(w[1:]), [1.0, 1.0, 1.0, 1.0])
+    V, TC = np.array(V, float).reshape(-1, 3), np.array(TC, float).reshape(-1, 4)
+    T = np.array(T, int).reshape(-1, 3)
+    if len(VC) and all(c is not None for c in VC):
+        TC[:, :3] *= np.array(VC, float)[T].mean(1)
+    return V, T, TC
+
+
+_PLY_TYPES = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "i2", "int16": "i2",
+              "ushort": "u2", "uint16": "u2", "int": "i4", "int32": "i4", "uint": "u4", "uint32": "u4",
+              "float": "f4", "float32": "f4", "double": "f8", "float64": "f8"}
+
+
+def _read_ply(path):
+    data = open(path, "rb").read()
+    end = data.index(b"end_header") + len(b"end_header")
+    end = data.index(b"\n", end) + 1
+    fmt, elements = "ascii", []
+    for ln in data[:end].decode("latin-1").splitlines():
+        w = ln.split()
+        if not w:
+            continue
+        if w[0] == "format":
+            fmt = w[1]
+        elif w[0] == "element":
+            elements.append((w[1], int(w[2]), []))
+        elif w[0] == "property" and elements:
+            elements[-1][2].append(("list", w[2], w[3], w[4]) if w[1] == "list" else (w[1], w[2]))
+    bo = ">" if fmt == "binary_big_endian" else "<"
+    out, pos = {}, end
+    words = data[end:].decode("latin-1").split() if fmt == "ascii" else None
+    wi = 0
+    for name, count, props in elements:
+        rows = []
+        for _ in range(count):
+            row = []
+            for p in props:
+                if p[0] == "list":
+                    if words is not None:
+                        n = int(words[wi]); wi += 1
+                        row.append([float(x) for x in words[wi:wi + n]]); wi += n
+                    else:
+                        ct, it = np.dtype(bo + _PLY_TYPES[p[1]]), np.dtype(bo + _PLY_TYPES[p[2]])
+                        n = int(np.frombuffer(data, ct, 1, pos)[0]); pos += ct.itemsize
+                        row.append(np.frombuffer(data, it, n, pos).tolist()); pos += n * it.itemsize
+                else:
+                    if words is not None:
+                        row.append(float(words[wi])); wi += 1
+                    else:
+                        dt = np.dtype(bo + _PLY_TYPES[p[0]])
+                        row.append(float(np.frombuffer(data, dt, 1, pos)[0])); pos += dt.itemsize
+            rows.append(row)
+        out[name] = ([p[-1] for p in props], rows)
+    names, rows = out["vertex"]
+    A = np.array(rows, float).reshape(-1, len(names))
+    V = A[:, [names.index(k) for k in ("x", "y", "z")]]
+    T = []
+    if "face" in out:
+        fn, frows = out["face"]
+        li = next(i for i, k in enumerate(fn) if k in ("vertex_indices", "vertex_index"))
+        for r in frows:
+            ids = [int(i) for i in r[li]]
+            T += [(ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1)]
+    T = np.array(T, int).reshape(-1, 3)
+    TC = None
+    if all(k in names for k in ("red", "green", "blue")):
+        C = A[:, [names.index(k) for k in ("red", "green", "blue")]]
+        C = C / 255.0 if C.max() > 1.0 else C
+        TC = np.ones((len(T), 4))
+        TC[:, :3] = C[T].mean(1)
+    return V, T, TC
+
+
+def _gltf_matrix(node):
+    if "matrix" in node:
+        return np.array(node["matrix"], float).reshape(4, 4).T
+    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+    Rq = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                   [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                   [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    M = np.eye(4)
+    M[:3, :3] = Rq * np.array(node.get("scale", [1, 1, 1]), float)
+    M[:3, 3] = node.get("translation", [0, 0, 0])
+    return M
+
+
+def _read_gltf(path):
+    import base64
+    raw = open(path, "rb").read()
+    bin_chunk = None
+    if raw[:4] == b"glTF":
+        pos, doc = 12, None
+        while pos + 8 <= len(raw):
+            n, kind = struct.unpack_from("<I4s", raw, pos)
+            chunk = raw[pos + 8:pos + 8 + n]
+            if kind == b"JSON":
+                doc = json.loads(chunk.decode("utf-8"))
+            elif kind == b"BIN\x00":
+                bin_chunk = chunk
+            pos += 8 + n
+    else:
+        doc = json.loads(raw.decode("utf-8"))
+    buffers = []
+    for b in doc.get("buffers", []):
+        uri = b.get("uri")
+        if uri is None:
+            buffers.append(bin_chunk)
+        elif uri.startswith("data:"):
+            buffers.append(base64.b64decode(uri.split(",", 1)[1]))
+        else:
+            from urllib.parse import unquote
+            buffers.append(open(os.path.join(os.path.dirname(path), unquote(uri)), "rb").read())
+    comp = {5120: "i1", 5121: "u1", 5122: "i2", 5123: "u2", 5125: "u4", 5126: "f4"}
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+    def accessor(i):
+        a = doc["accessors"][i]
+        bv = doc["bufferViews"][a["bufferView"]]
+        dt, k = np.dtype("<" + comp[a["componentType"]]), width[a["type"]]
+        start = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        stride = bv.get("byteStride", dt.itemsize * k)
+        buf = buffers[bv["buffer"]]
+        out = np.empty((a["count"], k), float)
+        for r in range(a["count"]):
+            out[r] = np.frombuffer(buf, dt, k, start + r * stride)
+        return out
+
+    mats = doc.get("materials", [])
+    Vs, Ts, Cs, base = [], [], [], 0
+
+    def visit(ni, M):
+        nonlocal base
+        node = doc["nodes"][ni]
+        M = M @ _gltf_matrix(node)
+        if "mesh" in node:
+            for prim in doc["meshes"][node["mesh"]].get("primitives", []):
+                if prim.get("mode", 4) != 4 or "POSITION" not in prim.get("attributes", {}):
+                    continue
+                P = accessor(prim["attributes"]["POSITION"])
+                P = (M[:3, :3] @ P.T).T + M[:3, 3]
+                T = (accessor(prim["indices"])[:, 0].astype(int) if "indices" in prim
+                     else np.arange(len(P))).reshape(-1, 3)
+                c = [1.0, 1.0, 1.0, 1.0]
+                if "material" in prim:
+                    c = list(mats[prim["material"]].get("pbrMetallicRoughness", {}).get("baseColorFactor", c))
+                TC = np.tile(np.array(c, float), (len(T), 1))
+                if "COLOR_0" in prim["attributes"]:
+                    VC = accessor(prim["attributes"]["COLOR_0"])
+                    TC[:, :3] *= VC[:, :3][T].mean(1) / (255.0 if VC.max() > 1.0 else 1.0)
+                Vs.append(P); Ts.append(T + base); Cs.append(TC)
+                base += len(P)
+        for ch in node.get("children", []):
+            visit(ch, M)
+
+    scene = doc.get("scenes", [{}])[doc.get("scene", 0)] if doc.get("scenes") else {}
+    for ni in scene.get("nodes", range(len(doc.get("nodes", [])))):
+        visit(ni, np.eye(4))
+    if not Vs:
+        return np.zeros((0, 3)), np.zeros((0, 3), int), None
+    C = np.vstack(Cs)
+    # glTF colours are linear; TriLib hands them to VIRTUE (gamma space) as sRGB
+    rgb = np.clip(C[:, :3], 0, 1)
+    C[:, :3] = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
+    return np.vstack(Vs), np.vstack(Ts), C
+
+
+def _read_3mf(path):
+    import zipfile
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(path) as z:
+        name = next(n for n in z.namelist() if n.lower().endswith(".model"))
+        root = ET.fromstring(z.read(name))
+    ns = root.tag.split("}")[0] + "}" if root.tag.startswith("{") else ""
+    meshes = {}
+    for obj in root.iter(ns + "object"):
+        m = obj.find(ns + "mesh")
+        if m is None:
+            continue
+        V = np.array([[float(v.get(k)) for k in "xyz"] for v in m.iter(ns + "vertex")], float).reshape(-1, 3)
+        T = np.array([[int(t.get(k)) for k in ("v1", "v2", "v3")] for t in m.iter(ns + "triangle")],
+                     int).reshape(-1, 3)
+        meshes[obj.get("id")] = (V, T)
+    Vs, Ts, base = [], [], 0
+    items = list(root.iter(ns + "item")) or [None]
+    for it in items:
+        keys = [it.get("objectid")] if it is not None else list(meshes)
+        for k in keys:
+            if k not in meshes:
+                continue
+            V, T = meshes[k]
+            tr = it.get("transform") if it is not None else None
+            if tr:
+                m = np.array([float(x) for x in tr.split()], float).reshape(4, 3)
+                V = V @ m[:3] + m[3]
+            Vs.append(V); Ts.append(T + base)
+            base += len(V)
+    if not Vs:
+        return np.zeros((0, 3)), np.zeros((0, 3), int), None
+    return np.vstack(Vs), np.vstack(Ts), None
+
+
+MODEL_READERS = {".stl": _read_stl, ".obj": _read_obj, ".ply": _read_ply, ".gltf": _read_gltf,
+                 ".glb": _read_gltf, ".3mf": _read_3mf}
+
+
+def model_mesh(path):
+    """a 3D model file's triangles in Unity space as VIRTUE shows them: (vertices, triangles, colour per triangle
+    or None), or None when Preview can't read it. VIRTUE's axes: FBX, OBJ, PLY, DAE, glTF and GLB as written
+    (+y up); STL and 3MF have +z up, so file (x, y, z) is VIRTUE (x, z, -y). Unity's x is VIRTUE's -x."""
+    if path in _model_meshes:
+        return _model_meshes[path]
+    ext = os.path.splitext(path)[1].lower()
+    got = None
+    if ext in MODEL_READERS:
+        try:
+            V, T, TC = MODEL_READERS[ext](path)
+            if ext in (".stl", ".3mf"):
+                V = np.column_stack([V[:, 0], V[:, 2], -V[:, 1]])   # (a turn: the winding stays)
+            V = np.column_stack([-V[:, 0], V[:, 1], V[:, 2]])
+            T = T[:, ::-1]                      # (the mirror: the winding flips, as TriLib flips it)
+            if ext == ".stl":
+                TC = np.tile([0.8, 0.8, 0.8, 1.0], (len(T), 1))    # STL: no colours; VIRTUE draws it light gray
+            got = (V, T, TC) if len(V) and len(T) else None
+        except Exception as e:   # noqa: BLE001
+            print(f"  warning: couldn't read 3D model {os.path.basename(path)!r}: {e}")
+            got = None
+    _model_meshes[path] = got
+    return got
 
 
 def box_vertices(size):
@@ -656,7 +961,7 @@ def build_model(model):
         R, pos = file_rotation(euler), to_unity(c.get("position", [0, 0, 0]), s)
         rgba = parse_color(c.get("color"), [0.5, 0.5, 0.5, 0.5])
         name = c.get("name", "") or ""
-        lit, glow, image_rgba = False, None, None
+        lit, glow, image_rgba, model_tc = False, None, None, False
         g = glow_amount(c.get("glow"))
         if "s" in typ and "t" not in typ and "b" not in typ and "hex" not in typ and g is not None:
             # a glowing spheroid (MakeGlow / MakeGlowField, Hidden/VIRTUE/ModelGlow): soft light facing the
@@ -673,6 +978,26 @@ def build_model(model):
             M = R @ np.diag(half)
             glow = [("blob", pos, M @ M.T, rgba, 1.0 if g is None else g, True)]
             LV, T, lines, tag_V = np.zeros((0, 3)), [], [], box_vertices([2 * max(half)] * 3)
+        elif typ.strip() == "model":
+            # a 3D model (MakeModel): the file's triangles, scaled by its size, in ModelLit's light; outlined by
+            # its bounding box. Files Preview can't read (FBX, DAE, ...) are drawn as a gray box of its size.
+            size = c.get("size", [1, 1, 1])
+            size = (size if isinstance(size, list) else [size] * 3)[:3]
+            got = model_mesh(str(c.get("model_file", "")))
+            if got is None:
+                print(f"  warning: 3D model {name or os.path.basename(str(c.get('model_file', '')))!r}: Preview "
+                      f"can't draw {os.path.splitext(str(c.get('model_file', '')))[1] or 'this'} files; "
+                      "drawn as a gray box of its size")
+                LV = box_vertices([v * s for v in size])
+                T, model_tc = BLOCK_TRIS, np.tile([0.6, 0.6, 0.6, 1.0], (len(BLOCK_TRIS), 1))
+            else:
+                V0, T, model_tc = got
+                LV = V0 * (np.array(size, float) * s)
+            lo_, hi_ = LV.min(0), LV.max(0)
+            bb = np.array([[hi_[0] if i & 1 else lo_[0], hi_[1] if i & 2 else lo_[1], hi_[2] if i & 4 else lo_[2]]
+                           for i in (0, 1, 3, 2, 4, 5, 7, 6)])
+            lines = [bb[[a, b]] for a, b in BOX_EDGES]
+            tag_V = LV
         elif typ.strip() == "line":
             rod = line_rod(c, s, name)
             if rod is None:
@@ -716,6 +1041,8 @@ def build_model(model):
         part = Mesh((R @ LV.T).T + pos if len(LV) else LV, T, rgba, lit, rq, name)
         if image_rgba is not None:
             part.tri_rgba = image_rgba
+        if model_tc is not False:
+            part.model_lit, part.tri_rgba = True, model_tc
         if glow is not None:
             part.glow = glow
             part.center = np.asarray(pos, float) if glow[0][0] == "blob" else (glow[0][1] + glow[0][2]) / 2
@@ -1313,7 +1640,16 @@ def mesh_polygons(cam, mesh):
     if mesh.lit:
         nw = n[idx] @ cam.R.T
         normals = nw / np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
-    if mesh.tri_rgba is not None:
+    if mesh.model_lit:
+        nw = n[idx] @ cam.R.T
+        nw = nw / np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
+        f = np.full(len(idx), MODEL_AMBIENT)
+        for L, inten in LIGHTS:
+            f += MODEL_DIRECT * inten * np.maximum(0.0, nw @ L)
+        base = mesh.tri_rgba[idx] * mesh.rgba if mesh.tri_rgba is not None else np.tile(mesh.rgba, (len(idx), 1))
+        col = base.copy()
+        col[:, :3] = np.clip(base[:, :3] * f[:, None], 0, 1)
+    elif mesh.tri_rgba is not None:
         col = mesh.tri_rgba[idx]
     else:
         col = shade(mesh.rgba, normals) if normals is not None else np.tile(mesh.rgba, (len(idx), 1))

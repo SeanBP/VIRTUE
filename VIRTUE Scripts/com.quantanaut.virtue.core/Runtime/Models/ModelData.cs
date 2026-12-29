@@ -142,6 +142,11 @@ namespace VirtueCore.Models
         // back faces are both its rectangle, drawn as that one face with this
         // picture (its file's full path; ImageFiles), outlined by its 4 edges.
         public string image;
+        // A scene file's "model" (SceneFormat): its 3D model file's full path
+        // (ModelFiles), placed by position, euler_angles_deg and size (the
+        // file's numbers times size, in the file's length unit), its colors
+        // times color_rgba. Static only. See ModelGeometry.MakeModel.
+        public string model_file;
     }
 
     // Turns a tour scene's part references into built pieces (indices into

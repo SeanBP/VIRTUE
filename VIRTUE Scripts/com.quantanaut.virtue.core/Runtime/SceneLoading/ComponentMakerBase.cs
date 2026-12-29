@@ -93,10 +93,29 @@ namespace VirtueCore.SceneLoading
 
         // ---- Edition hooks ----
 
-        // Starts loading an FBX file (TriLib, in the edition). Its callbacks
-        // come back through FbxProgress, FbxError, FbxLoaded and
-        // FbxMaterialsLoaded with the same token.
-        protected abstract void LoadFbx(string filePath, int token);
+        // Starts loading a 3D model file (TriLib, in the edition; any of
+        // ModelFiles' kinds). fileUnits: whether units the file records are
+        // used (false: its numbers as they are). loaded(root) comes first,
+        // without its materials; then ready(root) with them, or failed;
+        // progress (0 to 1) meanwhile. All on the main thread.
+        protected abstract void Load3DModel(string filePath, bool fileUnits, Action<GameObject> loaded, Action<GameObject> ready,
+                                            Action<float> progress, Action<string> failed);
+
+        // A 3D model file opened on its own: its callbacks come back through
+        // FbxProgress, FbxError, FbxLoaded and FbxMaterialsLoaded with the
+        // same token.
+        protected void LoadFbx(string filePath, int token) =>
+            Load3DModel(filePath, true, root => FbxLoaded(root, token), root => FbxMaterialsLoaded(root, token),
+                        progress => FbxProgress(progress, token), message => FbxError(message, token));
+
+        // Model objects' models (ModelFiles) load through the same hook, and
+        // their errors show on this side's message line.
+        protected virtual void OnEnable()
+        {
+            ModelFiles.Loader = (path, fileUnits, ready, failed) =>
+                Load3DModel(path, fileUnits, root => { if (root != null) root.SetActive(false); }, ready, null, failed);
+            ModelFiles.Failed = message => { if (errorText != null) errorText.text = message; };
+        }
 
         // Whether the player's gravity is on (null: no player).
         protected virtual bool? PlayerGravityOn => null;
@@ -568,6 +587,12 @@ namespace VirtueCore.SceneLoading
                 if (nameTagObjects[i] != null && nameTagObjects[i].TryGetComponent(out VirtueCore.Events.ModelNameTag tag))
                     tag.TourOn = tag.Source != null && tagged.Contains(tag.Source);
 
+            // (3D model objects have no renderer of their own to fade: shown
+            // or hidden whole)
+            for (int i = 0; i < count; i++)
+                if (detectorParts[i] != null && detectorParts[i].TryGetComponent(out VirtueCore.Models.ModelObject _))
+                    detectorParts[i].SetActive(partSelected[i]);
+
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
             yield return ComponentFade.Fade(componentFadeCache, meshTargets, lineTargets, seconds);
@@ -656,21 +681,14 @@ namespace VirtueCore.SceneLoading
         {
             if (token != modelLoadToken) return;
 
+            // Lit by the scene's lights (the "Accept Light" layer, VIRTUE's lit
+            // materials: ModelFiles.Light), then shown.
+            ModelFiles.Orient(root, filename);
+            ModelFiles.Light(root, Color.white, filename);
             root.SetActive(true);
             root.tag = "Detector";
-            // An uploaded FBX is solid: it hides the events behind it.
+            // An opened 3D model is solid: it hides the events behind it.
             VirtueCore.Shared.SolidModel.Mark(root);
-            int acceptLightLayer = LayerMask.NameToLayer("Accept Light");
-            SetLayerRecursively(root, acceptLightLayer);
-        }
-
-        private void SetLayerRecursively(GameObject obj, int newLayer)
-        {
-            obj.layer = newLayer; // Set layer for the current object
-            foreach (Transform child in obj.transform)
-            {
-                SetLayerRecursively(child.gameObject, newLayer); // Recursively set layer for children
-            }
         }
 
         private void TagNthLevelChildren(GameObject parent, string tag, int level)
@@ -821,11 +839,11 @@ namespace VirtueCore.SceneLoading
             return FullPath(fileNames[index]);
         }
 
-        // The one-tree layout (SceneFiles): every scene file, FBX files, and
-        // pictures (ImageFiles), each opened as a world of that one image.
+        // The one-tree layout (SceneFiles): every scene file, 3D model files
+        // (ModelFiles), and pictures (ImageFiles), each opened as a world of
+        // that one image.
         private static bool Listed(string file) =>
-            SceneFiles.IsScenePath(file) || string.Equals(Path.GetExtension(file), ".fbx", StringComparison.OrdinalIgnoreCase)
-            || ImageFiles.IsImagePath(file);
+            SceneFiles.IsScenePath(file) || ModelFiles.IsModelPath(file) || ImageFiles.IsImagePath(file);
 
         // The list entry a file reference points to -- a bare name, a path
         // relative to Models (files can be in subfolders), or an absolute path
@@ -1028,7 +1046,7 @@ namespace VirtueCore.SceneLoading
                     }
                 }
 
-                // ================= FBX MODEL =================
+                // ================= 3D MODEL FILE (ModelFiles) =================
                 else
                 {
                     detectorText.text = Path.GetFileNameWithoutExtension(filename);
@@ -1098,6 +1116,14 @@ namespace VirtueCore.SceneLoading
                 errorText.text = "Error loading world file: " + ex.Message;
                 UnityEngine.Debug.LogError(errorText.text);
             }
+            // (its 3D models arrive later, TriLib loading them on its own
+            // threads: still under the bar, and still loading, until they do)
+            while (ModelFiles.Pending > 0 && token == modelLoadToken)
+            {
+                bar?.Show("Loading 3D models", -1f);
+                yield return null;
+            }
+            if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }
             if (bar != null && !EventsLoading()) bar.Hide();
             loadingModel = false;
             ModelChanged?.Invoke();

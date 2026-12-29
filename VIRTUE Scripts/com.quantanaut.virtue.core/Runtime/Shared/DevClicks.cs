@@ -47,6 +47,8 @@ namespace VirtueCore.Shared
                 string name = clicks[next].name;
                 if (name == "!quit") quitAt = Time.realtimeSinceStartup + 1f;
                 else if (name == "!sliders=min" || name == "!sliders=max") SetSliders(name.EndsWith("max"));
+                else if (name == "!count3d") Count3D();
+                else if (name == "!queues") Queues();
                 else if (name.StartsWith("!")) StartCoroutine(Shoot(name.Substring(1)));
                 else Press(name);
                 next++;
@@ -67,6 +69,38 @@ namespace VirtueCore.Shared
             foreach (Slider s in FindObjectsByType<Slider>(FindObjectsInactive.Include))
                 s.SetValueWithoutNotify(max ? s.maxValue : s.minValue);
             Debug.Log("DevClicks: sliders " + (max ? "max" : "min"));
+        }
+
+        // "!queues": every active renderer's object, shader, queue, sorting
+        // order and depth write, for checking draw order.
+        private static void Queues()
+        {
+            foreach (Renderer r in FindObjectsByType<Renderer>(FindObjectsInactive.Exclude))
+            {
+                Material m = r.sharedMaterial;
+                if (m == null) continue;
+                string z = m.HasProperty("_ZWrite") ? m.GetFloat("_ZWrite").ToString() : "-";
+                string up = r.transform.parent != null ? r.transform.parent.name : "-";
+                Debug.Log("DevClicks: queue " + r.name + " < " + up + (r.enabled ? "" : " (off)") + " | " + m.shader.name + " | q " + m.renderQueue + " | so " + r.sortingOrder + " | zw " + z);
+            }
+        }
+
+        // "!count3d": the 3D model objects alive (and how many have their
+        // model), and all meshes and materials in memory, for checking that
+        // reloading or switching worlds leaves no 3D model behind.
+        private static void Count3D()
+        {
+            int holders = 0, loaded = 0;
+            foreach (var m in FindObjectsByType<VirtueCore.Models.ModelObject>(FindObjectsInactive.Include))
+            {
+                holders++;
+                Transform inner = m.transform.Find("3D Model");
+                if (inner != null && inner.childCount > 0) loaded++;
+            }
+            Debug.Log("DevClicks: 3D model objects " + holders + ", loaded " + loaded + ", pending " + ModelFiles.Pending +
+                      ", meshes " + Resources.FindObjectsOfTypeAll<Mesh>().Length +
+                      ", materials " + Resources.FindObjectsOfTypeAll<Material>().Length +
+                      ", textures " + Resources.FindObjectsOfTypeAll<Texture2D>().Length);
         }
 
         // The screen as shown, at the end of this frame.

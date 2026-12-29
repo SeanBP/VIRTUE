@@ -94,6 +94,18 @@ namespace VirtueCore.Shared
             return Resolve(from, file, "image");
         }
 
+        // The full path a model object's "file" names (the same rules as an
+        // include's, for ModelFiles' kinds), or FormatException saying why not.
+        public static string ResolveModel(string from, string file)
+        {
+            if (string.IsNullOrWhiteSpace(file)) throw new FormatException("a 3D model needs a \"file\"");
+            if (!ModelFiles.IsModelPath(file.Trim()))
+                throw new FormatException("3D model \"" + file + "\": not a 3D model file VIRTUE reads (" + ModelFiles.ExtensionList + ")");
+            if (string.IsNullOrEmpty(from))
+                throw new FormatException("3D model \"" + file + "\": the world isn't a file, so its 3D models can't be found");
+            return Resolve(from, file, "3D model");
+        }
+
         private static string Resolve(string from, string file, string what)
         {
             string f = file.Trim();
@@ -188,6 +200,7 @@ namespace VirtueCore.Shared
         public static bool HasEvents(string path)
         {
             if (ImageFiles.IsImagePath(path)) return false;   // (a picture: a world of one static image)
+            if (ModelFiles.IsModelPath(path)) return false;   // (a 3D model file: no events)
             try
             {
                 string text = MemoryFiles.ReadAllText(path);

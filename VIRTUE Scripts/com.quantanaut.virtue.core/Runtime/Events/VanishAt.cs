@@ -18,6 +18,10 @@ namespace VirtueCore.Events
         private static float playTime, lastTime;
         private static int playFrame = -1;
 
+        // The event menu's Pause: the clock stands still, everything as it
+        // is, and Resume carries on from the same time.
+        public static bool Paused;
+
         public static float PlayTime
         {
             get
@@ -26,7 +30,7 @@ namespace VirtueCore.Events
                 if (frame != playFrame)
                 {
                     int frames = playFrame < 0 ? 0 : frame - playFrame;
-                    playTime += Mathf.Min(Time.time - lastTime, frames * MaxStep);
+                    if (!Paused) playTime += Mathf.Min(Time.time - lastTime, frames * MaxStep);
                     lastTime = Time.time;
                     playFrame = frame;
                 }

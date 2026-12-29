@@ -351,7 +351,8 @@ public class PauseMenu : MonoBehaviour
     }
 
     // The event menu's rows, from the top under the speed row: Previous and
-    // Next, Load and Animate, then Clear and the loop.
+    // Next, Replay and Pause, then Clear and Loop (EventLoaderBase swaps the
+    // old load button, now Pause, with Replay, so Replay is above Clear).
     private void ArrangeEventMenu()
     {
         Transform menu = eventMenu.transform;

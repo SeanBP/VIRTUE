@@ -366,7 +366,8 @@ namespace VirtueCore.Shared
         // later. Their places are worked out here with the bands', each time
         // a value is added (Relayout):
         //  - behind the default band (values > 0), in drawing order: static
-        //    values (one sorting order each, from -N up to -1) and animated
+        //    values (two sorting orders each, the parts' then their
+        //    outlines', from -N up to -1) and animated
         //    bands; static values that follow a band start a "run" with its
         //    own depth reset and occluders, so they draw over that band.
         //    With no animated band there, static objects get exactly the
@@ -479,7 +480,42 @@ namespace VirtueCore.Shared
                         m.renderQueue = slot.queue;
                     }
                     s.renderer.sortingOrder = slot.order;
+
+                    // Its outline right after it (each static value has two
+                    // sorting orders, LayoutRegion), so the part's own faces
+                    // don't cover it; in a band's see-through step, with the
+                    // band's glow.
+                    if (inBand) { Layout l = LayoutOf(s.value); PlaceOutline(s.renderer, l.glowQueue, l.glowOrder); }
+                    else PlaceOutline(s.renderer, slot.queue, slot.order + 1);
                 }
+        }
+
+        // Where an animated object's outline draws: after the object (in its
+        // band, with the band's glow; in the default band, after its
+        // see-through objects), so the object's own faces don't cover it.
+        public static (int queue, int order) OutlineSlot(Renderer body)
+        {
+            Material m = body != null ? body.sharedMaterial : null;
+            foreach (Banded b in banded)
+                if (body != null && (b.renderer == body || (m != null && b.material == m)) && layouts.TryGetValue(b.value, out Layout l))
+                    return (l.glowQueue, l.glowOrder);
+            return (RenderOrder.EventQueue, RenderOrder.EventOpaqueSortingOrder + 1);
+        }
+
+        // A static part's outline lines: the model-line LineRenderers on the
+        // part's own children (its root: the nearest "Detector" object up).
+        private static void PlaceOutline(Renderer partRenderer, int queue, int order)
+        {
+            Transform root = partRenderer.transform;
+            while (root.parent != null && !root.CompareTag("Detector")) root = root.parent;
+            Shader line = VirtueCore.Models.Cutaway.LineShader;
+            foreach (Transform child in root)
+            {
+                LineRenderer lr = child.GetComponent<LineRenderer>();
+                if (lr == null || lr.sharedMaterial == null || lr.sharedMaterial.shader != line) continue;
+                lr.sharedMaterial = SharedMaterials.ModelLine(queue);
+                lr.sortingOrder = order;
+            }
         }
 
         // Draw order values whose static parts share an animated band's steps.
@@ -489,7 +525,8 @@ namespace VirtueCore.Shared
         private static void LayoutRegion(System.Collections.Generic.List<float> desc, System.Collections.Generic.HashSet<float> statics, bool behind)
         {
             // steps: 0 an animated band (5 sorting orders), 1 a static run's
-            // start (reset, occluders: 2), 2 a static value (1)
+            // start (reset, occluders: 2), 2 a static value (2: its parts,
+            // then their outlines, PlaceOutline)
             var steps = new System.Collections.Generic.List<(int kind, float v)>();
             bool needReset = !behind;   // (in front: after the default band's depth)
             foreach (float v in desc)
@@ -499,7 +536,7 @@ namespace VirtueCore.Shared
                 steps.Add((2, v));
             }
             int n = 0;
-            foreach (var s in steps) n += s.kind == 0 ? 5 : s.kind == 1 ? 2 : 1;
+            foreach (var s in steps) n += s.kind == 0 ? 5 : 2;
             int order = behind ? Mathf.Max(short.MinValue + 1, -n) : 28001;
             int maxOrder = behind ? -1 : 28998;
             int nextQueue = behind ? RenderOrder.DetectorTransparentQueue + 1 : RenderOrder.EventQueue + 1;
@@ -508,7 +545,7 @@ namespace VirtueCore.Shared
             int Next() { int o = Mathf.Min(order, maxOrder); order++; return o; }
             foreach (var (kind, v) in steps)
             {
-                if (kind == 2) { staticSlots[v] = (Next(), staticQueue); continue; }
+                if (kind == 2) { staticSlots[v] = (Next(), staticQueue); Next(); continue; }
                 int q = Mathf.Min(nextQueue, maxQueue);
                 nextQueue += 5;
                 var l = new Layout

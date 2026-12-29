@@ -113,9 +113,11 @@ namespace VirtueCore.Tours
         public float time_before = 10f;
         public float speed = 5f;
         // Optional: where the scene's event stops (default: the event file's
-        // time_after). Whether it replays is the event's own "loop" (event
-        // file); a tour's old "loop" here is ignored.
+        // time_after).
         public float time_after = float.NaN;
+        // Whether the event repeats until the scene ends: the scene's own
+        // "loop" (TourScene.loop), copied in as the tour is read.
+        [System.NonSerialized] public bool loop;
 
         // A 4.0.0 tour's stop: which of the event's moving objects (and its
         // own static ones) show and are outlined, from the stop's
@@ -168,6 +170,10 @@ namespace VirtueCore.Tours
         public float autoplay_seconds = DefaultAutoplaySeconds;
 
         public float AutoplaySeconds => autoplay_seconds > 0f ? autoplay_seconds : DefaultAutoplaySeconds;
+
+        // "loop": true repeats the scene's event span until autoplay moves on
+        // or Next (default false; there is no Loop button in a tour).
+        public bool loop = false;
 
         // A transition (its camera has a "time", keys or formulas of t): its
         // camera path, on the scene's own clock (seconds). Null: a stop.
@@ -250,6 +256,8 @@ namespace VirtueCore.Tours
                     ReadPartRefs(rawModel, "lines_active", ms.lines_active, ms.line_groups);
                     ReadPartRefs(rawModel, VirtueCore.Shared.SceneFormat.ModelNameTags, ms.tags_active, ms.tag_groups);
                 }
+
+                if (scene.event_settings != null) scene.event_settings.loop = scene.loop;
 
                 // (a transition: its camera path, SceneFormat.TransitionPath)
                 if (rawScenes != null && i < rawScenes.Count && rawScenes[i] is Dictionary<string, object> rawPath &&

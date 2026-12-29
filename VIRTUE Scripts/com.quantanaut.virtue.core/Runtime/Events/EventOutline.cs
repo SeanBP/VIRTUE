@@ -118,8 +118,12 @@ namespace VirtueCore.Events
             g.tag = "Line";
             LineRenderer lr = g.AddComponent<LineRenderer>();
             lr.useWorldSpace = false;
-            if (round) { lr.widthMultiplier = Thickness; lr.sharedMaterial = SharedMaterials.ModelLine(); }
-            else { lr.startWidth = lr.endWidth = Thickness; lr.sharedMaterial = SharedMaterials.ModelLine(-1); }
+            // (drawn after the object, so its own faces don't cover it)
+            var (queue, order) = EventMaterials.OutlineSlot(body);
+            if (round) lr.widthMultiplier = Thickness;
+            else lr.startWidth = lr.endWidth = Thickness;
+            lr.sharedMaterial = SharedMaterials.ModelLine(queue);
+            lr.sortingOrder = order;
             g.transform.SetParent(transform, false);
             lr.enabled = false;
             return lr;

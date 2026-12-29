@@ -523,6 +523,8 @@ namespace VirtueCore.Shared
             // A "triangle": made a hexahedron (corners A, B, C, C twice:
             // Make) drawn as its one face, from one side.
             public bool triangle;
+            // A "model": its 3D model file's full path (MakeModel).
+            public string model;
             // An "image": made a hexahedron (its rectangle's corners twice:
             // MakeImage) drawn as that one face with its picture, the
             // picture file's full path.
@@ -835,8 +837,9 @@ namespace VirtueCore.Shared
                     leaf.triangle = true;
                 }
                 if (string.Equals(leaf.type?.Trim(), "image", StringComparison.OrdinalIgnoreCase)) MakeImage(leaf, where);
+                else if (string.Equals(leaf.type?.Trim(), "model", StringComparison.OrdinalIgnoreCase)) MakeModel(leaf, where);
                 else if (leaf.fields.ContainsKey("file"))
-                    throw new FormatException(where + ": \"file\" is a field of images only");
+                    throw new FormatException(where + ": \"file\" is a field of images and 3D models only");
                 // "glow": true, false, a number from 0 to 1 or a formula (of t:
                 // an animated object; its value kept within 0 to 1),
                 // spheroids and curves only (FileFormat.ReadGlow reads it)
@@ -914,6 +917,33 @@ namespace VirtueCore.Shared
                 if (!leaf.fields.ContainsKey("color")) leaf.fields["color"] = new List<object> { 1.0, 1.0, 1.0, 1.0 };
                 leaf.type = "hexahedron";
                 leaf.image = full;
+            }
+
+            // A 3D model ("file": its 3D model file, ModelFiles' kinds; "size":
+            // one number or [x, y, z] multiplying the file's own numbers, which
+            // count as the world's length unit): placed and turned as any
+            // object, static only (ModelLeaf; EventLeaf refuses it). The file
+            // is found here, on the loading thread; TriLib reads it when the
+            // object is built (ModelGeometry.MakeModel).
+            private static readonly string[] NotModelFields = { "vertices", "profile", "arc", "sides", "segment", "thickness" };
+
+            private void MakeModel(Leaf leaf, string where)
+            {
+                if (leaf.fields.ContainsKey("glow"))
+                    throw new FormatException(where + ": " + FileFormat.GlowOnlyMessage);
+                foreach (string k in NotModelFields)
+                    if (leaf.fields.ContainsKey(k))
+                        throw new FormatException(where + ": \"" + k + "\" isn't a field of 3D models");
+                if (!(leaf.fields.TryGetValue("file", out object fv) && fv is string file) || file.Trim().Length == 0)
+                    throw new FormatException(where + ": a 3D model needs a \"file\" (its 3D model file)");
+                try { leaf.model = SceneFiles.ResolveModel(cx.file, file); }
+                catch (FormatException e) { throw new FormatException(where + ": " + e.Message, e); }
+                if (leaf.fields.TryGetValue("size", out object sv) && sv is Dictionary<string, object>)
+                    throw new FormatException(where + ": a 3D model's size can't be keyframes (3D models are static)");
+                leaf.fields.Remove("file");
+                // (no color: the model's own colors, untinted)
+                if (!leaf.fields.ContainsKey("color")) leaf.fields["color"] = new List<object> { 1.0, 1.0, 1.0, 1.0 };
+                leaf.type = "model";
             }
 
             private Leaf MakeCore(int top, string where)
@@ -2023,7 +2053,7 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> LibraryFields = new HashSet<string> { "params", "functions", "collections", "defaults" };
         private static readonly HashSet<string> EventFields = new HashSet<string>
         {
-            "name", "tags", "objects", "units", "scale", "params", "functions", "text", "loop", "speed",
+            "name", "tags", "objects", "units", "scale", "params", "functions", "text", "speed",
             "time_before", "time_after", "show_time", "color_bar", "event", "info"
         };
         private static readonly HashSet<string> ObjectFields = new HashSet<string>
@@ -2086,6 +2116,7 @@ namespace VirtueCore.Shared
                 if (!known.Contains(k))
                 {
                     if (k == "group") throw new FormatException(where + ": \"group\" is now \"tags\"");
+                    if (k == "loop") throw new FormatException(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping");
                     throw new FormatException(where + ": unknown field \"" + k + "\"" +
                                               (k == "source" || k == "notes" ? " (notes go in \"info\", which VIRTUE never reads)" : ""));
                 }
@@ -2388,6 +2419,8 @@ namespace VirtueCore.Shared
                                                   "whose camera has a \"time\" or formulas of t or keys");
                     if (s.TryGetValue("wait", out object wv) && !(wv is bool))
                         throw new FormatException("scene " + i + ": \"wait\" must be true or false");
+                    if (s.TryGetValue("loop", out object lpv) && !(lpv is bool))
+                        throw new FormatException("scene " + i + ": \"loop\" must be true or false");
                     if (s.TryGetValue("autoplay_seconds", out object apv) && !(apv is double))
                     {
                         if (!(apv is string)) throw new FormatException("scene " + i + ": \"autoplay_seconds\" must be a number or a formula without t");
@@ -2595,7 +2628,8 @@ namespace VirtueCore.Shared
                             sd.fields[kv.Key] = kv.Value;
                             break;
                         case "wait":
-                            if (!(kv.Value is bool)) throw new FormatException(where + ": \"wait\" must be true or false");
+                        case "loop":
+                            if (!(kv.Value is bool)) throw new FormatException(where + ": \"" + kv.Key + "\" must be true or false");
                             sd.fields[kv.Key] = kv.Value;
                             break;
                         case "autoplay_seconds":
@@ -2677,7 +2711,7 @@ namespace VirtueCore.Shared
                 result[field] = merged;
             }
             // (single values, by the same ranking)
-            foreach (string field in new[] { "wait", "autoplay_seconds" })
+            foreach (string field in new[] { "wait", "loop", "autoplay_seconds" })
             {
                 (StopDefault e, int level, int tag)? best = null;
                 object value = null;
@@ -2802,6 +2836,8 @@ namespace VirtueCore.Shared
                             if (e.Key == "name")
                                 throw new FormatException(where + ": event.name isn't read: a stop plays the event whose objects its objects.show or " +
                                                           "objects.outline select (by the event's tags)");
+                            if (e.Key == "loop")
+                                throw new FormatException(where + ": event.loop isn't read: looping is the scene's own \"loop\": true (beside \"event\")");
                             if (e.Key == "show" || e.Key == "outline")
                                 throw new FormatException(where + ": event." + e.Key + " isn't read: moving objects go in the stop's objects." + e.Key);
                             if (e.Key == EventShow || e.Key == EventOutline || e.Key == EventNameTags || e.Key == "index")
@@ -2828,6 +2864,7 @@ namespace VirtueCore.Shared
                     case "camera":
                     case "text":
                     case "wait":
+                    case "loop":
                     case "autoplay_seconds":
                         o[kv.Key] = kv.Value;
                         break;
@@ -3800,6 +3837,22 @@ namespace VirtueCore.Shared
                     if (leaf.triangle) c["triangle"] = true;
                     if (leaf.image != null) c["image"] = leaf.image;
                     break;
+                case "model":
+                {
+                    // (its file's full path; size always [x, y, z], 1 if not given)
+                    c["type"] = "model";
+                    c["model_file"] = leaf.model;
+                    object msz = c.TryGetValue("size", out object ms) ? cx.Array(ms, 0, "size", where) : 1.0;
+                    List<object> three = msz is List<object> ml ? ml : new List<object> { msz, msz, msz };
+                    if (three.Count == 1) three = new List<object> { three[0], three[0], three[0] };
+                    if (three.Count != 3) throw new FormatException(where + ": a 3D model's \"size\" must be one number or [x, y, z]");
+                    List<object> sized = Point(three, cx, leaf.parameters, where + ", size");
+                    foreach (object v in sized)
+                        if (!(v is double d) || !(d > 0) || double.IsInfinity(d))
+                            throw new FormatException(where + ": a 3D model's size must be above 0");
+                    c["size"] = sized;
+                    break;
+                }
                 case "tube":
                     Toroid(leaf, c, cx, where);
                     break;
@@ -4190,7 +4243,6 @@ namespace VirtueCore.Shared
             object eventScale = null;
             List<object> eventsObjects = null;
             Dictionary<string, object> eventsPlayback = null;
-            object eventsLoop = null;   // (the events' "loop": each event's that gives none)
             if (ev != null)
             {
                 var playback = new Dictionary<string, object>();
@@ -4204,9 +4256,7 @@ namespace VirtueCore.Shared
                             break;
                         case "scale": eventScale = kv.Value; break;
                         case "loop":
-                            if (!(kv.Value is bool)) throw new FormatException("library.defaults (events): \"loop\" must be true or false");
-                            eventsLoop = kv.Value;
-                            break;
+                            throw new FormatException("library.defaults (events): \"loop\" isn't a file setting: the event menu's Loop button sets looping");
                         case "time_before": case "time_after": case "speed": case "show_time": playback[kv.Key] = kv.Value; break;
                         case "color_bar":
                             if (kv.Value is Dictionary<string, object> cb && cb.TryGetValue("show", out object show) && show is bool b && b)
@@ -4308,14 +4358,12 @@ namespace VirtueCore.Shared
                             case "color_bar":
                                 if (kv.Value is Dictionary<string, object> cb && cb.TryGetValue("range", out object range)) oe["energy_scale"] = range;
                                 break;
-                            case "loop": oe["loop"] = kv.Value; break;
                             case "time_before": case "time_after": case "speed": case "show_time": playback[kv.Key] = kv.Value; break;
                             case "objects":
                                 if (kv.Value is List<object> objs) Kinds(objs, eres, ecx, "event " + i, oe);
                                 break;
                             default: break;   // name, units, scale, and informational fields
                         }
-                    if (eventsLoop != null && !oe.ContainsKey("loop")) oe["loop"] = eventsLoop;
                     // (copies: reading an object takes fields out of its own dictionary)
                     if (perEventObjects)
                         Kinds(eventsObjects.ConvertAll(x => x is Dictionary<string, object> d ? new Dictionary<string, object>(d) : x),
@@ -4368,7 +4416,7 @@ namespace VirtueCore.Shared
                 switch (kv.Key)
                 {
                     case "event": case "tags": case "text": case "speed": case "time_before": case "time_after":
-                    case "loop": case "show_time": case "color_bar": case "info":
+                    case "show_time": case "color_bar": case "info":
                         break;
                     case "units": case "scale":
                         throw new FormatException(where + ": a referenced event is in its own file's units and scale (\"" + kv.Key + "\" can't be given on a reference)");
@@ -4377,8 +4425,9 @@ namespace VirtueCore.Shared
                     case "objects":
                         throw new FormatException(where + ": a referenced event has no objects of its own (add them in its file, or to the scene's \"objects\")");
                     default:
+                        if (kv.Key == "loop") throw new FormatException(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping");
                         throw new FormatException(where + ": \"" + kv.Key + "\" can't be given on a reference (only text, speed, time_before, " +
-                                                  "time_after, loop, show_time, color_bar, tags and info)");
+                                                  "time_after, show_time, color_bar, tags and info)");
                 }
             List<string> segs = SplitRef(t.Trim());
             if (segs.Count != 2 || segs[0].Length == 0 || segs[1].Length == 0)
@@ -4447,7 +4496,7 @@ namespace VirtueCore.Shared
                         }
                         oe[kv.Key] = marked;
                     }
-                    else oe[kv.Key] = kv.Value;   // (info_text, energy_scale, loop)
+                    else oe[kv.Key] = kv.Value;   // (info_text, energy_scale)
                 }
                 // Its playback: its own, else its file's events' defaults', in
                 // this file's time unit; then the reference's.
@@ -4465,7 +4514,6 @@ namespace VirtueCore.Shared
                         case "color_bar":
                             if (kv.Value is Dictionary<string, object> cb && cb.TryGetValue("range", out object range)) oe["energy_scale"] = range;
                             break;
-                        case "loop": oe["loop"] = kv.Value; break;
                         case "time_before": case "time_after": case "speed": case "show_time": playback[kv.Key] = kv.Value; break;
                     }
                 if (playback.Count > 0) oe["playback"] = playback; else oe.Remove("playback");
@@ -4983,6 +5031,8 @@ namespace VirtueCore.Shared
                     }
                     break;
                 }
+                case "model":
+                    throw new FormatException(where + ": a 3D model is static: it can't have a \"time\", keyframes or formulas of t");
                 default:
                     throw new FormatException(where + ": type \"" + leaf.type + "\" isn't drawn in events");
             }

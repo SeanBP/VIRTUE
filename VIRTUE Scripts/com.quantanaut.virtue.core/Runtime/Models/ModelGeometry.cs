@@ -346,6 +346,110 @@ namespace VirtueCore.Models
             return new PieceResult { Piece = hexahedron, Lines = lineObjects, NameTag = nameTag };
         }
 
+        // A scene file's 3D model (its file's full path, ModelFiles): a part
+        // placed as a hexahedron is (position, eulerAngle), holding the model
+        // in a child scaled by size times the file's unit (the model file's
+        // numbers count as the world's length unit). TriLib loads it in the
+        // background (ModelFiles.LoadInto); when it arrives it is lit, tinted
+        // by rgba, made solid (SolidModel), and its outline -- the 12 edges of
+        // the box around it -- is put in place. Built empty until then.
+        public static PieceResult MakeModel(string name, string file, float[] position, float[] eulerAngle, float[] size, float[] rgba,
+                                            int renderQueue, float scale, float lineThickness)
+        {
+            GameObject holder = new GameObject("Detector Piece", typeof(ModelObject));
+            holder.tag = "Detector";
+            var inner = new GameObject("3D Model");
+            inner.transform.SetParent(holder.transform, false);
+            Vector3 s = size != null && size.Length >= 3 ? new Vector3(size[0], size[1], size[2])
+                      : size != null && size.Length == 1 ? Vector3.one * size[0] : Vector3.one;
+            inner.transform.localScale = scale * s;
+
+            var lineObjects = new List<GameObject>();
+            var lines = new LineRenderer[12];
+            for (int i = 0; i < 12; i++)
+            {
+                GameObject line = new GameObject("Line");
+                LineRenderer lineRenderer = line.AddComponent<LineRenderer>();
+                lineRenderer.positionCount = 2;
+                lineRenderer.useWorldSpace = false;
+                lineRenderer.startWidth = lineThickness;
+                lineRenderer.endWidth = lineThickness;
+                lineRenderer.sharedMaterial = SharedMaterials.ModelLine(-1);
+                line.transform.parent = holder.transform;
+                line.transform.localPosition = Vector3.zero;
+                line.SetActive(false);
+                line.tag = "Line";
+                lineObjects.Add(line);
+                lines[i] = lineRenderer;
+            }
+
+            holder.transform.eulerAngles = new Vector3(eulerAngle[0], -eulerAngle[1], eulerAngle[2]);
+            holder.transform.position = new Vector3(-scale * position[0], scale * position[1], scale * position[2]);
+
+            NameTagResult? nameTag = null;
+            bool tagPlaced = tagOffset != null && tagOffset.Length >= 3;
+            if (Tagged(name))
+                nameTag = CreateNameTag(holder, name, eulerAngle, renderQueue, lineThickness);
+            var tag = nameTag?.Pivot != null ? nameTag.Value.Pivot.GetComponent<VirtueCore.Events.ModelNameTag>() : null;
+
+            Color tint = rgba != null && rgba.Length >= 4 ? new Color(rgba[0], rgba[1], rgba[2], rgba[3]) : Color.white;
+            ModelFiles.LoadInto(inner, file, tint, root =>
+            {
+                if (holder == null) return;
+                // (solid: it hides the animated objects behind it)
+                SolidModel.Mark(root);
+                Bounds? box = ModelFiles.LocalBounds(inner);
+                if (box == null) return;
+                Matrix4x4 toHolder = holder.transform.worldToLocalMatrix * inner.transform.localToWorldMatrix;
+                Bounds b = box.Value;
+                var corners = new Vector3[8];
+                for (int k = 0; k < 8; k++)
+                    corners[k] = toHolder.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents,
+                        new Vector3((k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1, (k & 4) == 0 ? -1 : 1)));
+                int[,] edges = { {0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7} };
+                for (int i = 0; i < 12; i++)
+                {
+                    if (lines[i] == null) continue;
+                    lines[i].SetPosition(0, corners[edges[i, 0]]);
+                    lines[i].SetPosition(1, corners[edges[i, 1]]);
+                }
+                // its name tag, made before the file arrived: now at the
+                // corner of its world bounds (unless it has a position), its
+                // line to the model's nearest point, as other objects' tags
+                if (tag == null) return;
+                Transform part = holder.transform;
+                Vector3 at;
+                if (tagPlaced) at = part.TransformPoint(tag.LocalAt);
+                else
+                {
+                    var world = new Bounds(part.TransformPoint(corners[0]), Vector3.zero);
+                    for (int k = 1; k < 8; k++) world.Encapsulate(part.TransformPoint(corners[k]));
+                    at = world.max;
+                }
+                Vector3 end = part.TransformPoint(b.center);
+                float bestD = float.MaxValue;
+                foreach (MeshFilter f in root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    Mesh m = f.sharedMesh;
+                    if (m == null || !m.isReadable) continue;
+                    Vector3 q = NearestOnMesh(f.transform, m, at);
+                    float d = (q - at).sqrMagnitude;
+                    if (d < bestD) { bestD = d; end = q; }
+                }
+                foreach (SkinnedMeshRenderer r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    Mesh m = r.sharedMesh;
+                    if (m == null || !m.isReadable) continue;
+                    Vector3 q = NearestOnMesh(r.transform, m, at);
+                    float d = (q - at).sqrMagnitude;
+                    if (d < bestD) { bestD = d; end = q; }
+                }
+                tag.Place(part.InverseTransformPoint(at), part.InverseTransformPoint(end));
+            });
+
+            return new PieceResult { Piece = holder, Lines = lineObjects, NameTag = nameTag };
+        }
+
         private const int LineSides = 12;
 
         // A line's thin rod (radius r, along z from -half to half, its middle
@@ -1481,6 +1585,17 @@ namespace VirtueCore.Models
                 {
                     float[] p = position ?? new float[] { 0f, 0f, 0f };
                     result.Tokens.Add(new Vector3(-scale * p[0], scale * p[1], scale * p[2]));
+                    continue;
+                }
+
+                if (typeLower.Trim() == "model")
+                {
+                    if (string.IsNullOrEmpty(data.model_file)) continue;
+                    PieceResult piece = MakeModel(name, data.model_file, position, eulerAngle, data.size, rgba,
+                        sortedComponents.Count - index, scale, lineThickness);
+                    AppendPiece(result, piece, data);
+                    rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
+                    detCount++;
                     continue;
                 }
 

@@ -11,6 +11,8 @@ Shader "Hidden/VIRTUE/ModelLine"
         _Color ("Tint", Color) = (1,1,1,1)
         // 1 only in an animated band's see-through step (EventMaterials)
         _ZWrite ("Write depth", Float) = 0
+        // world units the band is pulled toward the camera (see vert)
+        _LinePull ("Pull toward camera", Float) = 0.015
     }
 
     SubShader
@@ -32,6 +34,7 @@ Shader "Hidden/VIRTUE/ModelLine"
 
             sampler2D _MainTex;
             fixed4 _Color;
+            float _LinePull;
             float _VirtueCutOn;
             float4 _VirtueCutPlane;
 
@@ -57,7 +60,14 @@ Shader "Hidden/VIRTUE/ModelLine"
                 v2f o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.pos = UnityObjectToClipPos(v.vertex);
+                // Pull the band toward the camera by about one line width
+                // (0.01 world units, ComponentMakerBase.lineThickness) so an
+                // outline lying on its own part's surface wins the depth test
+                // against that part's faces across its full width.
+                float3 view = UnityObjectToViewPos(v.vertex);
+                float dist = length(view);
+                view *= 1.0 - min(_LinePull, 0.5 * dist) / max(dist, 1e-6);
+                o.pos = mul(UNITY_MATRIX_P, float4(view, 1.0));
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.color = v.color * _Color;
                 o.uv = v.uv;

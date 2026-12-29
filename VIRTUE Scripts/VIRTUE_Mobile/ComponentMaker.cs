@@ -14,7 +14,7 @@ using VirtueCore.Shared;
 // (VirtueCore.SceneLoading.ComponentMakerBase); here is what the phone needs: the
 // built-in files read from the app (TreeFiles), models the user adds
 // (AddedFiles), the model menu laid out on the phone's grid (MenuGrid), the
-// scene's own ePIC menagerie, culling large models, and FBX loading (TriLib).
+// scene's own ePIC menagerie, culling large models, and 3D model loading (TriLib).
 public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 {
     [Tooltip("Event file loaded with the scene's own 3D models (the ePIC menagerie).")]
@@ -123,7 +123,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 
         // Then the models the user added (by path; buildSimModel reads them
         // from there), marked if a built-in model has the same label.
-        var kinds = new List<string> { ".json", ".fbx" };
+        var kinds = new List<string> { ".json" };
         kinds.AddRange(ImageFiles.Extensions);   // (a picture: a world of that one image)
         foreach (string path in AddedFiles.List("Models", kinds.ToArray()))
         {
@@ -151,7 +151,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
     }
 
     // ---- File browser ----
-    // Adding a model (.json, .fbx or a picture) happens in the file browser (Add File);
+    // Adding a model (.json, a 3D model file or a picture) happens in the file browser (Add File);
     // added models are kept (AddedFiles) and listed after the built-in ones
     // until removed. The menu's Upload Model button goes, and the expand
     // slider takes its cell with an "Expand" caption beside it, like the
@@ -242,9 +242,9 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
     {
         errorText.text = "";
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension != ".json" && extension != ".fbx" && !ImageFiles.IsImagePath(path))
+        if (extension != ".json" && !ModelFiles.IsModelPath(path) && !ImageFiles.IsImagePath(path))
         {
-            errorText.text = "Not a .json, .fbx or picture file";
+            errorText.text = "Not a world, 3D model or picture file";
             return;
         }
         AddedFiles.Add("Models", path, BrowserSource, added =>
@@ -281,8 +281,8 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
             }
             string extension = Path.GetExtension(path).ToLower();
             if (extension == ".json") StartCoroutine(LoadJsonFileFromPath(path));
-            else if (extension == ".fbx") StartCoroutine(LoadFBXFileFromPath(path));
-            else errorText.text = "Not a .json or .fbx file";
+            else if (ModelFiles.IsModelPath(path)) StartCoroutine(LoadFBXFileFromPath(path));
+            else errorText.text = "Not a world or 3D model file";
         });
     }
 
@@ -327,18 +327,20 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         yield break;
     }
 
-    protected override void LoadFbx(string filepath, int token)
+    protected override void Load3DModel(string filepath, bool fileUnits, System.Action<GameObject> loaded, System.Action<GameObject> ready,
+                                        System.Action<float> progress, System.Action<string> failed)
     {
-        var assetLoaderOptions = AssetLoader.CreateDefaultLoaderOptions();
+        var assetLoaderOptions = AssetLoader.CreateDefaultLoaderOptions(false, true);
         assetLoaderOptions.UseUnityNativeNormalCalculator = true;
         assetLoaderOptions.AlphaMaterialMode = AlphaMaterialMode.Transparent;
+        assetLoaderOptions.UseFileScale = fileUnits;
 
         AssetLoader.LoadModelFromFile(
             filepath,
-            (context) => FbxLoaded(context.RootGameObject, token),
-            (context) => FbxMaterialsLoaded(context.RootGameObject, token),
-            (context, progress) => FbxProgress(progress, token),
-            (error) => FbxError(error.ToString(), token),
+            (context) => loaded?.Invoke(context.RootGameObject),
+            (context) => ready?.Invoke(context.RootGameObject),
+            (context, amount) => progress?.Invoke(amount),
+            (error) => failed?.Invoke(error.GetInnerException()?.Message ?? error.ToString()),
             null,
             assetLoaderOptions);
     }

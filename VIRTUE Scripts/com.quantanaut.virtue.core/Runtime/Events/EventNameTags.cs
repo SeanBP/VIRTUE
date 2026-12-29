@@ -175,8 +175,8 @@ namespace VirtueCore.Events
     {
         private readonly Transform t;
         private readonly Renderer r;
-        private readonly Vector3[] v;
-        private readonly int[] tri;
+        private Vector3[] v;
+        private int[] tri;
         private readonly bool ball;
         private Vector3 lastLocal = new Vector3(float.NaN, 0f, 0f), lastNearest;
         private Vector3[] w;
@@ -189,11 +189,33 @@ namespace VirtueCore.Events
             MeshFilter f = t.GetComponent<MeshFilter>();
             Mesh mesh = f != null ? f.sharedMesh : null;
             if (mesh == null || mesh.vertexCount > MaxVertices) return;
-            ball = mesh.vertexCount <= 4 || mesh.name.IndexOf("Sphere", StringComparison.OrdinalIgnoreCase) >= 0;
+            // (a glow's quad only: an image's quad or a triangle is a surface)
+            Material m = r != null ? r.sharedMaterial : null;
+            bool glowQuad = mesh.vertexCount <= 4 && m != null && m.shader != null && m.shader.name.IndexOf("Glow", StringComparison.Ordinal) >= 0;
+            ball = glowQuad || mesh.name.IndexOf("Sphere", StringComparison.OrdinalIgnoreCase) >= 0;
             if (ball) return;
-            v = mesh.vertices;
-            tri = mesh.triangles;
-            w = new Vector3[v.Length];
+            this.mesh = mesh;
+            Reread();
+        }
+
+        // (a mesh whose corners or profile change with t: read again when
+        // its bounds change)
+        private readonly Mesh mesh;
+        private Bounds lastBounds;
+        private readonly List<Vector3> readV = new List<Vector3>();
+
+        private void Reread()
+        {
+            lastBounds = mesh.bounds;
+            mesh.GetVertices(readV);
+            if (v == null || v.Length != readV.Count)
+            {
+                v = new Vector3[readV.Count];
+                w = new Vector3[readV.Count];
+                tri = mesh.triangles;
+            }
+            readV.CopyTo(v);
+            lastLocal = new Vector3(float.NaN, 0f, 0f);
         }
 
         public Vector3 Nearest(Vector3 p)
@@ -206,6 +228,7 @@ namespace VirtueCore.Events
                 return t.TransformPoint(m > 1e-6f ? local * (0.5f / m) : local);
             }
             if (v == null || v.Length == 0) return r != null ? r.bounds.ClosestPoint(p) : t.position;
+            if (mesh != null && mesh.bounds != lastBounds) Reread();
             if ((local - lastLocal).sqrMagnitude > 1e-10f)
             {
                 for (int i = 0; i < v.Length; i++) w[i] = t.TransformPoint(v[i]);
@@ -451,6 +474,16 @@ namespace VirtueCore.Events
             var owner = part.GetComponent<ModelNameTagOwner>();
             if (owner == null) owner = part.gameObject.AddComponent<ModelNameTagOwner>();
             owner.Add(gameObject);
+        }
+
+        // Moves the tag and its line's end (in the part's space): a 3D model
+        // object's tag, once its file has loaded (ModelGeometry.MakeModel).
+        public Vector3 LocalAt => at;
+
+        public void Place(Vector3 at, Vector3 end)
+        {
+            this.at = at;
+            this.end = end;
         }
 
         private void LateUpdate()

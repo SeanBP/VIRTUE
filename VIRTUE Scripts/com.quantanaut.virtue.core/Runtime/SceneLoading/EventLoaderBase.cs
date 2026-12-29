@@ -61,12 +61,27 @@ namespace VirtueCore.SceneLoading
         private float LoopClock(float t) =>
             looping || EventRepeats ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
 
-        // An event with "loop": true (its event file) replays in place at its
-        // end while it plays on its own (Animate Event, or a tour scene); the
-        // event loop, going round the file's events, plays it once as any other.
+        // ---- Looping ----
+        // The event menu's Loop button cycles three modes, its label naming
+        // the current one: Off (an event plays once), One (it repeats in
+        // place) and All (at its end the next starts, the last
+        // going round to the first). It starts Off; Replay, Next, Previous
+        // and Clear leave the mode as it is (after Clear nothing plays, so
+        // nothing loops, until Replay). Files have no "loop": in a tour
+        // a scene's own "loop" repeats its event (the button is hidden).
+        public enum LoopMode { Off, ThisEvent, AllEvents }
+        private LoopMode loopMode = LoopMode.Off;
+        private bool tourLoop;
+        public LoopMode Loop => loopMode;
+
+        // The event loop going round the file's events (All Events).
+        private bool looping => !inTour && loopMode == LoopMode.AllEvents;
+
         // A tour scene's "time_after", if given, replaces the file's.
         private float tourAfter = float.NaN;
-        private bool EventRepeats => animating && !looping && eventLoops != null && iEvt >= 0 && iEvt < eventLoops.Length && eventLoops[iEvt];
+        // The shown event replays in place at its end (This Event; a tour
+        // scene's "loop").
+        private bool EventRepeats => animating && (inTour ? tourLoop : loopMode == LoopMode.ThisEvent);
         // The energy scale labels, formatted once per event (Update reads them
         // every frame).
         private readonly VirtueCore.Shared.EnergyLabels maxLabels = new VirtueCore.Shared.EnergyLabels();
@@ -77,7 +92,6 @@ namespace VirtueCore.SceneLoading
         private float[][] jetTime;
         private float[][] blockTime;
         private string[] infoTexts;
-        private bool[] eventLoops;   // each event's own "loop" (EventRepeats)
         // Each event's own "playback" (time_before, time_after, speed,
         // show_time): over the header's for that event; a tour scene's over both.
         private Event_Data[] eventPlayback;
@@ -155,8 +169,86 @@ namespace VirtueCore.SceneLoading
         private float clockStart;
         private float clockSpeed;
 
+        // ---- Pause ----
+        // The event menu's old load-event button ("Load Hits" in the scenes)
+        // is a Pause / Resume toggle: Pause stops the event clock
+        // (EventClock.Paused), every object staying as it is; Resume carries
+        // on from the same time. Its label names what a press does. Any new
+        // start of the clock (another event, the event again) plays.
+        private Text pauseLabel;
+
+        private void PauseButton()
+        {
+            Transform menu = fileDropdown != null ? fileDropdown.transform.parent : null;
+            Transform t = menu != null ? (menu.Find("Load Hits") ?? menu.Find("Load Event")) : null;
+            Button b = t != null ? t.GetComponent<Button>() : null;
+            if (b == null) return;
+            for (int i = 0; i < b.onClick.GetPersistentEventCount(); i++)
+                b.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            b.onClick.AddListener(TogglePause);
+            pauseLabel = b.GetComponentInChildren<Text>(true);
+            ShowPause();
+
+            // (Animate Event is Replay: the event again from its start. It
+            // takes the load button's place, above Clear, and Pause takes its.)
+            Transform animate = menu.Find("Animate Hits") ?? menu.Find("Animate Event");
+            Text replay = animate != null ? animate.GetComponentInChildren<Text>(true) : null;
+            if (replay != null) replay.text = "Replay";
+            if (animate is RectTransform ar && t is RectTransform pr)
+            {
+                Vector2 at = ar.anchoredPosition;
+                ar.anchoredPosition = pr.anchoredPosition;
+                pr.anchoredPosition = at;
+            }
+            SameButtonText(menu);
+            ShowLoop();
+        }
+
+        // Every button label in the event menu sized as Clear's: a label that
+        // fits is the same size as the rest; only one too long shrinks (best
+        // fit, down to Clear's smallest). The scenes' labels were sized for
+        // their old texts (the Loop button's longer one).
+        private static void SameButtonText(Transform menu)
+        {
+            Transform clear = menu.Find("Clear Hits") ?? menu.Find("Clear Event");
+            Text model = clear != null ? clear.GetComponentInChildren<Text>(true) : null;
+            if (model == null) return;
+            int size = model.resizeTextForBestFit ? Math.Max(model.fontSize, model.resizeTextMaxSize) : model.fontSize;
+            int min = model.resizeTextForBestFit ? Math.Min(model.resizeTextMinSize, size) : Math.Max(1, size / 2);
+            foreach (Button b in menu.GetComponentsInChildren<Button>(true))
+            {
+                if (b.transform.parent != menu) continue;
+                foreach (Text label in b.GetComponentsInChildren<Text>(true))
+                {
+                    label.fontSize = size;
+                    label.resizeTextForBestFit = true;
+                    label.resizeTextMaxSize = size;
+                    label.resizeTextMinSize = min;
+                }
+            }
+        }
+
+        public void TogglePause()
+        {
+            if (loadingEvent) return;
+            VirtueCore.Events.EventClock.Paused = !VirtueCore.Events.EventClock.Paused;
+            ShowPause();
+        }
+
+        private void Unpause()
+        {
+            VirtueCore.Events.EventClock.Paused = false;
+            ShowPause();
+        }
+
+        private void ShowPause()
+        {
+            if (pauseLabel != null) pauseLabel.text = VirtueCore.Events.EventClock.Paused ? "Resume" : "Pause";
+        }
+
         private void RestartClock()
         {
+            Unpause();
             start_time = VirtueCore.Events.EventClock.PlayTime;
             clockStart = start_time;
             clockBase = 0f;
@@ -203,7 +295,6 @@ namespace VirtueCore.SceneLoading
         public TMP_Dropdown fileDropdown;
 
         private bool animating = false;
-        private bool looping = false;
 
         private float start_time = 0f;
 
@@ -404,6 +495,7 @@ namespace VirtueCore.SceneLoading
             componentMaker = FindAnyObjectByType<ComponentMakerBase>();
             DropdownReselect.Attach(fileDropdown, ReloadSelected);
             AttachFileBrowser();
+            PauseButton();
             SavedSettings.Register(this, SaveSettings);
 
             if (RestoreSavedEvent())
@@ -494,7 +586,7 @@ namespace VirtueCore.SceneLoading
             iEvt = Mathf.Clamp(SavedSettings.GetInt(IndexKey, 0), 0, Mathf.Max(0, count - 1));
             SetHUD(inTour);
 
-            if (autoAnimate) LoopAnimation();
+            if (autoAnimate) AnimateHits();
         }
 
         // ---- Returning from a tour ----
@@ -574,7 +666,7 @@ namespace VirtueCore.SceneLoading
         {
             quietFile = newFilename;
             quietShowing = false;
-            looping = false;
+            StopLoop();
             LoadEventFile(newFilename);
         }
 
@@ -626,6 +718,7 @@ namespace VirtueCore.SceneLoading
         {
             yield return new WaitUntil(() => activeCoroutines == 0);
             tourAfter = float.NaN;
+            tourLoop = false;
             StartClearHits();
             ApplyStop(null);
             animateEventCoroutine = null;
@@ -663,6 +756,7 @@ namespace VirtueCore.SceneLoading
             timeBeforeCollision = settings.time_before;
             speed = settings.speed;
             tourAfter = settings.time_after;
+            tourLoop = settings.loop;
 
             if (settings.index != -1)
             {
@@ -675,7 +769,6 @@ namespace VirtueCore.SceneLoading
             }
             else
             {
-                looping = false;
                 animating = false;
                 // (a tour stop with no event shows no event objects: the last
                 // event's still parts go with it)
@@ -801,7 +894,6 @@ namespace VirtueCore.SceneLoading
 
             loadingEvent = false;
             animating = false;
-            looping = false;
 
             eventGroups.Clear(iEvt, clearingiEvt);
             start_time = 0f;
@@ -1160,7 +1252,7 @@ namespace VirtueCore.SceneLoading
             }
             else if (autoAnimate && !Quiet)
             {
-                LoopAnimation();
+                AnimateHits();
             }
         }
 
@@ -1274,7 +1366,6 @@ namespace VirtueCore.SceneLoading
             minTexts = new float?[numEvents];
             maxTexts = new float?[numEvents];
             infoTexts = new string[numEvents];
-            eventLoops = new bool[numEvents];
             eventPlayback = new Event_Data[numEvents];
             hitObjects = new GameObject[numEvents][];
             blockObjects = new GameObject[numEvents][];
@@ -1405,7 +1496,6 @@ namespace VirtueCore.SceneLoading
             }
 
             infoTexts[index] = eventData.info_text;
-            eventLoops[index] = eventData.loop;
             eventPlayback[index] = eventData;
         }
 
@@ -1466,14 +1556,7 @@ namespace VirtueCore.SceneLoading
                     clockSpeed = speed;
                 }
 
-                if (looping)
-                {
-                    loopEvents.text = "Stop Event Loop";
-                }
-                else
-                {
-                    loopEvents.text = "Start Event Loop";
-                }
+                ShowLoop();
 
                 if (activeCoroutines == 0)
                 {
@@ -1585,7 +1668,6 @@ namespace VirtueCore.SceneLoading
         {
             if (activeCoroutines == 0 && loadingEvent == false)
             {
-                looping = false;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt++;
                 if (iEvt == hitObjects.Length)
@@ -1593,11 +1675,11 @@ namespace VirtueCore.SceneLoading
                     iEvt = 0;
                 }
 
-                if (animating == false)
-                {
-                    LoadHits();
-                }
-                else
+                // After Clear Event the new event stays cleared: its text and
+                // its own static objects (EventModel.Select, each frame) but
+                // none of its animated objects, the clock stopped and Pause
+                // as it is, until Replay.
+                if (animating)
                 {
                     RestartClock();
                 }
@@ -1608,7 +1690,6 @@ namespace VirtueCore.SceneLoading
         {
             if (activeCoroutines == 0 && loadingEvent == false)
             {
-                looping = false;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt--;
                 if (iEvt == -1)
@@ -1616,11 +1697,11 @@ namespace VirtueCore.SceneLoading
                     iEvt = hitObjects.Length - 1;
                 }
 
-                if (animating == false)
-                {
-                    LoadHits();
-                }
-                else
+                // After Clear Event the new event stays cleared: its text and
+                // its own static objects (EventModel.Select, each frame) but
+                // none of its animated objects, the clock stopped and Pause
+                // as it is, until Replay.
+                if (animating)
                 {
                     RestartClock();
                 }
@@ -1647,7 +1728,6 @@ namespace VirtueCore.SceneLoading
             string[] parts = arg.Split('@');
             float t = float.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
             animating = false;
-            looping = false;
             int next = 0;
             if (parts.Length > 1)
             {
@@ -1681,49 +1761,49 @@ namespace VirtueCore.SceneLoading
         // level is played; its token fireworks play through PlayEventOnce).
         public void StopLoop()
         {
-            if (!looping) return;
-            looping = false;
-            if (activeCoroutines == 0 && hitObjects != null && iEvt >= 0 && iEvt < hitObjects.Length)
-                StartCoroutine(ClearHitsCoroutine(iEvt));
+            if (loopMode == LoopMode.Off) return;
+            loopMode = LoopMode.Off;
+            ShowLoop();
         }
 
+        // The Loop button: the next mode (Off, This Event, All Events). The
+        // event plays on as it is; an event already past its end goes round
+        // (This Event) or on to the next (All Events) at once.
         public void LoopAnimation()
         {
-            if (activeCoroutines == 0 && loadingEvent == false)
-            {
-                RestartClock();
-                if (looping == true)
-                {
-                    StartCoroutine(ClearHitsCoroutine(iEvt));
-                    looping = false;
-                }
-                else
-                {
-                    StartCoroutine(ClearHitsCoroutine(iEvt));
-                    looping = true;
-                    animating = true;
-                }
-            }
+            loopMode = loopMode == LoopMode.Off ? LoopMode.ThisEvent : loopMode == LoopMode.ThisEvent ? LoopMode.AllEvents : LoopMode.Off;
+            ShowLoop();
         }
 
+        private GameObject loopButton;
+
+        private void ShowLoop()
+        {
+            if (loopEvents == null) return;
+            string label = loopMode == LoopMode.Off ? "Loop: Off" : loopMode == LoopMode.ThisEvent ? "Loop: One" : "Loop: All";
+            if (loopEvents.text != label) loopEvents.text = label;
+            // (no Loop button in a tour: a scene's own "loop" decides)
+            if (loopButton == null) loopButton = loopEvents.GetComponentInParent<Button>(true)?.gameObject;
+            if (loopButton != null && loopButton.activeSelf == inTour) loopButton.SetActive(!inTour);
+        }
+
+        // Replay: the current event again from its start (the loop mode as it is).
         public void AnimateHits()
         {
             if (activeCoroutines == 0 && loadingEvent == false)
             {
                 StartCoroutine(ClearHitsCoroutine(iEvt));
-                looping = false;
                 animating = true;
                 RestartClock();
             }
         }
-
         public void LoadHits()
         {
             if (loadingEvent == false)
             {
+                Unpause();
                 timeText.text = "";
                 animating = false;
-                looping = false;
 
                 SyncPlayback(iEvt);
                 playback.ShowAll(iEvt);
@@ -1735,9 +1815,8 @@ namespace VirtueCore.SceneLoading
         {
             if (activeCoroutines == 0 && loadingEvent == false)
             {
-                RestartClock();
+                RestartClock();   // (and plays, unpaused)
                 animating = false;
-                looping = false;
 
                 StartCoroutine(ClearHitsCoroutine(iEvt));
 

@@ -41,6 +41,17 @@ public class GridMaker : MonoBehaviour
     // axis), placed at the cell around the viewer.
     private readonly List<GridLine> cube = new List<GridLine>();
 
+    // The axes at the origin, one cell of the shown grid long, so the
+    // right-handed frame reads at a glance: +x red, +y green, +z blue (in the
+    // file's coordinates; Unity's x is the file's mirrored). Shown with either
+    // grid, local or full, wider than the grid lines and drawn over them.
+    private readonly List<GridLine> axes = new List<GridLine>();
+    private static readonly Color[] AxisColors =
+        { new Color(1f, 0.25f, 0.25f), new Color(0.25f, 1f, 0.25f), new Color(0.3f, 0.5f, 1f) };
+    private static readonly Vector3[] AxisDirections = { Vector3.left, Vector3.up, Vector3.forward };
+    private const float AxisWidth = 0.05f;   // grid units
+    private Material axisMaterial;
+
     private bool isOneMeterGridActive = false;
     private bool isFiveMeterGridActive = false;
     private bool toggleGrid = true;
@@ -58,6 +69,7 @@ public class GridMaker : MonoBehaviour
         oneMeterGrid = CreateGrid(1f, 5);
         fiveMeterGrid = CreateGrid(5f, 15);
         CreateCube();
+        CreateAxes();
         foreach (UnityEngine.UI.Text caption in new[] { OmText, lineRenderText })
             if (caption != null) fullSize[caption] = caption.fontSize;
         MergeButtons();
@@ -131,6 +143,9 @@ public class GridMaker : MonoBehaviour
         bool local = toggleGrid && (isOneMeterGridActive || isFiveMeterGridActive);
         SetGridVisibility(cube, local);
         if (local) PlaceCube();
+        bool shown = isOneMeterGridActive || isFiveMeterGridActive;
+        SetGridVisibility(axes, shown);
+        if (shown) PlaceAxes();
     }
 
     public void RenderAll()
@@ -273,6 +288,36 @@ public class GridMaker : MonoBehaviour
             edge.renderer.SetPosition(0, (corner + edge.start * s) * k);
             edge.renderer.SetPosition(1, (corner + edge.end * s) * k);
             edge.renderer.startWidth = edge.renderer.endWidth = edge.width * k;
+        }
+    }
+
+    private void CreateAxes()
+    {
+        // (queued just after the grid lines, so an axis shows over the grid
+        // line it lies on)
+        axisMaterial = new Material(Shader.Find("Sprites/Default")) { renderQueue = 3001 };
+        for (int i = 0; i < 3; i++)
+        {
+            GridLine axis = CreateLine(Vector3.zero, AxisDirections[i]);
+            axis.renderer.name = "GridAxis";
+            axis.renderer.material = axisMaterial;
+            axis.renderer.startColor = axis.renderer.endColor = AxisColors[i];
+            axis.width = AxisWidth;
+            axis.renderer.enabled = false;
+            axes.Add(axis);
+        }
+    }
+
+    // The axes one cell of the shown grid long (the large grid's cell is 5).
+    private void PlaceAxes()
+    {
+        float s = isFiveMeterGridActive ? 5f : 1f;
+        float k = (float)(ModelScale.PerUnit * cell);
+        foreach (GridLine axis in axes)
+        {
+            axis.renderer.SetPosition(0, Vector3.zero);
+            axis.renderer.SetPosition(1, axis.end * s * k);
+            axis.renderer.startWidth = axis.renderer.endWidth = axis.width * k;
         }
     }
 
