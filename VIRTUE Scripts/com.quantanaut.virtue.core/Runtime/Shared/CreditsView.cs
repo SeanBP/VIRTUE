@@ -272,6 +272,10 @@ namespace VirtueCore.Shared
         private const float RowUnits = 60f;   // the panel's canvas units in a menu row
         private RectTransform gridMenu, gridRow;
         private bool OnGrid => gridMenu != null;
+        // On the grid the panel is as tall as its contents, from the top of
+        // its place: at most the place (then it scrolls), at least the menu
+        // it covers, so no part of the menu shows under it.
+        private float gridMinHeight;
         private float margin = Margin;
 
         private void PlaceOnGrid()
@@ -280,10 +284,11 @@ namespace VirtueCore.Shared
             if (menus == null || gridRow == null || canvasRect == null) return;
             var from = (RectTransform)menus.rootCanvas.transform;
             float unit = gridRow.rect.height * gridRow.lossyScale.y / Mathf.Max(1e-6f, from.lossyScale.y);
-            FileBrowser.MenuGridSpot(from, gridMenu, out float left, out float top, out float width);
+            FileBrowser.MenuGridSpot(from, gridMenu, out float left, out float top, out float width, out float menuHeight);
             width = Mathf.Max(width, unit * FileBrowser.WorldPanelMinWidth);
             float height = unit * FileBrowser.WorldPanelRows;
             float k = unit / RowUnits;
+            gridMinHeight = Mathf.Min(menuHeight, height) / k;
             canvasRect.localRotation = from.localRotation;
             canvasRect.localScale = from.localScale * k;
             canvasRect.sizeDelta = new Vector2(width, height) / k;
@@ -479,9 +484,10 @@ namespace VirtueCore.Shared
             panel.anchorMax = new Vector2(0.5f, fitHeight ? 0.5f : 1f);
             panel.offsetMin = new Vector2(0f, fitHeight ? 0f : margin);
             panel.offsetMax = new Vector2(0f, fitHeight ? 0f : -margin);
-            if (inPlace)
+            if (inPlace || OnGrid)
             {
-                // (from the top of the Text's place, where its lines began, growing down)
+                // (from the top of the Text's place, where its lines began, or
+                // of its place on the grid, growing down: see Update)
                 panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 1f);
                 panel.anchoredPosition = Vector2.zero;
             }
@@ -831,6 +837,13 @@ namespace VirtueCore.Shared
                 // (in a Text's own place: it may grow past the Text, to 14 lines)
                 float most = inPlace ? Mathf.Max(canvasRect.rect.height, messageSource.fontSize * 14f) : canvasRect.rect.height - 2f * margin;
                 float h = Mathf.Min(most, scroll.content.rect.height + barHeight);
+                if (Mathf.Abs(h - panel.sizeDelta.y) > 0.5f)
+                    panel.sizeDelta = new Vector2(panel.sizeDelta.x, h);
+            }
+            else if (OnGrid && scroll != null)
+            {
+                float most = canvasRect.rect.height;
+                float h = Mathf.Clamp(scroll.content.rect.height + barHeight, Mathf.Min(gridMinHeight, most), most);
                 if (Mathf.Abs(h - panel.sizeDelta.y) > 0.5f)
                     panel.sizeDelta = new Vector2(panel.sizeDelta.x, h);
             }

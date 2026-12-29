@@ -6,7 +6,8 @@ using UnityEngine.UI;
 // the top right) as wide as the screen in portrait: it was laid out for a
 // landscape screen and ran off a portrait one's right edge, the time with
 // it. In portrait each line wraps short of the time, and the lines below a
-// wrapped one move down to make room. Landscape keeps the layout as made.
+// wrapped one move down to make room, and the color bar under them with
+// them (as Lite's HudWrap). Landscape keeps the layout as made.
 public class HudFit : MonoBehaviour
 {
     private const float Margin = 5f;   // (HUD units: the rows' own inset)
@@ -19,8 +20,8 @@ public class HudFit : MonoBehaviour
         public HorizontalWrapMode wrap;
     }
 
-    private RectTransform hud, time;
-    private Vector2 hudPos, hudSize;
+    private RectTransform hud, time, colorbar;
+    private Vector2 hudPos, hudSize, colorbarPos;
     private readonly List<Row> rows = new List<Row>();
     private string[] shownTexts;
     private int shownWidth, shownHeight;
@@ -54,6 +55,9 @@ public class HudFit : MonoBehaviour
         hudPos = hud.anchoredPosition;
         hudSize = hud.sizeDelta;
         time = hud.Find("Time") as RectTransform;
+        // (under the event text, as in Lite)
+        colorbar = hud.Find("Colorbar") as RectTransform;
+        if (colorbar != null) colorbarPos = colorbar.anchoredPosition;
         foreach (string name in new[] { "Detector", "Experiment", "Event Information" })
         {
             var row = hud.Find(name) as RectTransform;
@@ -93,6 +97,7 @@ public class HudFit : MonoBehaviour
     {
         hud.sizeDelta = hudSize;
         hud.anchoredPosition = hudPos;
+        if (colorbar != null) colorbar.anchoredPosition = colorbarPos;
         foreach (Row r in rows)
         {
             r.row.anchoredPosition = r.rowPos;
@@ -130,5 +135,6 @@ public class HudFit : MonoBehaviour
             float wrapped = r.text.preferredHeight;
             drop += Mathf.Max(0f, wrapped - single);
         }
+        if (colorbar != null) colorbar.anchoredPosition = new Vector2(colorbarPos.x, colorbarPos.y - drop);
     }
 }

@@ -60,6 +60,7 @@ public class PauseMenu : MonoBehaviour
 
         AddNameTagsButton();
         ArrangeModelMenu();
+        ArrangeEventMenu();
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
         currentActiveMenu = null;
@@ -90,21 +91,24 @@ public class PauseMenu : MonoBehaviour
     private const float Row = 3f, ControlScale = 0.1f;
 
     // The switch for all name tags (the model's and the events'), made like
-    // the Credits button, under the volume slider: the right column's empty
-    // bottom cell, as wide as the slider.
+    // the Credits button, as wide as the volume slider, in the right column
+    // beside Reset, where the slider was; the slider (its caption under it)
+    // goes down to the right column's empty bottom cell, beside Credits.
     private void AddNameTagsButton()
     {
         Transform menu = mainMenu.transform;
         Button template = menu.Find("Credits")?.GetComponent<Button>();
         var volume = menu.Find("Volume") as RectTransform;
         var credits = template != null ? (RectTransform)template.transform : null;
-        if (template == null || volume == null || menu.Find("Name Tags") != null) return;
+        var reset = menu.Find("Reset") as RectTransform;
+        if (template == null || volume == null || reset == null || menu.Find("Name Tags") != null) return;
 
         GameObject go = Instantiate(template.gameObject, menu, false);
         go.name = "Name Tags";
         var b = (RectTransform)go.transform;
-        b.anchoredPosition = new Vector2(volume.anchoredPosition.x, credits.anchoredPosition.y);
+        b.anchoredPosition = new Vector2(volume.anchoredPosition.x, reset.anchoredPosition.y);
         b.sizeDelta = new Vector2(volume.sizeDelta.x * volume.localScale.x / b.localScale.x, b.sizeDelta.y);
+        PlaceVolume(volume, credits.anchoredPosition.y);
         Button button = go.GetComponent<Button>();
         button.onClick = new Button.ButtonClickedEvent();
         UnityEngine.UI.Text text = go.GetComponentInChildren<UnityEngine.UI.Text>(true);
@@ -120,12 +124,31 @@ public class PauseMenu : MonoBehaviour
         });
     }
 
+    // The volume slider in its cell on the row at y, its caption to its left
+    // (as the Expand and Speed rows), the cell as wide as the slider was.
+    private static void PlaceVolume(RectTransform volume, float y)
+    {
+        const float CaptionWidth = 55f;   // the slider's units
+        float cell = volume.sizeDelta.x;
+        float cellLeft = volume.anchoredPosition.x - cell * volume.localScale.x / 2f;
+        float sliderWidth = cell - CaptionWidth;
+        volume.sizeDelta = new Vector2(sliderWidth, volume.sizeDelta.y);
+        volume.anchoredPosition = new Vector2(cellLeft + (CaptionWidth + sliderWidth / 2f) * volume.localScale.x, y);
+        UnityEngine.UI.Text text = SliderRow.CaptionOf(volume.GetComponent<Slider>());
+        if (text == null) return;
+        var caption = (RectTransform)text.transform;
+        caption.anchorMin = caption.anchorMax = caption.pivot = new Vector2(0.5f, 0.5f);
+        caption.anchoredPosition = new Vector2(-(sliderWidth + CaptionWidth) / 2f, 0f);
+        caption.sizeDelta = new Vector2(CaptionWidth / caption.localScale.x, caption.sizeDelta.y);
+        text.alignment = TextAnchor.MiddleLeft;
+    }
+
     private static string NameTagsCaption() =>
         VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
 
     // With the name tags' switch in the settings menu, the model menu's own
     // button goes and the rest close up: the model list across the top, the
-    // Expand slider (its caption above it) across the row under it, then the
+    // Expand slider (its caption to its left) across the row under it, then the
     // grids and Cutaway down the left and Model, Figures and Wireframe down
     // the right.
     private void ArrangeModelMenu()
@@ -148,13 +171,15 @@ public class PauseMenu : MonoBehaviour
         PlaceMenuItem(menu, "Wireframe", Right, TopRow - 4f * Row, Cell);
         PlaceMenuItem(menu, "Toggle Cutaway", Left, TopRow - 4f * Row, Cell);
 
-        // The slider along the bottom of its row, its caption above it.
+        // The slider across its row, its caption to its left (as in Lite and
+        // Desktop): the caption in the first CaptionWidth of the row.
         if (menu.Find("Explode") is RectTransform slider)
         {
-            const float SliderHeight = 16f, CaptionHeight = 14f;   // slider's units: 3 menu units in all
-            float rowBottom = TopRow - Row - Row / 2f;
-            slider.sizeDelta = new Vector2(Both - 10f, SliderHeight);
-            slider.anchoredPosition = new Vector2(Middle, rowBottom + SliderHeight * ControlScale / 2f);
+            const float SliderHeight = 16f, CaptionWidth = 60f;   // slider's units
+            float rowLeft = Middle - (Both - 10f) * ControlScale / 2f;
+            float sliderWidth = Both - 10f - CaptionWidth;
+            slider.sizeDelta = new Vector2(sliderWidth, SliderHeight);
+            slider.anchoredPosition = new Vector2(rowLeft + (CaptionWidth + sliderWidth / 2f) * ControlScale, TopRow - Row);
             Slider s = slider.GetComponent<Slider>();
             if (s != null && s.handleRect != null)
             {
@@ -165,12 +190,41 @@ public class PauseMenu : MonoBehaviour
             if (slider.Find("Text") is RectTransform caption)
             {
                 caption.anchorMin = caption.anchorMax = caption.pivot = new Vector2(0.5f, 0.5f);
-                caption.anchoredPosition = new Vector2(0f, (SliderHeight + CaptionHeight) / 2f);
-                caption.sizeDelta = new Vector2((Both - 10f) / caption.localScale.x, caption.sizeDelta.y);
+                caption.anchoredPosition = new Vector2(-(sliderWidth + CaptionWidth) / 2f, 0f);
+                caption.sizeDelta = new Vector2(CaptionWidth / caption.localScale.x, caption.sizeDelta.y);
                 if (caption.GetComponent<UnityEngine.UI.Text>() is UnityEngine.UI.Text text)
-                    text.alignment = TextAnchor.MiddleCenter;
+                    text.alignment = TextAnchor.MiddleLeft;
             }
         }
+    }
+
+    // The event menu's rows in the other editions' order, from the top: the
+    // speed row (EventLoader puts it under the scene's rows), Previous and
+    // Next, Replay and Pause, then Clear and Loop. Only the rows' heights
+    // change: the four rows keep the heights they had, sorted top down.
+    // (Replay and Pause share a row, so EventLoaderBase swapping the two
+    // before or after this keeps them on it.)
+    private void ArrangeEventMenu()
+    {
+        Transform menu = eventMenu.transform;
+        string[][] rows =
+        {
+            new[] { "Event Speed Caption", "Event Speed" },
+            new[] { "Previous", "Next" },
+            new[] { "Animate Event", "Load Event" },
+            new[] { "Clear Event", "Event Loop" },
+        };
+        var heights = new List<float>();
+        foreach (string[] row in rows)
+        {
+            if (!(menu.Find(row[0]) is RectTransform first)) return;
+            heights.Add(first.anchoredPosition.y);
+        }
+        heights.Sort((a, b) => b.CompareTo(a));
+        for (int i = 0; i < rows.Length; i++)
+            foreach (string name in rows[i])
+                if (menu.Find(name) is RectTransform item)
+                    item.anchoredPosition = new Vector2(item.anchoredPosition.x, heights[i]);
     }
 
     private static void PlaceMenuItem(Transform menu, string name, float x, float y, float width)

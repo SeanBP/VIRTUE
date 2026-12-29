@@ -562,29 +562,7 @@ public class TourMaker : MonoBehaviour, ITourStage
     void ITourStage.ShowText(TourText text) => ShowSceneText(text);
     void ITourStage.ShowColorBar(TourColorBar bar) => eventLoader?.SetTourColorBar(bar);
 
-    // The color bar sits in the bottom left corner (PauseMenu.PlaceColorbar),
-    // where the tour's text box is too: while a tour scene shows both, the
-    // bar stands on top of the text box instead.
-    private const float ColorbarBottom = 7f;
 
-    void LateUpdate()
-    {
-        if (eventLoader == null || eventLoader.LogColorbar == null) return;
-        var bar = eventLoader.LogColorbar.transform.parent as RectTransform;
-        var space = bar != null ? bar.parent as RectTransform : null;
-        if (space == null) return;
-        bool shown = eventLoader.LogColorbar.activeInHierarchy ||
-                     (eventLoader.LinColorbar != null && eventLoader.LinColorbar.activeInHierarchy);
-        float y = ColorbarBottom;
-        if (TourActive && shown && textPanel != null && textPanel.activeInHierarchy)
-        {
-            var corners = new Vector3[4];
-            ((RectTransform)textPanel.transform).GetWorldCorners(corners);
-            y = space.InverseTransformPoint(corners[1]).y - space.rect.yMin + ColorbarBottom;
-        }
-        if (Mathf.Abs(bar.anchoredPosition.y - y) > 0.5f)
-            bar.anchoredPosition = new Vector2(bar.anchoredPosition.x, y);
-    }
     // How long the move to a scene's camera position/focus should take:
     // based on how far the camera and its focus travel and how far the view
     // turns (see TourMotion.Duration).

@@ -65,12 +65,13 @@ namespace VirtueCore.SceneLoading
         // The event menu's Loop button cycles three modes, its label naming
         // the current one: Off (an event plays once), One (it repeats in
         // place) and All (at its end the next starts, the last
-        // going round to the first). It starts Off; Replay, Next, Previous
+        // going round to the first). It starts at All, in every edition (VR,
+        // which has no Loop button, always goes through every event); Replay, Next, Previous
         // and Clear leave the mode as it is (after Clear nothing plays, so
         // nothing loops, until Replay). Files have no "loop": in a tour
         // a scene's own "loop" repeats its event (the button is hidden).
         public enum LoopMode { Off, ThisEvent, AllEvents }
-        private LoopMode loopMode = LoopMode.Off;
+        private LoopMode loopMode = LoopMode.AllEvents;
         private bool tourLoop;
         public LoopMode Loop => loopMode;
 
@@ -554,6 +555,17 @@ namespace VirtueCore.SceneLoading
         {
             if (!SavedSettings.TryGetString(EventFileKey, out string saved))
                 return false;
+
+            // None saved (a tour or a cleared load left it so): a world's
+            // events are in the world itself, so the static objects' world
+            // restored with it (ComponentMaker's "model.file") gives its own,
+            // if it has any.
+            if (string.IsNullOrEmpty(saved) && SavedSettings.TryGetString("model.file", out string world) &&
+                !string.IsNullOrEmpty(world) && VirtueCore.Shared.SceneFiles.IsScenePath(world))
+            {
+                string w = ResolveFileReference(world);
+                if (FileSelection.FindExact(fileNames, w) >= 0 || FileSelection.FindExact(hiddenFileNames, w) >= 0) saved = world;
+            }
 
             if (string.IsNullOrEmpty(saved))
             {

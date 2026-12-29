@@ -211,7 +211,12 @@ public class GridMaker : MonoBehaviour
             UnityEngine.UI.Text caption = kv.Key;
             if (caption == null) continue;
             caption.fontSize = kv.Value;
-            float room = caption.rectTransform.rect.width * (1f - 2f * CaptionMargin);
+            // The margin is the button's: VR's caption boxes are wider than
+            // their buttons, so the caption's own width isn't the room.
+            float width0 = caption.rectTransform.rect.width;
+            if (caption.rectTransform.parent is RectTransform button && caption.rectTransform.localScale.x > 0f)
+                width0 = Mathf.Min(width0, button.rect.width / caption.rectTransform.localScale.x);
+            float room = width0 * (1f - 2f * CaptionMargin);
             float width = caption.preferredWidth;
             if (room > 0f && width > room)
                 caption.fontSize = Mathf.Max(1, Mathf.FloorToInt(kv.Value * room / width));

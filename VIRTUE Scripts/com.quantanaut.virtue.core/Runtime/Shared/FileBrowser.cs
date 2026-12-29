@@ -132,13 +132,14 @@ namespace VirtueCore.Shared
             Canvas canvas = RootCanvas(source);
             if (canvas == null) return;
             bool world = canvas.renderMode == RenderMode.WorldSpace;
-            if (world) canvas = MakeWorldCanvas(canvas, source);
+            float minRows = 0f;
+            if (world) canvas = MakeWorldCanvas(canvas, source, out minRows);
 
             var go = new GameObject("File Browser", typeof(RectTransform));
             go.layer = canvas.gameObject.layer;
             go.transform.SetParent(canvas.transform, false);
             var browser = go.AddComponent<FileBrowser>();
-            if (world) browser.ownCanvas = canvas.gameObject;
+            if (world) { browser.ownCanvas = canvas.gameObject; browser.worldMinRows = minRows; }
             browser.Build(source, (RectTransform)canvas.transform, startFolder);
             current = browser;
         }
@@ -169,12 +170,19 @@ namespace VirtueCore.Shared
         // The window on the menus' own grid: their rows are one button apart
         // (the gap between buttons is in the button's sprite), with a sixth
         // of a row around them. As wide as the menu it opens from (at least
-        // WorldWidth rows).
+        // WorldWidth rows); as tall as the folder's rows need, up to
+        // WorldRows of them (then the list scrolls), but never shorter than
+        // the menu.
         private const float WorldWidth = 9f, WorldRows = 12f, WorldMargin = 1f / 6f;   // in rows
         private const float WorldTextPixels = 20f;   // the text's pixels per unit, so it's sharp up close
 
         private GameObject ownCanvas;   // VR's panel, which goes when the window does
         private bool InWorld => ownCanvas != null;
+        // VR's window is as tall as its rows need (FitWorldHeight), from the
+        // panel's top: at most the panel, at least the submenu it covers.
+        private float worldMinRows;
+        private RectTransform window, listView, listBar;
+        private float listTop, listMax;
 
         // A panel the size of the window, beside the menu's own canvas, with
         // the same scale, facing the same way and taking the same pointers.
@@ -187,7 +195,13 @@ namespace VirtueCore.Shared
         // and controls use it too: CreditsView).
         internal const float WorldPanelRows = WorldRows + 2f * WorldMargin, WorldPanelMinWidth = WorldWidth;
 
-        internal static void MenuGridSpot(RectTransform from, RectTransform submenu, out float left, out float top, out float width)
+        internal static void MenuGridSpot(RectTransform from, RectTransform submenu, out float left, out float top, out float width) =>
+            MenuGridSpot(from, submenu, out left, out top, out width, out _);
+
+        // (and the submenu's height: a panel is never shorter, so no part of
+        // the submenu shows under it)
+        internal static void MenuGridSpot(RectTransform from, RectTransform submenu, out float left, out float top, out float width,
+                                          out float height)
         {
             Rect r = submenu.rect;
             Vector3 lowLeft = from.InverseTransformPoint(submenu.TransformPoint(new Vector3(r.xMin, r.yMin, 0f)));
@@ -195,16 +209,19 @@ namespace VirtueCore.Shared
             left = lowLeft.x;
             top = upRight.y;
             width = upRight.x - lowLeft.x;
+            height = upRight.y - lowLeft.y;
         }
 
-        private static Canvas MakeWorldCanvas(Canvas menus, Source source)
+        // (minRows: the submenu's height in rows, the least the window's is)
+        private static Canvas MakeWorldCanvas(Canvas menus, Source source, out float minRows)
         {
             var from = (RectTransform)menus.transform;
             var styleRect = (RectTransform)source.style.transform;
             float unit = styleRect.rect.height * styleRect.lossyScale.y / Mathf.Max(1e-6f, from.lossyScale.y);
             RectTransform submenu = source.panel != null ? source.panel.rectTransform : styleRect;
-            MenuGridSpot(from, submenu, out float left, out float top, out float menuWidth);
+            MenuGridSpot(from, submenu, out float left, out float top, out float menuWidth, out float menuHeight);
             var size = new Vector2(Mathf.Max(unit * WorldWidth, menuWidth), unit * (WorldRows + 2f * WorldMargin));
+            minRows = Mathf.Min(menuHeight / Mathf.Max(1e-6f, unit), WorldRows + 2f * WorldMargin);
 
             var go = new GameObject("File Browser Panel", typeof(RectTransform));
             go.layer = menus.gameObject.layer;
@@ -310,7 +327,9 @@ namespace VirtueCore.Shared
             width = InWorld ? avail.x : Mathf.Min(avail.x * 0.92f, maxWidth);
             height = InWorld ? avail.y : Mathf.Min(avail.y * 0.88f, maxHeight);
             RectTransform window = NewRect("Window", root);
-            window.anchorMin = window.anchorMax = window.pivot = new Vector2(0.5f, 0.5f);
+            // (VR's from the panel's top, so its height can follow its rows)
+            window.anchorMin = window.anchorMax = window.pivot = new Vector2(0.5f, InWorld ? 1f : 0.5f);
+            window.anchoredPosition = Vector2.zero;
             window.sizeDelta = new Vector2(width, height);
             window.localScale = Vector3.one * scale;
             Image windowImage = window.gameObject.AddComponent<Image>();
@@ -369,7 +388,7 @@ namespace VirtueCore.Shared
                 items.Add(new Item { index = i, label = label, user = user });
             }
 
-            RectTransform window = MakeWindow(canvas, row * 15f, row * 18f, out float width, out float height);
+            RectTransform window = this.window = MakeWindow(canvas, row * 15f, row * 18f, out float width, out float height);
 
             float m = margin;
             float y = -m;
@@ -572,7 +591,11 @@ namespace VirtueCore.Shared
         private void Refresh()
         {
             for (int i = content.childCount - 1; i >= 0; i--)
-                Destroy(content.GetChild(i).gameObject);
+            {
+                GameObject old = content.GetChild(i).gameObject;
+                old.SetActive(false);   // (out of the layout now: Destroy waits for the frame's end)
+                Destroy(old);
+            }
 
             string query = search != null ? search.text.Trim() : "";
             bool searching = query.Length > 0;
@@ -612,6 +635,12 @@ namespace VirtueCore.Shared
             }
 
             Canvas.ForceUpdateCanvases();
+            if (InWorld)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+                FitWorldHeight();
+                Canvas.ForceUpdateCanvases();
+            }
             scroll.verticalNormalizedPosition = 1f;
         }
 
@@ -850,6 +879,21 @@ namespace VirtueCore.Shared
             sb.direction = Scrollbar.Direction.BottomToTop;
             scroll.verticalScrollbar = sb;
             scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            listView = view; listBar = track; listTop = y; listMax = height;
+        }
+
+        // VR: the list as tall as its rows (up to the room it was built
+        // with), the window ending a margin under it, never shorter than
+        // the submenu it covers.
+        private void FitWorldHeight()
+        {
+            if (!InWorld || window == null || listView == null) return;
+            float list = Mathf.Min(listMax, content.rect.height);
+            float height = Mathf.Max(-listTop + list + margin, worldMinRows * row);
+            list = height - margin + listTop;   // (a taller window: the list fills it)
+            listView.sizeDelta = new Vector2(listView.sizeDelta.x, list);
+            listBar.sizeDelta = new Vector2(listBar.sizeDelta.x, list);
+            window.sizeDelta = new Vector2(window.sizeDelta.x, height);
         }
 
         private static RectTransform NewRect(string name, Transform parent)
