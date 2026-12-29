@@ -46,6 +46,8 @@ namespace VirtueCore.Shared
         {
             yield return null;
             scheduledFrame = -1;
+            // (image objects' textures: kept by ImageFiles while shown)
+            ImageFiles.Sweep();
             Resources.UnloadUnusedAssets();
         }
     }

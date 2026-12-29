@@ -1012,25 +1012,25 @@ def _tree_root(path):
         d = up
 
 
-def resolve_include(from_path, file, root=None):
+def resolve_include(from_path, file, root=None, _what="include"):
     """SceneFiles.Resolve: the full path an include names (the tree's root:
     the StreamingAssets folder above the including file, else its folder)."""
     if file is None or file.strip() == "":
         raise FormatError("an include has no \"file\"")
     f = file.strip()
     if "\0" in f or "\\" in f:
-        raise FormatError("include \"" + file + "\": paths use \"/\" only")
+        raise FormatError(_what + " \"" + file + "\": paths use \"/\" only")
     if f.startswith("//") or (len(f) >= 2 and f[1] == ":" and f[0].isalpha()):
-        raise FormatError("include \"" + file + "\": not a path inside VIRTUE's folders")
-    if not f.lower().endswith(SCENE_EXTENSION):
-        raise FormatError("include \"" + file + "\": only world files (" + SCENE_EXTENSION + ") can be included")
+        raise FormatError(_what + " \"" + file + "\": not a path inside VIRTUE's folders")
+    if _what == "include" and not f.lower().endswith(SCENE_EXTENSION):
+        raise FormatError(_what + " \"" + file + "\": only world files (" + SCENE_EXTENSION + ") can be included")
     from_full = os.path.abspath(from_path)
     if root is None:
         root = _tree_root(from_full) or os.path.dirname(from_full)
     root = os.path.abspath(root)
     rel = os.path.relpath(from_full, root).replace("\\", "/")
     if rel.startswith(".."):
-        raise FormatError("include \"" + file + "\": the including file isn't in the app's or the data folder")
+        raise FormatError(_what + " \"" + file + "\": the including file isn't in the app's or the data folder")
     rest = f
     named = False
     if rest.startswith("app:/"):
@@ -1045,16 +1045,79 @@ def resolve_include(from_path, file, root=None):
             continue
         if seg == "..":
             if not parts:
-                raise FormatError("include \"" + file + "\": goes above the root of its folder")
+                raise FormatError(_what + " \"" + file + "\": goes above the root of its folder")
             parts.pop()
             continue
         if seg.startswith("."):
-            raise FormatError("include \"" + file + "\": hidden files and folders can't be included")
+            raise FormatError(_what + " \"" + file + "\": hidden files and folders can't be included")
         parts.append(seg)
     full = os.path.abspath(os.path.join(root, *parts))
     if not os.path.isfile(full):
-        raise FormatError("include \"" + file + "\": no such file (" + full + ")")
+        raise FormatError(_what + " \"" + file + "\": no such file (" + full + ")")
     return full
+
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".tga", ".gif", ".psd", ".hdr")
+IMAGE_EXTENSION_LIST = ".png, .jpg, .jpeg, .bmp, .tga, .gif, .psd, .hdr"
+
+
+def is_image_path(path):
+    return isinstance(path, str) and os.path.splitext(path)[1].lower() in IMAGE_EXTENSIONS
+
+
+def resolve_image(from_path, file):
+    """SceneFiles.ResolveImage: the full path an image object's "file" names (an include's rules)."""
+    if file is None or file.strip() == "":
+        raise FormatError("an image needs a \"file\"")
+    f = file.strip()
+    if not is_image_path(f):
+        raise FormatError("image \"" + file + "\": not a picture VIRTUE reads (" + IMAGE_EXTENSION_LIST + ")")
+    if from_path is None:
+        raise FormatError("image \"" + file + "\": the world isn't a file, so its pictures can't be found")
+    return resolve_include(from_path, f, _what="image")
+
+
+def image_size(full):
+    """(width, height) in pixels of a picture, from its header (ImageFiles.Load decodes it whole)."""
+    with open(full, "rb") as fh:
+        data = fh.read(1 << 20)
+    name = os.path.basename(full)
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", data[16:24])
+        if data[:2] == b"BM":
+            w, h = struct.unpack("<ii", data[18:26])
+            return abs(w), abs(h)
+        if data[:6] in (b"GIF87a", b"GIF89a"):
+            return struct.unpack("<HH", data[6:10])
+        if data[:4] == b"8BPS":
+            h, w = struct.unpack(">II", data[14:22])
+            return w, h
+        if data[:2] == b"#?":
+            for line in data.split(b"\n")[1:64]:
+                p = line.split()
+                if len(p) == 4 and p[0] in (b"-Y", b"+Y") and p[2] in (b"+X", b"-X"):
+                    return int(p[3]), int(p[1])
+        if data[:2] == b"\xff\xd8":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                m = data[i + 1]
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+                    i += 2
+                    continue
+                ln = struct.unpack(">H", data[i + 2:i + 4])[0]
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                    return w, h
+                i += 2 + ln
+        if os.path.splitext(full)[1].lower() == ".tga" and len(data) >= 18:
+            return struct.unpack("<HH", data[12:16])
+    except struct.error:
+        pass
+    raise FormatError("image \"" + name + "\": isn't a picture VIRTUE can read")
 
 
 def read_include(from_path, file):
@@ -1576,7 +1639,7 @@ def _uses(text, name):
 # ------------------------------------------------------------- leaves
 
 class _Leaf:
-    __slots__ = ("type", "tags", "fields", "parameters", "position", "sharedPosition", "step", "rotation", "top")
+    __slots__ = ("type", "tags", "fields", "parameters", "position", "sharedPosition", "step", "rotation", "top", "triangle", "image")
 
     def __init__(self, top):
         self.type = None
@@ -1588,6 +1651,12 @@ class _Leaf:
         self.step = None
         self.rotation = None
         self.top = top
+        # a scene file's "triangle", made a hexahedron (corners A, B, C, C
+        # twice) drawn as that one face (_make)
+        self.triangle = False
+        # a scene file's "image", made a hexahedron (its rectangle twice) drawn
+        # as that one face with its picture: the picture file's full path (_make_image)
+        self.image = None
 
 
 class _S:
@@ -1863,6 +1932,26 @@ class _Resolver:
         if keyed is not None:
             for k in keyed:
                 f[k] = self._keys_in(f[k], leaf, where)
+        # A triangle ("vertices": its 3 corners A, B, C): a hexahedron whose
+        # front and back faces are both A, B, C, C, marked to be drawn as that
+        # one face (one side) with its 3 edges, so it is placed, turned,
+        # animated and keyed as one is.
+        if leaf.type is not None and leaf.type.strip().lower() == "triangle":
+            if "glow" in f:
+                raise FormatError(where + ": " + GLOW_ONLY_MESSAGE)
+            tri = f.get("vertices")
+            if not (isinstance(tri, list) and len(tri) == 3):
+                raise FormatError(where + ": a triangle needs 3 \"vertices\"")
+            for corner in tri:
+                if not isinstance(corner, list) or len(corner) != 3:
+                    raise FormatError(where + ": each vertex must be [x, y, z]")
+            f["vertices"] = [tri[0], tri[1], tri[2], tri[2], tri[0], tri[1], tri[2], tri[2]]
+            leaf.type = "hexahedron"
+            leaf.triangle = True
+        if leaf.type is not None and leaf.type.strip().lower() == "image":
+            self._make_image(leaf, where)
+        elif "file" in f:
+            raise FormatError(where + ": \"file\" is a field of images only")
         if "glow" in f:
             glow = f["glow"]
             t = leaf.type.strip().lower()
@@ -1872,6 +1961,66 @@ class _Resolver:
                     not (isinstance(glow, dict) and "keys" in glow)):
                 raise FormatError(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)")
         return leaf
+
+    _NOT_IMAGE_FIELDS = ("vertices", "profile", "arc", "sides", "segment", "thickness")
+
+    def _make_image(self, leaf, where):
+        """MakeImage: an image as a hexahedron whose faces are both its rectangle A, B, C, D (centered in the
+        x-y plane, top toward +y; seen from -z, A is its bottom left)."""
+        f = leaf.fields
+        cx = self.cx
+        if "glow" in f:
+            raise FormatError(where + ": " + GLOW_ONLY_MESSAGE)
+        for k in self._NOT_IMAGE_FIELDS:
+            if k in f:
+                raise FormatError(where + ": \"" + k + "\" isn't a field of images" +
+                                  (" (their corners come from \"size\")" if k == "vertices" else ""))
+        file = f.get("file")
+        if not isinstance(file, str) or file.strip() == "":
+            raise FormatError(where + ": an image needs a \"file\" (its picture)")
+        try:
+            full = resolve_image(cx.file, file)
+            pw, ph = image_size(full)
+        except FormatError as e:
+            raise FormatError(where + ": " + str(e)) from None
+        if not (pw > 0 and ph > 0):
+            raise FormatError(where + ": image \"" + file + "\": isn't a picture VIRTUE can read")
+        size = cx.array(f["size"], 0, "size", where) if "size" in f else 1.0
+        tall = repr(ph / pw)
+        msg = ": an image's \"size\" must be its width (a number or a formula) or [width, height]"
+        if isinstance(size, list):
+            if len(size) != 2:
+                raise FormatError(where + msg)
+            w, h = size[0], size[1]
+        else:
+            w = size
+            h = (float(size) * ph / pw if isinstance(size, (int, float)) and not isinstance(size, bool)
+                 else ("(" + size + ")*" + tall if isinstance(size, str) else None))
+        for x in (w, h):
+            if isinstance(x, (int, float)) and not isinstance(x, bool):
+                if not (x > 0) or math.isinf(x):
+                    raise FormatError(where + ": an image's size must be above 0")
+            elif isinstance(x, dict):
+                raise FormatError(where + ": an image's size can't be keyframes (a formula of t can change it)")
+            elif not isinstance(x, str):
+                raise FormatError(where + msg)
+
+        def half(v, minus):
+            if isinstance(v, str):
+                return "-(" + v + ")/2" if minus else "(" + v + ")/2"
+            return (-0.5 if minus else 0.5) * float(v)
+
+        def corner(left, bottom):
+            return [half(w, not left), half(h, bottom), 0.0]   # (file x: left is +x seen from -z)
+
+        a, b, c, d = corner(True, True), corner(False, True), corner(False, False), corner(True, False)
+        f["vertices"] = [a, b, c, d, a, b, c, d]
+        f.pop("size", None)
+        f.pop("file", None)
+        if "color" not in f:
+            f["color"] = [1.0, 1.0, 1.0, 1.0]
+        leaf.type = "hexahedron"
+        leaf.image = full
 
     def _make_core(self, top, where):
         cx = self.cx
@@ -2301,7 +2450,8 @@ def _closes(r, i):
 
 
 class _Context:
-    def __init__(self, lib, fn, rad, c):
+    def __init__(self, lib, fn, rad, c, file=None):
+        self.file = file   # the scene file's full path (an image's picture is found from it)
         self.lib = lib
         self.fn = fn
         self.c = c
@@ -3009,7 +3159,7 @@ _LIBRARY_FIELDS = {"params", "functions", "collections", "defaults"}
 _EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "loop", "speed",
                  "time_before", "time_after", "show_time", "color_bar", "event", "info"}
 _OBJECT_FIELDS = {"type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-                  "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info",
+                  "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file",
                   "name_position", GROUP_TAG}   # (GROUP_TAG: the file's "name_tag", as _name_tags reads it)
 
 
@@ -3106,7 +3256,7 @@ def _to_old_model(root, path, read, chain_of_files, top_scale):
     _fix_file_numbers(root, header)
     if len(chain_of_files) == 0:
         top_scale = _header_scale(header)
-    old, moving = _to_old_model_own(root, header)
+    old, moving = _to_old_model_own(root, header, path)
     old_header = old["header"]
     moving_box = [moving]
 
@@ -4150,11 +4300,11 @@ def to_old_tour(root, path, read_include_fn=read_include):
 
 # --------------------------------------------------------- model side
 
-def _to_old_model_own(root, header):
+def _to_old_model_own(root, header, path=None):
     any_moving = [False]
     lib = _Library(root)
     rad = _angle_rad(header)
-    cx = _Context(lib, lib.functions, rad, 0.0)
+    cx = _Context(lib, lib.functions, rad, 0.0, path)
     resolver = _Resolver(cx)
     old_header = {}
     for k, v in header.items():
@@ -4409,6 +4559,10 @@ def _model_leaf(leaf, cx, where):
     elif t == "hexahedron":
         c["type"] = "hexahedron"
         c["vertices"] = _vertices(leaf, cx, where)
+        if leaf.triangle:
+            c["triangle"] = True
+        if leaf.image is not None:
+            c["image"] = leaf.image
     elif t == "tube":
         _toroid(leaf, c, cx, where)
     elif t == "curve":
@@ -4740,7 +4894,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
     included = _included_event_kinds(header, path, read, chain_of_files, top_scale, refs)
     lib = _Library(root)
     rad = _angle_rad(header)
-    cx = _Context(lib, lib.functions, rad, _speed_of_light(header))
+    cx = _Context(lib, lib.functions, rad, _speed_of_light(header), path)
     resolver = _Resolver(cx)
     _S.paths = _S.changing = _S.timedText = None
 
@@ -4833,7 +4987,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
             eres = resolver
             ev_header = _event_units_header(header, event_units, event_scale, e, "event " + str(i))
             if ev_header is not None:
-                ecx = _Context(lib, cx.fn, _angle_rad(ev_header), _speed_of_light(ev_header))
+                ecx = _Context(lib, cx.fn, _angle_rad(ev_header), _speed_of_light(ev_header), cx.file)
                 eres = _Resolver(ecx)
                 _S.paths = _S.changing = _S.timedText = None
                 oe["units"] = ev_header["units"]
@@ -5301,6 +5455,11 @@ def _event_leaf(leaf, cx, where):
     elif t == "hexahedron":
         if leaf.position is not None:
             o["position"] = _inline(leaf.position, cx, ut)
+        # (a triangle: a hexahedron drawn as its one face, _make)
+        if leaf.triangle:
+            o["triangle"] = True
+        if leaf.image is not None:
+            o["image"] = leaf.image
         if not _vertices_change(leaf, cx):
             kind = "hexahedrons"
             o["vertices"] = _vertices(leaf, cx, where)
@@ -5308,8 +5467,9 @@ def _event_leaf(leaf, cx, where):
                 o["rotation"] = _inline(leaf.rotation, cx, ut)
         else:
             vs = leaf.fields["vertices"]
-            box = _box_sizes(vs, False)
-            bar = _box_sizes(vs, True) if box is None else None
+            face = leaf.triangle or leaf.image is not None
+            box = None if face else _box_sizes(vs, False)
+            bar = _box_sizes(vs, True) if box is None and not face else None
             if box is not None:
                 kind = "blocks"
                 o["size"] = _inline([box[0], box[1], box[2]], cx, ut)

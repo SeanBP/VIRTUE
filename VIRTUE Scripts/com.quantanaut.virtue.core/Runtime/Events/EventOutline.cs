@@ -155,6 +155,22 @@ namespace VirtueCore.Events
             return o;
         }
 
+        // A triangle's 3 edges (a hexahedron with corners A, B, C, C twice:
+        // ModelGeometry.BuildHexahedronMesh), one closed line.
+        public static List<Vector3[]> Triangle(Vector3[] c, out List<bool> loops)
+        {
+            loops = new List<bool> { true };
+            return new List<Vector3[]> { new[] { c[0], c[1], c[2] } };
+        }
+
+        // An image's 4 edges (a hexahedron whose faces are both its
+        // rectangle, corners 0-3: ModelGeometry.BuildImageMesh), one closed line.
+        public static List<Vector3[]> Quad(Vector3[] c, out List<bool> loops)
+        {
+            loops = new List<bool> { true };
+            return new List<Vector3[]> { new[] { c[0], c[1], c[2], c[3] } };
+        }
+
         // The unit cube's corners (Unity's cube primitive, sized by its scale).
         public static readonly Vector3[] UnitCube =
         {

@@ -8,6 +8,7 @@ namespace VirtueCore.Shared
     // "Events" or "Tours", or null if it's none of them.
     //
     //  * .fbx: a model.
+    //  * a picture (ImageFiles): a model, a world of that one image.
     //  * .json: by the top-level key only one kind has -- "components"
     //    (models), "events" (events) or "scenes" (tours). The file is read
     //    only as far as that key, so even a large event file is quick; a
@@ -19,6 +20,7 @@ namespace VirtueCore.Shared
             if (string.IsNullOrEmpty(path)) return null;
             string extension = Path.GetExtension(path);
             if (string.Equals(extension, ".fbx", StringComparison.OrdinalIgnoreCase)) return "Models";
+            if (ImageFiles.IsImagePath(path)) return "Models";
             if (!string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase)) return null;
             try
             {

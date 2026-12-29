@@ -126,6 +126,11 @@ public class PauseMenu : MonoBehaviour
         float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
         initialMenuPositions[eventMenu] += new Vector3(0f, eventShift, 0f);
+        // The camera menu as well, so its top edge and title row are level
+        // with the navigation menu's.
+        float cameraShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(cameraMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>());
+        initialMenuPositions[cameraMenu] += new Vector3(0f, cameraShift, 0f);
         FitMenuSliders();
 
         // The models are scaled-down complexes, not full-size sites, so the
@@ -649,6 +654,11 @@ public class PauseMenu : MonoBehaviour
         float eventShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(eventMenu.GetComponent<RectTransform>(),
             navigationMenu.GetComponent<RectTransform>());
         initialMenuPositions[eventMenu] += new Vector3(0f, eventShift, 0f);
+        // The camera menu as well, so its top edge and title row are level
+        // with the navigation menu's.
+        float cameraShift = VirtueCore.Shared.SettingsMenuLayout.MatchHeight(cameraMenu.GetComponent<RectTransform>(),
+            navigationMenu.GetComponent<RectTransform>());
+        initialMenuPositions[cameraMenu] += new Vector3(0f, cameraShift, 0f);
     }
 
     void Resume()

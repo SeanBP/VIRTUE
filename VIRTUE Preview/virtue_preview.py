@@ -44,6 +44,9 @@ How it matches VIRTUE (VIRTUE Scripts/com.quantanaut.virtue.core and VIRTUE_Lite
     screen, each over what is behind it, with the shaders' rules for glows under a pixel or filling the screen.
   * Lines: flat bands facing the camera, as Lite draws them; a band under a pixel wide is drawn a pixel wide
     and dimmer by its width's share, so it gives the same light as Lite's.
+  * Images: an approximation -- the picture as a mosaic of flat cells (image_mosaic), each its part's average
+    color times the image's color, clear cells left out; a picture Pillow can't read (.hdr) as a plain
+    rectangle in the image's color.
   * Tour text: the translucent box at the bottom left with the scene title (bold 16) and body (14), laid
     out like the Lite UI (800x600 reference canvas, scaled to fit), its height fitted to the text as Lite's
     TourTextFit does, text wrapped and cut off where VIRTUE cuts it. A scene with no title and no body shows
@@ -367,7 +370,8 @@ def tour_look(cam_pos, focus, reference):
 # ----------------------------------------------------------------------------------------------------------
 class Mesh:
     """one renderer: world vertices, triangles (drawn in this order, back faces culled), colour, queue."""
-    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group", "glow", "tags")
+    __slots__ = ("V", "T", "rgba", "lit", "queue", "center", "lines", "tag", "name", "file_pos", "group", "glow", "tags",
+                 "tri_rgba")
 
     def __init__(self, V, T, rgba, lit, queue, name=""):
         self.V = np.asarray(V, float).reshape(-1, 3)
@@ -383,6 +387,7 @@ class Mesh:
         self.group = ""      # the part's group label, if any
         self.glow = None     # a glowing part's light, drawn instead of its triangles (see GlowLayer)
         self.tags = set()    # its labels, lower case (group and tags: what tour stops name parts by)
+        self.tri_rgba = None  # a colour per triangle instead (an image's mosaic: image_mosaic)
 
 
 def both_windings(quads):
@@ -400,6 +405,65 @@ BLOCK_TRIS = np.array([
 ]).reshape(-1, 3)
 BOX_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
 HEXA_TRIS = both_windings([(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
+# a triangle ("triangle": true, corners A, B, C, C twice): one face, seen only from the side where A, B, C run
+# counterclockwise (ModelGeometry.TriangleFace), and its 3 edges
+TRIANGLE_TRIS = np.array([(0, 2, 1)])
+TRIANGLE_EDGES = [(0, 1), (1, 2), (2, 0)]
+# an image ("image": its picture's path; corners 0-3 its rectangle, bottom left first as it reads): its 4 edges
+IMAGE_EDGES = [(0, 1), (1, 2), (2, 3), (3, 0)]
+IMAGE_CELLS = 48   # the mosaic's cells along the picture's longer side
+_image_cells = {}
+
+
+def image_cells(path):
+    """An image's picture as a grid of cell colours (rows bottom to top, RGBA 0-1), at most IMAGE_CELLS a side;
+    None if Pillow can't read it (Radiance HDR, or Pillow missing): the image is then drawn in its colour alone."""
+    if path in _image_cells:
+        return _image_cells[path]
+    cells = None
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            w, h = im.size
+            nx, ny = (IMAGE_CELLS, max(1, round(IMAGE_CELLS * h / w))) if w >= h else (max(1, round(IMAGE_CELLS * w / h)), IMAGE_CELLS)
+            nx, ny = min(nx, w), min(ny, h)
+            a = np.asarray(im.resize((nx, ny), Image.BOX), float) / 255.0
+            cells = a[::-1]
+    except Exception as e:  # noqa: BLE001
+        print(f"  warning: image {os.path.basename(path)!r} drawn in its color alone ({e.__class__.__name__})")
+    _image_cells[path] = cells
+    return cells
+
+
+def image_mosaic(V4, path, rgba):
+    """VIRTUE draws an image's picture across its rectangle (Hidden/VIRTUE/Image: unlit, both sides, tinted
+    by its color). Here: a mosaic of flat cells (image_cells), each the average of its part of the picture,
+    over the rectangle V4 (bottom left, bottom right, top right, top left); clear cells left out.
+    Returns vertices, triangles (both windings) and a colour per triangle."""
+    cells = image_cells(path)
+    A, B, C, D = (np.asarray(v, float) for v in V4)
+    if cells is None:
+        cells = np.ones((1, 1, 4))
+    ny, nx = cells.shape[:2]
+    u = np.linspace(0.0, 1.0, nx + 1)
+    v = np.linspace(0.0, 1.0, ny + 1)
+    U, Vv = np.meshgrid(u, v)
+    P = (A[None, None] * ((1 - U) * (1 - Vv))[..., None] + B[None, None] * (U * (1 - Vv))[..., None]
+         + C[None, None] * (U * Vv)[..., None] + D[None, None] * ((1 - U) * Vv)[..., None]).reshape(-1, 3)
+    tint = np.asarray(list(rgba) + [1.0] * (4 - len(rgba)), float)[:4]
+    T, col = [], []
+    for j in range(ny):
+        for i in range(nx):
+            c = cells[j, i] * tint
+            if c[3] < 0.004:
+                continue
+            a, b = j * (nx + 1) + i, j * (nx + 1) + i + 1
+            d, cc = a + nx + 1, b + nx + 1
+            for t in ((a, b, cc), (a, cc, d), (cc, b, a), (d, cc, a)):
+                T.append(t)
+                col.append(c)
+    return P, np.array(T, int).reshape(-1, 3), np.array(col, float).reshape(-1, 4)
 
 
 def box_vertices(size):
@@ -592,7 +656,7 @@ def build_model(model):
         R, pos = file_rotation(euler), to_unity(c.get("position", [0, 0, 0]), s)
         rgba = parse_color(c.get("color"), [0.5, 0.5, 0.5, 0.5])
         name = c.get("name", "") or ""
-        lit, glow = False, None
+        lit, glow, image_rgba = False, None, None
         g = glow_amount(c.get("glow"))
         if "s" in typ and "t" not in typ and "b" not in typ and "hex" not in typ and g is not None:
             # a glowing spheroid (MakeGlow / MakeGlowField, Hidden/VIRTUE/ModelGlow): soft light facing the
@@ -627,8 +691,15 @@ def build_model(model):
                 print(f"  warning: skipped hexahedron {name!r}: needs 8 [x, y, z] vertices")
                 continue
             LV = np.array([(-v[0] * s, v[1] * s, v[2] * s) for v in vs], float)
-            T, lines = HEXA_TRIS, [LV[[a, b]] for a, b in BOX_EDGES]
-            tag_V = LV
+            if c.get("image"):
+                lines, tag_V = [LV[[a, b]] for a, b in IMAGE_EDGES], LV[:4]
+                LV, T, image_rgba = image_mosaic(LV[:4], c["image"], rgba)
+            elif c.get("triangle"):
+                T, lines = TRIANGLE_TRIS, [LV[[a, b]] for a, b in TRIANGLE_EDGES]
+            else:
+                T, lines = HEXA_TRIS, [LV[[a, b]] for a, b in BOX_EDGES]
+            if not c.get("image"):
+                tag_V = LV
         elif "t" in typ:
             LV, T, lines = toroid_local(c, s)
             tag_V = LV
@@ -643,6 +714,8 @@ def build_model(model):
         else:
             continue
         part = Mesh((R @ LV.T).T + pos if len(LV) else LV, T, rgba, lit, rq, name)
+        if image_rgba is not None:
+            part.tri_rgba = image_rgba
         if glow is not None:
             part.glow = glow
             part.center = np.asarray(pos, float) if glow[0][0] == "blob" else (glow[0][1] + glow[0][2]) / 2
@@ -970,13 +1043,22 @@ def build_event(header, ev, time=None):
             out.meshes.append(Mesh(V, CUBE_T, colour(b, [0.5, 0.5, 0.5, 0.5], f"block {k}, color"), True, EVENT_QUEUE))
     for k, x in enumerate(objs("hexahedrons")):
         vs = x.get("vertices")
+        cs = x.get("corners")                                # (corners that change: 24 values, taken at t_now)
+        if vs is None and isinstance(cs, list) and len(cs) == 24:
+            vs = [cs[i:i + 3] for i in range(0, 24, 3)]
         if shown(x) and isinstance(vs, list) and len(vs) == 8:
             vs = num(x, vs, f"hexahedron {k}, vertices")
             R = file_rotation(to_deg(num(x, x.get("rotation", [0, 0, 0]), f"hexahedron {k}, rotation"), ang))
             LV = np.array([(-v[0] * tot, v[1] * tot, v[2] * tot) for v in vs], float)
             V = (R @ LV.T).T + to_unity(num(x, x.get("position", [0, 0, 0]), f"hexahedron {k}, position"), tot)
-            out.meshes.append(Mesh(V, HEXA_TRIS, colour(x, [0.5, 0.5, 0.5, 0.5], f"hexahedron {k}, color"), False,
-                                   EVENT_QUEUE))
+            if x.get("image"):
+                IV, IT, IC = image_mosaic(V[:4], x["image"], colour(x, [1, 1, 1, 1], f"hexahedron {k}, color"))
+                m = Mesh(IV, IT, colour(x, [1, 1, 1, 1], f"hexahedron {k}, color"), False, EVENT_QUEUE)
+                m.tri_rgba = IC
+                out.meshes.append(m)
+                continue
+            out.meshes.append(Mesh(V, TRIANGLE_TRIS if x.get("triangle") else HEXA_TRIS,
+                                   colour(x, [0.5, 0.5, 0.5, 0.5], f"hexahedron {k}, color"), False, EVENT_QUEUE))
     for k, c in enumerate(objs("clusters")):
         if shown(c):
             p = to_unity(num(c, c["position"], f"cluster {k}, position"), tot)
@@ -1231,7 +1313,10 @@ def mesh_polygons(cam, mesh):
     if mesh.lit:
         nw = n[idx] @ cam.R.T
         normals = nw / np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
-    col = shade(mesh.rgba, normals) if normals is not None else np.tile(mesh.rgba, (len(idx), 1))
+    if mesh.tri_rgba is not None:
+        col = mesh.tri_rgba[idx]
+    else:
+        col = shade(mesh.rgba, normals) if normals is not None else np.tile(mesh.rgba, (len(idx), 1))
     return [polys[k] for k in idx], col
 
 
@@ -2037,7 +2122,9 @@ def main():
 
     def scene_parts(refs, k):
         """"all" (unless a group is named "all"), or numbers (positions in the model file) and group labels"""
-        if isinstance(refs, str) and refs.strip().lower() == "all" and not any(p.group.lower() == "all" for p in parts):
+        listed = refs if isinstance(refs, list) else [refs]                # ("all" alone or in a list, as "*" gives)
+        if any(isinstance(r, str) and r.strip().lower() == "all" for r in listed) and \
+                not any(p.group.lower() == "all" for p in parts):
             return set(range(len(parts)))
         return resolve_parts(refs, parts, False, k)
     # the camera's orientation carries over from scene to scene (it matters only when looking straight down)

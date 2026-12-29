@@ -821,9 +821,11 @@ namespace VirtueCore.SceneLoading
             return FullPath(fileNames[index]);
         }
 
-        // The one-tree layout (SceneFiles): every scene file, and FBX files.
+        // The one-tree layout (SceneFiles): every scene file, FBX files, and
+        // pictures (ImageFiles), each opened as a world of that one image.
         private static bool Listed(string file) =>
-            SceneFiles.IsScenePath(file) || string.Equals(Path.GetExtension(file), ".fbx", StringComparison.OrdinalIgnoreCase);
+            SceneFiles.IsScenePath(file) || string.Equals(Path.GetExtension(file), ".fbx", StringComparison.OrdinalIgnoreCase)
+            || ImageFiles.IsImagePath(file);
 
         // The list entry a file reference points to -- a bare name, a path
         // relative to Models (files can be in subfolders), or an absolute path
@@ -987,7 +989,7 @@ namespace VirtueCore.SceneLoading
                 string fileExtension = Path.GetExtension(filePath).ToLower();
 
                 // ================= JSON MODEL =================
-                if (fileExtension == ".json")
+                if (fileExtension == ".json" || ImageFiles.IsImagePath(filePath))
                 {
                     // Read and parsed on another thread, under the loading bar
                     // (a large file used to stall the app with no sign of it).
@@ -1067,7 +1069,8 @@ namespace VirtueCore.SceneLoading
             // written out (MemoryFiles, the platformer's level).
             var reading = System.Threading.Tasks.Task.Run(() =>
             {
-                string text = MemoryFiles.ReadAllText(filePath);
+                // (a picture: a world of that one image, ImageFiles.WorldFor)
+                string text = ImageFiles.IsImagePath(filePath) ? ImageFiles.WorldFor(filePath) : MemoryFiles.ReadAllText(filePath);
                 return (text, ModelFile.FromJson(text, filePath));
             });
             // (the event side may have its own load under the same bar)

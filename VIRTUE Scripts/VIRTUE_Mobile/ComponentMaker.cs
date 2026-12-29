@@ -123,7 +123,9 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
 
         // Then the models the user added (by path; buildSimModel reads them
         // from there), marked if a built-in model has the same label.
-        foreach (string path in AddedFiles.List("Models", ".json", ".fbx"))
+        var kinds = new List<string> { ".json", ".fbx" };
+        kinds.AddRange(ImageFiles.Extensions);   // (a picture: a world of that one image)
+        foreach (string path in AddedFiles.List("Models", kinds.ToArray()))
         {
             string label = TreeFiles.Bare(path);
             fileNames.Add(path);
@@ -149,7 +151,7 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
     }
 
     // ---- File browser ----
-    // Adding a model (.json or .fbx) happens in the file browser (Add File);
+    // Adding a model (.json, .fbx or a picture) happens in the file browser (Add File);
     // added models are kept (AddedFiles) and listed after the built-in ones
     // until removed. The menu's Upload Model button goes, and the expand
     // slider takes its cell with an "Expand" caption beside it, like the
@@ -240,9 +242,9 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
     {
         errorText.text = "";
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension != ".json" && extension != ".fbx")
+        if (extension != ".json" && extension != ".fbx" && !ImageFiles.IsImagePath(path))
         {
-            errorText.text = "Not a .json or .fbx file";
+            errorText.text = "Not a .json, .fbx or picture file";
             return;
         }
         AddedFiles.Add("Models", path, BrowserSource, added =>

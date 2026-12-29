@@ -230,8 +230,12 @@ namespace VirtueCore.Models
             if (!cut || root == null) return;
             var list = new System.Collections.Generic.List<Renderer>();
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                // (a one-sided part stays one-sided while cut)
+                if (r.GetComponent<OneSided>() != null) continue;
                 foreach (Material m in r.sharedMaterials)
                     if (m != null && m.HasProperty(Cull) && IsPartShader(m.shader)) { list.Add(r); break; }
+            }
             parts = list.ToArray();
             open = new bool[parts.Length];
         }

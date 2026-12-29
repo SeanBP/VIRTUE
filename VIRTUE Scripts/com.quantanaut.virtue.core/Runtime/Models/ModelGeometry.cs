@@ -208,10 +208,40 @@ namespace VirtueCore.Models
             return vertices;
         }
 
-        // The solid mesh for 8 corners (front face 0-3, back face 4-7). Also
-        // used for event-file hexahedrons.
-        public static Mesh BuildHexahedronMesh(Vector3[] vertices)
+        // A triangle's one face (BuildHexahedronMesh).
+        public static readonly int[] TriangleFace = { 0, 2, 1 };
+
+        // An image's rectangle (its corners 0-3: bottom left, bottom right,
+        // top right, top left as it reads), the picture across it from
+        // corner 0 (u, v = 0) to corner 2 (1, 1), both windings.
+        public static Mesh BuildImageMesh(Vector3[] vertices)
         {
+            var mesh = new Mesh
+            {
+                vertices = new[] { vertices[0], vertices[1], vertices[2], vertices[3] },
+                uv = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) },
+                triangles = new[] { 0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0 }
+            };
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // The solid mesh for 8 corners (front face 0-3, back face 4-7). Also
+        // used for event-file hexahedrons. triangle: a scene file's triangle
+        // (corners A, B, C, C twice): its 3 corners and one face, seen only
+        // from the side where A, B, C run counterclockwise in the file's
+        // right-handed coordinates (the right-hand rule) as seen by the
+        // viewer. Unity draws the face whose corners run clockwise on screen,
+        // so the order is A, C, B (TriangleFace; checked in Lite).
+        public static Mesh BuildHexahedronMesh(Vector3[] vertices, bool triangle = false)
+        {
+            if (triangle)
+            {
+                var face = new Mesh { vertices = new[] { vertices[0], vertices[1], vertices[2] }, triangles = TriangleFace };
+                face.RecalculateBounds();
+                return face;
+            }
+
             // The six quads, each as corner indices in order around the face.
             int[,] faces = new int[6, 4]
             {
@@ -249,7 +279,10 @@ namespace VirtueCore.Models
         // block, so the same vertex list can be reused at several positions
         // and orientations. Faces don't have to be planar or parallel -- each
         // quad is split into two triangles along its 0-2 diagonal.
-        public static PieceResult MakeHexahedron(string name, float[][] localVertices, float[] position, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn)
+        // image: a scene file's image (the picture file's full path): its
+        // rectangle (corners 0-3) drawn with the picture (BuildImageMesh,
+        // ImageFiles), outlined by its 4 edges.
+        public static PieceResult MakeHexahedron(string name, float[][] localVertices, float[] position, float[] eulerAngle, float[] rgba, int renderQueue, float scale, float lineThickness, bool collidersOn, bool triangle = false, string image = null)
         {
             GameObject hexahedron = new GameObject("Detector Piece", typeof(MeshFilter), typeof(MeshRenderer));
             hexahedron.tag = "Detector";
@@ -258,18 +291,23 @@ namespace VirtueCore.Models
             // position: x is mirrored, everything is scaled by the model's
             // length unit/scale.
             Vector3[] vertices = HexahedronCorners(localVertices, scale);
-            hexahedron.GetComponent<MeshFilter>().mesh = BuildHexahedronMesh(vertices);
+            hexahedron.GetComponent<MeshFilter>().mesh = image != null ? BuildImageMesh(vertices) : BuildHexahedronMesh(vertices, triangle);
+            // (one-sided: stays so while cut, Cutaway)
+            if (triangle) hexahedron.AddComponent<OneSided>();
 
             MeshCollider meshCollider = hexahedron.AddComponent<MeshCollider>();
             meshCollider.enabled = collidersOn;
 
-            Material material = new Material(PartShader());
-            material.color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]);
+            MeshRenderer partRenderer = hexahedron.GetComponent<MeshRenderer>();
+            Material material = image != null
+                ? ImageFiles.Material(image, partRenderer, rgba, true, out _)
+                : new Material(PartShader()) { color = new Color(rgba[0], rgba[1], rgba[2], rgba[3]) };
             material.renderQueue = RenderOrder.DetectorQueue(renderQueue);
-            hexahedron.GetComponent<MeshRenderer>().sharedMaterial = material;
+            partRenderer.sharedMaterial = material;
 
-            // Outline: the 12 edges.
-            int[,] edges = new int[12, 2]
+            // Outline: the 12 edges (a triangle's 3, an image's 4).
+            int[,] edges = triangle ? new int[3, 2] { {0, 1}, {1, 2}, {2, 0} }
+                : image != null ? new int[4, 2] { {0, 1}, {1, 2}, {2, 3}, {3, 0} } : new int[12, 2]
             {
                 {0, 1}, {1, 2}, {2, 3}, {3, 0}, // Front face
                 {4, 5}, {5, 6}, {6, 7}, {7, 4}, // Back face
@@ -277,7 +315,7 @@ namespace VirtueCore.Models
             };
 
             List<GameObject> lineObjects = new List<GameObject>();
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < edges.GetLength(0); i++)
             {
                 GameObject line = new GameObject("Line");
                 LineRenderer lineRenderer = line.AddComponent<LineRenderer>();
@@ -1521,7 +1559,7 @@ namespace VirtueCore.Models
                         eulerAngle,
                         rgba,
                         sortedComponents.Count - index,
-                        scale, lineThickness, collidersOn);
+                        scale, lineThickness, collidersOn, data.triangle, string.IsNullOrEmpty(data.image) ? null : data.image);
 
                     AppendPiece(result, piece, data);
                     rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));

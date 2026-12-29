@@ -134,6 +134,14 @@ namespace VirtueCore.Models
         // JsonUtility can't read nested arrays, so this is filled in by
         // ModelFile.FromJson rather than by JsonUtility itself.
         [System.NonSerialized] public float[][] vertices;
+        // A scene file's "triangle" (SceneFormat): a hexahedron whose corners
+        // are A, B, C, C twice, drawn as that one face, from one side,
+        // outlined by its 3 edges.
+        public bool triangle;
+        // A scene file's "image" (SceneFormat): a hexahedron whose front and
+        // back faces are both its rectangle, drawn as that one face with this
+        // picture (its file's full path; ImageFiles), outlined by its 4 edges.
+        public string image;
     }
 
     // Turns a tour scene's part references into built pieces (indices into

@@ -325,6 +325,13 @@ namespace VirtueCore.Events
         // Its sizes may be formulas of t ("spheroid_size"): its scale is then
         // set again each frame.
         public float[] spheroid_size;
+        // A scene file's "triangle" (SceneFormat): corners A, B, C, C twice,
+        // drawn as that one face from one side, outlined by its 3 edges.
+        public bool triangle;
+        // A scene file's "image" (SceneFormat): its rectangle's corners twice,
+        // drawn as that one face with this picture (its file's full path;
+        // ImageFiles), outlined by its 4 edges.
+        public string image;
 
         public bool IsTube => profile_zr != null && profile_zr.Length > 0;
         public bool IsSpheroid => spheroid_size != null && spheroid_size.Length == 3;

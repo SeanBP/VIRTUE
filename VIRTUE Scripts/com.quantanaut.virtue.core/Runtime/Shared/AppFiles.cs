@@ -116,6 +116,26 @@ namespace VirtueCore.Shared
         public static bool TryRead(string path, int maxBytes, out string text)
         {
             text = null;
+            if (!TryReadBytes(path, maxBytes, out byte[] buffer, out int read)) return false;
+            int skip = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
+            text = Encoding.UTF8.GetString(buffer, skip, read - skip);
+            return true;
+        }
+
+        // The whole file's bytes (an image object's picture); false if it isn't one.
+        public static bool TryReadBytes(string path, out byte[] data)
+        {
+            data = null;
+            if (!TryReadBytes(path, int.MaxValue, out byte[] buffer, out int read)) return false;
+            if (read < buffer.Length) Array.Resize(ref buffer, read);
+            data = buffer;
+            return true;
+        }
+
+        private static bool TryReadBytes(string path, int maxBytes, out byte[] buffer, out int read)
+        {
+            buffer = null;
+            read = 0;
             string rel = Relative(path);
             if (rel == null) return false;
             lock (gate)
@@ -124,16 +144,13 @@ namespace VirtueCore.Shared
                 using (Stream s = e.Open())
                 {
                     long size = Math.Min(e.Length, maxBytes);
-                    var buffer = new byte[size];
-                    int read = 0;
+                    buffer = new byte[size];
                     while (read < size)
                     {
                         int n = s.Read(buffer, read, (int)(size - read));
                         if (n <= 0) break;
                         read += n;
                     }
-                    int skip = read >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF ? 3 : 0;
-                    text = Encoding.UTF8.GetString(buffer, skip, read - skip);
                 }
                 return true;
             }

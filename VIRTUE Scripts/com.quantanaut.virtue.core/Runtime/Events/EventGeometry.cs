@@ -66,6 +66,23 @@ namespace VirtueCore.Events
             SetEventMaterial(renderer, makeMaterial(rgba), kind, index, o.draw_order);
         }
 
+        // An image's look (ImageFiles): its own material with its picture,
+        // tinted by its color, placed as any event object's -- solid (drawn
+        // with the solid objects, writing depth) only if the picture has no
+        // see-through pixels and its color is opaque, else see-through; in a
+        // draw_order's band either way (EventMaterials).
+        private static void SetImageLook(Renderer renderer, Hexahedrons data, int index)
+        {
+            EventMaterials.PrepareDepth();
+            Material material = ImageFiles.Material(data.image, renderer, data.color_rgba, false, out ImageFiles.Picture picture);
+            bool opaque = !picture.seeThrough && EventMaterials.IsOpaque(material.color) && data.colorAt == null;
+            material.SetFloat("_ZWrite", opaque ? 1f : 0f);
+            material.renderQueue = opaque ? RenderOrder.EventOpaqueQueue : RenderOrder.EventQueue;
+            renderer.sharedMaterial = material;
+            renderer.sortingOrder = RenderOrder.EventSortingOrder(RenderOrder.EventKind.Block, index, opaque);
+            if (EventMaterials.InBand(data.draw_order)) EventMaterials.Band(material, renderer, data.draw_order, opaque);
+        }
+
         // A glowing hit: a round sprite facing the camera, size across, of
         // its glow g (Hidden/VIRTUE/EventGlow).
         private static GameObject GlowHit(Hits hit, float totScale, int index)
@@ -180,8 +197,17 @@ namespace VirtueCore.Events
             // (vertices that change: the mesh's 8 corners set again each frame)
             bool moves = FormulaValues.Has(hex, "corners") && hex.corners != null && hex.corners.Length == 24;
             Mesh mesh = moves ? go.GetComponent<MeshFilter>().mesh : null;
-            float[] at = moves ? new float[24] : null;
+            // (a triangle: only its 3 corners worked out, A, B, C -- the
+            // others repeat them)
+            int movingCorners = hex.triangle ? 3 : 8;
+            float[] cornerValues = hex.corners;
+            if (moves && hex.triangle) { cornerValues = new float[9]; Array.Copy(hex.corners, cornerValues, 9); }
+            float[] at = moves ? new float[3 * movingCorners] : null;
             Vector3[] corners = moves ? new Vector3[8] : null;
+            // (an image's mesh: its rectangle, the first 4 corners; a
+            // triangle's: its 3)
+            Vector3[] face = moves && !string.IsNullOrEmpty(hex.image) ? new Vector3[4]
+                : moves && hex.triangle ? new Vector3[3] : null;
             // (a tube whose profile or arc changes: its mesh made again when they do)
             bool bends = hex.IsTube && (FormulaValues.Has(hex, "profile_zr") || FormulaValues.Has(hex, "arc"));
             if (bends) mesh = go.GetComponent<MeshFilter>().mesh;
@@ -196,7 +222,9 @@ namespace VirtueCore.Events
             {
                 Vector3[] start = go.GetComponent<MeshFilter>().mesh.vertices;
                 Array.Copy(start, corners, Math.Min(8, start.Length));
-                EventOutline.Register(go, (out List<bool> loops) => EventOutline.Box(corners, out loops));
+                if (hex.triangle) EventOutline.Register(go, (out List<bool> loops) => EventOutline.Triangle(corners, out loops));
+                else if (!string.IsNullOrEmpty(hex.image)) EventOutline.Register(go, (out List<bool> loops) => EventOutline.Quad(corners, out loops));
+                else EventOutline.Register(go, (out List<bool> loops) => EventOutline.Box(corners, out loops));
             }
             ChangingShape.Add(go, t =>
             {
@@ -226,9 +254,10 @@ namespace VirtueCore.Events
                     return;
                 }
                 if (!moves) return;
-                FormulaValues.At(hex, "corners", hex.corners, t, at);
-                for (int k = 0; k < 8; k++) corners[k] = new Vector3(-totScale * at[3 * k], totScale * at[3 * k + 1], totScale * at[3 * k + 2]);
-                mesh.vertices = corners;
+                float[] now = FormulaValues.At(hex, "corners", cornerValues, t, at);
+                for (int k = 0; k < movingCorners; k++) corners[k] = new Vector3(-totScale * now[3 * k], totScale * now[3 * k + 1], totScale * now[3 * k + 2]);
+                if (face != null) { Array.Copy(corners, face, face.Length); mesh.vertices = face; }
+                else mesh.vertices = corners;
                 mesh.RecalculateBounds();
                 EventOutline.Refresh(go);
             }, hex.time_ns, hex.time_end);
@@ -704,8 +733,12 @@ namespace VirtueCore.Events
                 {
                     hexahedron = new GameObject("Event Hexahedron", typeof(MeshFilter), typeof(MeshRenderer));
                     Vector3[] corners = VirtueCore.Models.ModelGeometry.HexahedronCorners(data.vertices, totScale);
-                    hexahedron.GetComponent<MeshFilter>().mesh = VirtueCore.Models.ModelGeometry.BuildHexahedronMesh(corners);
-                    EventOutline.Register(hexahedron, (out List<bool> loops) => EventOutline.Box(corners, out loops));
+                    hexahedron.GetComponent<MeshFilter>().mesh = !string.IsNullOrEmpty(data.image)
+                        ? VirtueCore.Models.ModelGeometry.BuildImageMesh(corners)
+                        : VirtueCore.Models.ModelGeometry.BuildHexahedronMesh(corners, data.triangle);
+                    if (data.triangle) EventOutline.Register(hexahedron, (out List<bool> loops) => EventOutline.Triangle(corners, out loops));
+                    else if (!string.IsNullOrEmpty(data.image)) EventOutline.Register(hexahedron, (out List<bool> loops) => EventOutline.Quad(corners, out loops));
+                    else EventOutline.Register(hexahedron, (out List<bool> loops) => EventOutline.Box(corners, out loops));
                 }
 
                 hexahedron.transform.eulerAngles = new Vector3(data.euler_angles_deg[0], -data.euler_angles_deg[1], data.euler_angles_deg[2]);
@@ -718,6 +751,8 @@ namespace VirtueCore.Events
                     // (a glow that changes: GlowChange, as a glowing hit's)
                     GlowChange.Add(hexahedron, renderer, GlowChange.SpriteGlow,
                         FormulaValues.GlowAt(data, data.time_ns, data.time_end), data.time_ns, data.time_end);
+                else if (!string.IsNullOrEmpty(data.image))
+                    SetImageLook(renderer, data, firstOrder + j);
                 else
                     SetLook(renderer, data, data.color_rgba, makeMaterial, RenderOrder.EventKind.Block, firstOrder + j);
 

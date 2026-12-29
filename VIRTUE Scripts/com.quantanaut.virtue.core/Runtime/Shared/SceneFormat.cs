@@ -520,6 +520,13 @@ namespace VirtueCore.Shared
             public List<object> step;
             public object rotation;
             public int top;
+            // A "triangle": made a hexahedron (corners A, B, C, C twice:
+            // Make) drawn as its one face, from one side.
+            public bool triangle;
+            // An "image": made a hexahedron (its rectangle's corners twice:
+            // MakeImage) drawn as that one face with its picture, the
+            // picture file's full path.
+            public string image;
         }
 
         private sealed class Resolver
@@ -810,6 +817,26 @@ namespace VirtueCore.Shared
                         (keyedFields ??= new List<string>()).Add(kv.Key);
                 if (keyedFields != null)
                     foreach (string k in keyedFields) leaf.fields[k] = KeysIn(leaf.fields[k], leaf, where);
+                // A triangle ("vertices": its 3 corners A, B, C): a hexahedron
+                // whose front and back faces are both A, B, C, C, marked to be
+                // drawn as that one face (one side) with its 3 edges
+                // (ModelGeometry.BuildHexahedronMesh, EventOutline.Triangle),
+                // so it is placed, turned, animated and keyed as one is.
+                if (string.Equals(leaf.type?.Trim(), "triangle", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (leaf.fields.ContainsKey("glow"))
+                        throw new FormatException(where + ": " + FileFormat.GlowOnlyMessage);
+                    if (!(leaf.fields.TryGetValue("vertices", out object tvv) && tvv is List<object> tri && tri.Count == 3))
+                        throw new FormatException(where + ": a triangle needs 3 \"vertices\"");
+                    foreach (object corner in tri)
+                        if (!(corner is List<object> cp) || cp.Count != 3) throw new FormatException(where + ": each vertex must be [x, y, z]");
+                    leaf.fields["vertices"] = new List<object> { tri[0], tri[1], tri[2], tri[2], tri[0], tri[1], tri[2], tri[2] };
+                    leaf.type = "hexahedron";
+                    leaf.triangle = true;
+                }
+                if (string.Equals(leaf.type?.Trim(), "image", StringComparison.OrdinalIgnoreCase)) MakeImage(leaf, where);
+                else if (leaf.fields.ContainsKey("file"))
+                    throw new FormatException(where + ": \"file\" is a field of images only");
                 // "glow": true, false, a number from 0 to 1 or a formula (of t:
                 // an animated object; its value kept within 0 to 1),
                 // spheroids and curves only (FileFormat.ReadGlow reads it)
@@ -823,6 +850,70 @@ namespace VirtueCore.Shared
                         throw new FormatException(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)");
                 }
                 return leaf;
+            }
+
+            // An image ("file": its picture; "size": its width, the height
+            // from the picture's proportions, or [width, height]): a
+            // hexahedron whose front and back faces are both its rectangle
+            // A, B, C, D (in the x-y plane, centered, its top toward +y; seen
+            // from -z, A is its bottom left), marked to be drawn as that one
+            // face with the picture (ModelGeometry.BuildImageMesh), so it is
+            // placed, turned, animated and keyed as one is. The picture is
+            // decoded here (ImageFiles.Load), on the loading thread.
+            private static readonly string[] NotImageFields = { "vertices", "profile", "arc", "sides", "segment", "thickness" };
+
+            private void MakeImage(Leaf leaf, string where)
+            {
+                if (leaf.fields.ContainsKey("glow"))
+                    throw new FormatException(where + ": " + FileFormat.GlowOnlyMessage);
+                foreach (string k in NotImageFields)
+                    if (leaf.fields.ContainsKey(k))
+                        throw new FormatException(where + ": \"" + k + "\" isn't a field of images" + (k == "vertices" ? " (their corners come from \"size\")" : ""));
+                if (!(leaf.fields.TryGetValue("file", out object fv) && fv is string file) || file.Trim().Length == 0)
+                    throw new FormatException(where + ": an image needs a \"file\" (its picture)");
+                ImageFiles.Picture picture;
+                string full;
+                try
+                {
+                    full = SceneFiles.ResolveImage(cx.file, file);
+                    picture = ImageFiles.Load(full);
+                }
+                catch (FormatException e) { throw new FormatException(where + ": " + e.Message, e); }
+                object w, h;
+                object size = leaf.fields.TryGetValue("size", out object sv) ? cx.Array(sv, 0, "size", where) : 1.0;
+                string tall = (picture.height / (double)picture.width).ToString("R", CultureInfo.InvariantCulture);
+                const string SizeMessage = ": an image's \"size\" must be its width (a number or a formula) or [width, height]";
+                if (size is List<object> two)
+                {
+                    if (two.Count != 2) throw new FormatException(where + SizeMessage);
+                    w = two[0];
+                    h = two[1];
+                }
+                else
+                {
+                    w = size;
+                    h = size is double d ? d * picture.height / picture.width
+                      : size is string s ? (object)("(" + s + ")*" + tall) : null;
+                }
+                foreach (object x in new[] { w, h })
+                {
+                    if (x is double xd) { if (!(xd > 0) || double.IsInfinity(xd)) throw new FormatException(where + ": an image's size must be above 0"); }
+                    else if (x is Dictionary<string, object>)
+                        throw new FormatException(where + ": an image's size can't be keyframes (a formula of t can change it)");
+                    else if (!(x is string)) throw new FormatException(where + SizeMessage);
+                }
+                object Half(object v, bool minus) =>
+                    v is double d ? (object)((minus ? -0.5 : 0.5) * d) : (minus ? "-(" + (string)v + ")/2" : "(" + (string)v + ")/2");
+                List<object> Corner(bool left, bool bottom) =>
+                    new List<object> { Half(w, !left), Half(h, bottom), 0.0 };   // (file x: left is +x seen from -z)
+                List<object> a = Corner(true, true), b = Corner(false, true), c = Corner(false, false), dd = Corner(true, false);
+                leaf.fields["vertices"] = new List<object> { a, b, c, dd, a, b, c, dd };
+                leaf.fields.Remove("size");
+                leaf.fields.Remove("file");
+                // (no color: the picture as it is -- white, opaque)
+                if (!leaf.fields.ContainsKey("color")) leaf.fields["color"] = new List<object> { 1.0, 1.0, 1.0, 1.0 };
+                leaf.type = "hexahedron";
+                leaf.image = full;
             }
 
             private Leaf MakeCore(int top, string where)
@@ -1169,6 +1260,7 @@ namespace VirtueCore.Shared
             public Functions fn;  // the library's, or an event's on top of them
             public double c;     // the speed of light in file units
             public double rad;
+            public string file;  // the scene file's full path (an image's picture is found from it)
 
             // A curve's formula at a value of s (sv, written "(0.25)"): one
             // text for every curve that has that formula -- the members of a
@@ -1937,7 +2029,7 @@ namespace VirtueCore.Shared
         private static readonly HashSet<string> ObjectFields = new HashSet<string>
         {
             "type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
-            "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info",
+            "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file",
             "name_position", GroupTag   // (the file's "name_tag", as NameTags reads it)
         };
 
@@ -2008,7 +2100,7 @@ namespace VirtueCore.Shared
             CheckFields(root);
             FixFileNumbers(root, header);
             if (chainOfFiles.Count == 0) topScale = HeaderScale(header);
-            Dictionary<string, object> old = ToOldModelOwn(root, header, out bool moving);
+            Dictionary<string, object> old = ToOldModelOwn(root, header, path, out bool moving);
             var oldHeader = (Dictionary<string, object>)old["header"];
             // Moving objects (its own or its includes') are the event menu's:
             // header.scene_moving asks the loader to read the scene's event
@@ -3420,12 +3512,12 @@ namespace VirtueCore.Shared
         }
 
         // moving: whether any top-level object depends on time (left out here).
-        private static Dictionary<string, object> ToOldModelOwn(Dictionary<string, object> root, Dictionary<string, object> header, out bool moving)
+        private static Dictionary<string, object> ToOldModelOwn(Dictionary<string, object> root, Dictionary<string, object> header, string path, out bool moving)
         {
             bool anyMoving = false;
             var lib = new Library(root);
             double rad = AngleRad(header);
-            var cx = new Context { lib = lib, fn = lib.functions, c = 0.0, rad = rad };
+            var cx = new Context { lib = lib, fn = lib.functions, c = 0.0, rad = rad, file = path };
             var resolver = new Resolver(cx);
 
             var oldHeader = new Dictionary<string, object>();
@@ -3705,6 +3797,8 @@ namespace VirtueCore.Shared
                 case "hexahedron":
                     c["type"] = "hexahedron";
                     c["vertices"] = Vertices(leaf, cx, where);
+                    if (leaf.triangle) c["triangle"] = true;
+                    if (leaf.image != null) c["image"] = leaf.image;
                     break;
                 case "tube":
                     Toroid(leaf, c, cx, where);
@@ -4079,7 +4173,7 @@ namespace VirtueCore.Shared
             var included = IncludedEventKinds(header, path, read, chainOfFiles, topScale, refs);
             var lib = new Library(root);
             double rad = AngleRad(header);
-            var cx = new Context { lib = lib, fn = lib.functions, rad = rad, c = SpeedOfLight(header) };
+            var cx = new Context { lib = lib, fn = lib.functions, rad = rad, c = SpeedOfLight(header), file = path };
             var resolver = new Resolver(cx);
             paths = null; changing = null; timedText = null;
 
@@ -4188,7 +4282,7 @@ namespace VirtueCore.Shared
                     {
                         // (moving top-level and included objects keep the file's units
                         // and scale in this event too: EventFile.SpreadHeaderObjects)
-                        ecx = new Context { lib = lib, fn = cx.fn, rad = AngleRad(evHeader), c = SpeedOfLight(evHeader) };
+                        ecx = new Context { lib = lib, fn = cx.fn, rad = AngleRad(evHeader), c = SpeedOfLight(evHeader), file = cx.file };
                         eres = new Resolver(ecx);
                         paths = null; changing = null; timedText = null;
                         oe["units"] = evHeader["units"];
@@ -4782,6 +4876,9 @@ namespace VirtueCore.Shared
                 }
                 case "hexahedron":
                     if (leaf.position != null) o["position"] = Inline(leaf.position, cx, ref usesTime);
+                    // (a triangle: a hexahedron drawn as its one face, Make)
+                    if (leaf.triangle) o["triangle"] = true;
+                    if (leaf.image != null) o["image"] = leaf.image;
                     if (!VerticesChange(leaf, cx))
                     {
                         kind = "hexahedrons";
@@ -4791,7 +4888,8 @@ namespace VirtueCore.Shared
                     }
                     // (a box whose size changes: a block, or a cluster's bar)
                     var vs = (List<object>)leaf.fields["vertices"];
-                    string[] box = BoxSizes(vs, false), bar = box == null ? BoxSizes(vs, true) : null;
+                    bool face = leaf.triangle || leaf.image != null;
+                    string[] box = face ? null : BoxSizes(vs, false), bar = box == null && !face ? BoxSizes(vs, true) : null;
                     if (box != null)
                     {
                         kind = "blocks";

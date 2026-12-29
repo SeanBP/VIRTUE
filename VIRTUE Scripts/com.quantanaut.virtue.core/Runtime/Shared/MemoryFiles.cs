@@ -47,6 +47,16 @@ namespace VirtueCore.Shared
             return File.ReadAllText(path);
         }
 
+        // A file's bytes, looked for as ReadAllText looks (the app's files,
+        // disk, memory); FileNotFoundException if none has it.
+        public static byte[] ReadAllBytes(string path)
+        {
+            if (AppFiles.TryReadBytes(path, out byte[] inApp)) return inApp;
+            if (File.Exists(path) || files.Count == 0) return File.ReadAllBytes(path);
+            if (TryGet(path, out byte[] data)) return data;
+            return File.ReadAllBytes(path);
+        }
+
         public static bool TryGet(string path, out byte[] data)
         {
             data = null;

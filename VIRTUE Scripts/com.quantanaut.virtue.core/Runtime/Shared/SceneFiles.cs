@@ -77,17 +77,34 @@ namespace VirtueCore.Shared
         public static string Resolve(string from, string file)
         {
             if (string.IsNullOrWhiteSpace(file)) throw new FormatException("an include has no \"file\"");
+            if (!IsScenePath(file.Trim()))
+                throw new FormatException("include \"" + file + "\": only world files (" + SceneExtension + ") can be included");
+            return Resolve(from, file, "include");
+        }
+
+        // The full path an image object's "file" names (the same rules as an
+        // include's, for ImageFiles' kinds), or FormatException saying why not.
+        public static string ResolveImage(string from, string file)
+        {
+            if (string.IsNullOrWhiteSpace(file)) throw new FormatException("an image needs a \"file\"");
+            if (!ImageFiles.IsImagePath(file.Trim()))
+                throw new FormatException("image \"" + file + "\": not a picture VIRTUE reads (" + ImageFiles.ExtensionList + ")");
+            if (string.IsNullOrEmpty(from))
+                throw new FormatException("image \"" + file + "\": the world isn't a file, so its pictures can't be found");
+            return Resolve(from, file, "image");
+        }
+
+        private static string Resolve(string from, string file, string what)
+        {
             string f = file.Trim();
             if (f.IndexOf('\0') >= 0 || f.IndexOf('\\') >= 0)
-                throw new FormatException("include \"" + file + "\": paths use \"/\" only");
+                throw new FormatException(what + " \"" + file + "\": paths use \"/\" only");
             if (f.StartsWith("//") || (f.Length >= 2 && f[1] == ':' && char.IsLetter(f[0])))
-                throw new FormatException("include \"" + file + "\": not a path inside VIRTUE's folders");
-            if (!IsScenePath(f))
-                throw new FormatException("include \"" + file + "\": only world files (" + SceneExtension + ") can be included");
+                throw new FormatException(what + " \"" + file + "\": not a path inside VIRTUE's folders");
 
             bool fromUser = Under(UserRoot, from, out string fromRel);
             if (!fromUser && !Under(AppRoot, from, out fromRel))
-                throw new FormatException("include \"" + file + "\": the including file isn't in the app's or the data folder");
+                throw new FormatException(what + " \"" + file + "\": the file it's in isn't in the app's or the data folder");
 
             // The place and the path in it, as folder names.
             bool user = fromUser, named = false;
@@ -105,11 +122,11 @@ namespace VirtueCore.Shared
                 if (seg.Length == 0 || seg == ".") continue;
                 if (seg == "..")
                 {
-                    if (parts.Count == 0) throw new FormatException("include \"" + file + "\": goes above the root of its folder");
+                    if (parts.Count == 0) throw new FormatException(what + " \"" + file + "\": goes above the root of its folder");
                     parts.RemoveAt(parts.Count - 1);
                     continue;
                 }
-                if (seg.StartsWith(".")) throw new FormatException("include \"" + file + "\": hidden files and folders can't be included");
+                if (seg.StartsWith(".")) throw new FormatException(what + " \"" + file + "\": hidden files and folders can't be used");
                 parts.Add(seg);
             }
             string relative = string.Join("/", parts);
@@ -120,11 +137,11 @@ namespace VirtueCore.Shared
                 string full = Place(UserRoot, relative);
                 if (Exists(full)) return full;
                 tried = full;
-                if (named) throw new FormatException("include \"" + file + "\": no such file (" + full + ")");
+                if (named) throw new FormatException(what + " \"" + file + "\": no such file (" + full + ")");
             }
             string app = Place(AppRoot, relative);
             if (Exists(app)) return app;
-            throw new FormatException("include \"" + file + "\": no such file (" + (tried != null ? tried + ", " : "") + app + ")");
+            throw new FormatException(what + " \"" + file + "\": no such file (" + (tried != null ? tried + ", " : "") + app + ")");
         }
 
         // Whether path is inside root, and its path there ("a/b.vworld.json").
@@ -170,6 +187,7 @@ namespace VirtueCore.Shared
         // read without parsing the file. False if it can't be read.
         public static bool HasEvents(string path)
         {
+            if (ImageFiles.IsImagePath(path)) return false;   // (a picture: a world of one static image)
             try
             {
                 string text = MemoryFiles.ReadAllText(path);
