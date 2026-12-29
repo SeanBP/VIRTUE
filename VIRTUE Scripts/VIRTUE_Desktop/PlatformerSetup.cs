@@ -134,6 +134,8 @@ public static class PlatformerSetup
 
         return playing =>
         {
+            // (animated objects solid while a level is played: moving platforms)
+            VirtueCore.Events.EventColliders.Set(playing);
             bool putBack = false;
             if (playing)
             {

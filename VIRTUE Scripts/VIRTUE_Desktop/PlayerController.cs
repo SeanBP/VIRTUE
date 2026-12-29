@@ -370,6 +370,40 @@ public class PlayerController : MonoBehaviour
     // window, switching apps) otherwise makes one huge fall or jump.
     private const float MaxGravityStep = 1f / 30f;
 
+    // Moving platforms: what the player stands on while walking with gravity
+    // (an animated object, solid while a platformer level is played,
+    // VirtueCore.Events.EventColliders) carries the player as it moves and
+    // turns. The player's place on it is kept in its own frame (ridden,
+    // riddenLocal) and followed each frame before walking; a still part
+    // changes nothing. groundHit: what the last Move stood on.
+    private Transform ridden, groundHit;
+    private Vector3 riddenLocal;
+    private Quaternion riddenRotation;
+
+    private void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (hit.normal.y > 0.5f && hit.collider != null) groundHit = hit.collider.transform;
+    }
+
+    private void RidePlatform()
+    {
+        if (ridden == null || !ridden.gameObject.activeInHierarchy || !controller.isGrounded) { ridden = null; return; }
+        Vector3 delta = ridden.TransformPoint(riddenLocal) - player.transform.position;
+        float yaw = (ridden.rotation * Quaternion.Inverse(riddenRotation)).eulerAngles.y;
+        if (delta.sqrMagnitude > 0f) controller.Move(delta);
+        if (yaw != 0f) player.transform.Rotate(0f, yaw, 0f, Space.World);
+    }
+
+    private void KeepPlatform()
+    {
+        ridden = applyGravity && controller.isGrounded ? groundHit : null;
+        if (ridden != null)
+        {
+            riddenLocal = ridden.InverseTransformPoint(player.transform.position);
+            riddenRotation = ridden.rotation;
+        }
+    }
+
     void Update()
     {
         // A file browser is open: keys are for its search box, not movement.
@@ -384,6 +418,8 @@ public class PlayerController : MonoBehaviour
             // Gravity and jumping logic
             if (applyGravity)
             {
+                RidePlatform();
+
                 // Base movement logic
                 moveDirection = (transform.forward * Input.GetAxis("Vertical")) +
                                 (transform.right * Input.GetAxis("Horizontal"));
@@ -467,7 +503,9 @@ public class PlayerController : MonoBehaviour
 
             // Combine movement and vertical velocity
 
+            groundHit = null;
             controller.Move((moveDirection + verticalVelocity) * dt);
+            KeepPlatform();
         }
         else if (viewNum == 4)
         {

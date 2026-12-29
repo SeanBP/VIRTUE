@@ -65,6 +65,7 @@ namespace VirtueCore.Events
         {
             SetEventMaterial(renderer, makeMaterial(rgba), kind, index, o.draw_order);
             if (o.accept_light) EventMaterials.AcceptLight(renderer);
+            EventColliders.Register(renderer);   // (a moving platform in the platformer)
         }
 
         // An image's look (ImageFiles): its own material with its picture,
@@ -466,6 +467,7 @@ namespace VirtueCore.Events
                 Material material = makeMaterial(JsonHitObject.color_rgba);
                 SetEventMaterial(hitObject.GetComponent<MeshRenderer>(), material, RenderOrder.EventKind.Hit, j, JsonHitObject.draw_order);
                 if (JsonHitObject.accept_light) EventMaterials.AcceptLight(hitObject.GetComponent<MeshRenderer>());
+                EventColliders.Register(hitObject.GetComponent<MeshRenderer>());
                 VanishAt.Add(hitObject, JsonHitObject.time_end);
                 ChangingColor.Add(hitObject, ColorFormula.For(JsonHitObject, JsonHitObject.color_rgba), JsonHitObject.time_ns, JsonHitObject.time_end);
                 HitShape(hitObject, JsonHitObject, totScale, false);
