@@ -74,6 +74,8 @@ public class PauseMenu : MonoBehaviour
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
         currentActiveMenu = null;
+        SetUpPortrait();
+        LayOutForOrientation();
 
         SetMenu(navigationMenu, initialMenuPositions[navigationMenu] + new Vector3(0, containerOffset, 0));
         GameIsPaused = false;
@@ -206,22 +208,363 @@ public class PauseMenu : MonoBehaviour
 
         if (currentActiveMenu == menu)
         {
-            StartCoroutine(SlideMenu(currentActiveMenu, initialMenuPositions[menu] + new Vector3(offset, 0, 0)));
-            currentActiveMenu = null;
+            CloseSubmenu();
             return;
         }
 
         if (currentActiveMenu != null)
         {
             // Slide current active menu to unselected position relative to its initial position       
-            StartCoroutine(SlideMenu(currentActiveMenu, initialMenuPositions[currentActiveMenu] + new Vector3(offset, 0, 0)));
+            StartCoroutine(SlideMenu(currentActiveMenu, HiddenPosition(currentActiveMenu)));
   
         }
 
         currentActiveMenu = menu;
-        StartCoroutine(SlideMenu(currentActiveMenu, initialMenuPositions[menu]));
+        Vector3 target = ShownPosition(menu);
+        StartCoroutine(SlideMenu(currentActiveMenu, target));
+        // (portrait: the submenu takes the navigation menu's place; Back returns)
+        if (Portrait)
+        {
+            ContainerInFront(true);
+            StartCoroutine(FollowSlide(menu, target, true));
+        }
 
 
+    }
+
+    // ---- Portrait ----
+    // A portrait screen is too narrow for the navigation menu and a submenu
+    // side by side: a submenu slides in over the navigation menu's buttons
+    // (any part of them it doesn't cover fades out) and the logo slides along
+    // to sit above the submenu, with a Back button to its right (and
+    // Android's back button) to return. Landscape is as before. Turning the
+    // phone with a submenu open lays it out again.
+    private static bool Portrait => Screen.height > Screen.width;
+    private bool? laidOutPortrait;
+    private readonly List<GameObject> hiddenNavButtons = new List<GameObject>();
+    private readonly List<GameObject> backButtons = new List<GameObject>();
+    private RectTransform logo;
+    private Vector2 logoHome;
+
+    private Vector3 HiddenPosition(GameObject menu) => initialMenuPositions[menu] + new Vector3(offset, 0, 0);
+
+    private Vector3 ShownPosition(GameObject menu) =>
+        initialMenuPositions[menu] + (Portrait ? new Vector3(PortraitShift(menu), 0, 0) : Vector3.zero);
+
+    private void SetUpPortrait()
+    {
+        logo = navigationMenu.transform.Find("Logo") as RectTransform;
+        if (logo != null) logoHome = logo.anchoredPosition;
+        menuContainer = navigationMenu.transform.Find("MenuContainer");
+        if (menuContainer != null) containerIndex = menuContainer.GetSiblingIndex();
+        MakeBackButtons();
+    }
+
+    // In portrait an open submenu is drawn over the navigation buttons: its
+    // container in front of them. Only then, since the container's image
+    // takes the taps on everything behind it.
+    private Transform menuContainer;
+    private int containerIndex;
+
+    private void ContainerInFront(bool front)
+    {
+        if (menuContainer == null) return;
+        if (front) menuContainer.SetAsLastSibling();
+        else menuContainer.SetSiblingIndex(containerIndex);
+        // (its own image doesn't take taps meanwhile, as the submenus do)
+        var image = menuContainer.GetComponent<Graphic>();
+        if (image != null)
+        {
+            if (containerTakesTaps == null) containerTakesTaps = image.raycastTarget;
+            image.raycastTarget = !front && containerTakesTaps.Value;
+        }
+    }
+
+    private bool? containerTakesTaps;
+
+#if VIRTUE_DEV
+    // Development builds: what a tap at the center of each shown button of
+    // the navigation menu (and of an open submenu's Back) would hit, logged
+    // (DevClicks presses buttons directly, past anything covering them).
+    public void DevTapCheck()
+    {
+        var targets = new List<GameObject>();
+        foreach (GameObject part in NavParts())
+            if (part.activeInHierarchy && part.GetComponent<Button>() != null) targets.Add(part);
+        if (currentActiveMenu != null && currentActiveMenu.transform.Find("Back") is Transform back && back.gameObject.activeInHierarchy)
+            targets.Add(back.gameObject);
+        if (menuContainer != null)
+            UnityEngine.Debug.Log("DevTapCheck: container at " + menuContainer.GetSiblingIndex() + " of " + navigationMenu.transform.childCount
+                + " (home " + containerIndex + "), open " + (currentActiveMenu != null ? currentActiveMenu.name : "none"));
+        var corners = new Vector3[4];
+        var hits = new List<RaycastResult>();
+        foreach (GameObject target in targets)
+        {
+            ((RectTransform)target.transform).GetWorldCorners(corners);
+            var data = new PointerEventData(EventSystem.current) { position = (corners[0] + corners[2]) * 0.5f };
+            hits.Clear();
+            EventSystem.current.RaycastAll(data, hits);
+            GameObject top = hits.Count > 0 ? hits[0].gameObject : null;
+            bool ok = top != null && top.transform.IsChildOf(target.transform);
+            UnityEngine.Debug.Log("DevTapCheck: " + target.name + (ok ? " ok" : " BLOCKED by " + (top != null ? top.name : "nothing")));
+        }
+    }
+#endif
+
+    // How far right a submenu moves (in its parent's units) for its right
+    // edge to meet the navigation buttons' right edge.
+    private float PortraitShift(GameObject menu)
+    {
+        var menuRect = menu.GetComponent<RectTransform>();
+        var parent = menuRect.parent as RectTransform;
+        RectTransform navButton = FirstNavButton();
+        if (parent == null || navButton == null) return 0f;
+        // (its buttons may reach past its own box: the rightmost of them all)
+        var corners = new Vector3[4];
+        float menuRight = float.MinValue;
+        Transform back = menu.transform.Find("Back");
+        foreach (RectTransform part in menu.GetComponentsInChildren<RectTransform>())
+        {
+            if (back != null && part.IsChildOf(back)) continue;
+            if (part != menuRect && part.GetComponent<Selectable>() == null) continue;
+            part.GetWorldCorners(corners);
+            menuRight = Mathf.Max(menuRight, parent.InverseTransformPoint(corners[2]).x);
+        }
+        menuRight -= menuRect.anchoredPosition.x - initialMenuPositions[menu].x;
+        navButton.GetWorldCorners(corners);
+        float navRight = parent.InverseTransformPoint(corners[2]).x;
+        return navRight - menuRight;
+    }
+
+    // Where the logo goes (its anchored position) for its bottom left corner
+    // to sit just above the top left corner of a submenu at the given
+    // position. The logo must be at home.
+    private Vector2 LogoAbove(GameObject menu, Vector3 menuPosition)
+    {
+        var menuRect = menu.GetComponent<RectTransform>();
+        var nav = navigationMenu.transform;
+        var corners = new Vector3[4];
+        menuRect.GetWorldCorners(corners);
+        Vector3 topLeft = corners[1] + menuRect.parent.TransformVector(menuPosition - (Vector3)menuRect.anchoredPosition);
+        // (the logo's left edge at the submenu's, its middle on the Back row's)
+        Vector3 wanted = nav.InverseTransformPoint(new Vector3(topLeft.x, RowMiddle(menu), topLeft.z));
+        logo.GetWorldCorners(corners);
+        Vector3 have = nav.InverseTransformPoint(new Vector3(corners[0].x, (corners[0].y + corners[1].y) * 0.5f, corners[0].z));
+        return logoHome + (Vector2)(wanted - have);
+    }
+
+    // The height (world) of the middle of the row above a submenu that holds
+    // the logo and Back: a Back button's height and a small gap above its top.
+    // (Submenus slide only sideways, so this holds throughout.)
+    private float RowMiddle(GameObject menu)
+    {
+        var menuRect = (RectTransform)menu.transform;
+        var corners = new Vector3[4];
+        menuRect.GetWorldCorners(corners);
+        float top = corners[1].y, row = 0f;
+        Transform back = menu.transform.Find("Back");
+        if (back != null)
+        {
+            var b = new Vector3[4];
+            ((RectTransform)back).GetWorldCorners(b);
+            row = b[1].y - b[0].y;
+        }
+        return top + row * 0.15f + row * 0.5f;
+    }
+
+    // A submenu's Back button on the row above it (with the logo).
+    private void PlaceBack(GameObject menu)
+    {
+        Transform back = menu.transform.Find("Back");
+        if (back == null) return;
+        back.position = new Vector3(back.position.x, RowMiddle(menu), back.position.z);
+    }
+
+    // While a submenu slides (opening or closing, in portrait): the logo
+    // moves along and the navigation buttons fade, in step with it.
+    private IEnumerator FollowSlide(GameObject menu, Vector3 target, bool opening)
+    {
+        var menuRect = menu.GetComponent<RectTransform>();
+        float total = Vector2.Distance(menuRect.anchoredPosition, target);
+        Vector2 logoFrom = logo != null ? logo.anchoredPosition : Vector2.zero;
+        Vector2 logoTo = logoHome;
+        if (logo != null && opening)
+        {
+            logo.anchoredPosition = logoHome;
+            logoTo = LogoAbove(menu, target);
+            PlaceBack(menu);
+            logo.anchoredPosition = logoFrom;
+        }
+        List<CanvasGroup> fades = opening ? HideNavButtons() : RestoreNavButtons();
+        while (true)
+        {
+            float t = total < 1f ? 1f : Mathf.Clamp01(1f - Vector2.Distance(menuRect.anchoredPosition, target) / total);
+            if (logo != null) logo.anchoredPosition = Vector2.Lerp(logoFrom, logoTo, t);
+            foreach (CanvasGroup fade in fades) if (fade != null) fade.alpha = opening ? 1f - t : t;
+            // (closing: done once the submenu is well off the screen; its
+            // slide's last stretch, off screen, takes seconds)
+            if (t >= 1f || (!opening && t >= 0.9f)) break;
+            yield return null;
+        }
+        if (logo != null) logo.anchoredPosition = logoTo;
+        if (opening)
+            foreach (GameObject part in hiddenNavButtons) if (part != null) part.SetActive(false);
+        else
+            ContainerInFront(false);
+        foreach (CanvasGroup fade in fades) if (fade != null) fade.alpha = 1f;
+    }
+
+    // The navigation menu's own buttons and panel (not its logo or the submenus' container).
+    private IEnumerable<GameObject> NavParts()
+    {
+        foreach (Transform child in navigationMenu.transform)
+            if (child.name != "Logo" && child.name != "MenuContainer")
+                yield return child.gameObject;
+    }
+
+    private RectTransform FirstNavButton()
+    {
+        foreach (GameObject part in NavParts())
+            if (part.GetComponent<Button>() != null && (part.activeSelf || hiddenNavButtons.Contains(part)))
+                return part.GetComponent<RectTransform>();
+        return null;
+    }
+
+    private static CanvasGroup Fader(GameObject part)
+    {
+        var fade = part.GetComponent<CanvasGroup>();
+        return fade != null ? fade : part.AddComponent<CanvasGroup>();
+    }
+
+    // The navigation buttons to hide once a submenu covers them (still
+    // shown, to fade out).
+    private List<CanvasGroup> HideNavButtons()
+    {
+        var fades = new List<CanvasGroup>();
+        foreach (GameObject part in NavParts())
+            if (part.activeSelf)
+            {
+                hiddenNavButtons.Add(part);
+                fades.Add(Fader(part));
+            }
+        return fades;
+    }
+
+    // The hidden navigation buttons back (faded out, to fade in).
+    private List<CanvasGroup> RestoreNavButtons()
+    {
+        var fades = new List<CanvasGroup>();
+        foreach (GameObject part in hiddenNavButtons)
+            if (part != null)
+            {
+                part.SetActive(true);
+                var fade = Fader(part);
+                fade.alpha = 0f;
+                fades.Add(fade);
+            }
+        hiddenNavButtons.Clear();
+        return fades;
+    }
+
+    // A "Back" button above each submenu's top right corner, the size of a
+    // navigation button, shown in portrait (the logo sits to its left).
+    private void MakeBackButtons()
+    {
+        RectTransform template = FirstNavButton();
+        if (template == null) return;
+        foreach (GameObject menu in menuPositions.Keys)
+        {
+            if (menu.transform.Find("Back") != null) continue;
+            GameObject back = Instantiate(template.gameObject, menu.transform, false);
+            back.name = "Back";
+            var button = back.GetComponent<Button>();
+            button.onClick = new Button.ButtonClickedEvent();   // (none of the template's actions)
+            button.onClick.AddListener(Back);
+            var text = back.GetComponentInChildren<UnityEngine.UI.Text>(true);
+            if (text != null)
+            {
+                text.text = "Back \u25B6";   // (the submenu leaves to the right)
+                // (centered across the whole button: the navigation buttons'
+                // captions, copied, sit at their left)
+                text.alignment = TextAnchor.MiddleCenter;
+            }
+            var rt = back.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.localScale = template.localScale;
+            // (as wide as its caption, with the margin a row's height gives)
+            float width = template.sizeDelta.x;
+            if (text != null)
+            {
+                float toButton = text.rectTransform.lossyScale.x / Mathf.Max(1e-6f, rt.lossyScale.x);
+                // (a whole row's height of margin: the phone's text ran wider than Windows')
+                width = Mathf.Min(width, text.preferredWidth * toButton + template.sizeDelta.y);
+            }
+            rt.sizeDelta = new Vector2(width, template.sizeDelta.y);
+            if (text != null)
+            {
+                // (the caption's box: the whole button, at the caption's scale)
+                var tr = text.rectTransform;
+                Vector3 s = tr.lossyScale, b = rt.lossyScale;
+                tr.anchorMin = tr.anchorMax = tr.pivot = new Vector2(0.5f, 0.5f);
+                tr.position = rt.TransformPoint(rt.rect.center);
+                tr.sizeDelta = new Vector2(width * b.x / Mathf.Max(1e-6f, s.x), template.sizeDelta.y * b.y / Mathf.Max(1e-6f, s.y));
+            }
+            rt.anchoredPosition = new Vector2(0f, template.sizeDelta.y * 0.5f);   // (PlaceBack sets its height)
+            back.SetActive(Portrait);
+            backButtons.Add(back);
+        }
+    }
+
+    // Back to the navigation menu (portrait).
+    public void Back()
+    {
+        if (isTransitioning || currentActiveMenu == null) return;
+        DropdownUtil.CloseOpenDropdowns();
+        CloseSubmenu();
+    }
+
+    private void CloseSubmenu()
+    {
+        if (currentActiveMenu == null) return;
+        GameObject menu = currentActiveMenu;
+        Vector3 target = HiddenPosition(menu);
+        currentActiveMenu = null;
+        StartCoroutine(SlideMenu(menu, target));
+        if (hiddenNavButtons.Count > 0 || (logo != null && logo.anchoredPosition != logoHome))
+            StartCoroutine(FollowSlide(menu, target, false));
+    }
+
+    private void LayOutForOrientation()
+    {
+        bool portrait = Portrait;
+        if (laidOutPortrait == portrait) return;
+        if (isTransitioning) return;   // (once the slide ends)
+        laidOutPortrait = portrait;
+        foreach (GameObject back in backButtons) if (back != null) back.SetActive(portrait);
+        // (the submenus' container clips them at the navigation menu's side,
+        // where in portrait they sit)
+        Transform container = navigationMenu.transform.Find("MenuContainer");
+        RectMask2D clip = container != null ? container.GetComponent<RectMask2D>() : null;
+        if (clip != null) clip.enabled = !portrait;
+        foreach (CanvasGroup fade in RestoreNavButtons()) fade.alpha = 1f;
+        if (logo != null) logo.anchoredPosition = logoHome;
+        ContainerInFront(portrait && currentActiveMenu != null);
+        if (currentActiveMenu == null) return;
+        Vector3 target = ShownPosition(currentActiveMenu);
+        SetMenu(currentActiveMenu, target);
+        if (!portrait) return;
+        foreach (GameObject part in NavParts())
+            if (part.activeSelf)
+            {
+                hiddenNavButtons.Add(part);
+                part.SetActive(false);
+            }
+        if (logo != null)
+        {
+            PlaceBack(currentActiveMenu);
+            logo.anchoredPosition = LogoAbove(currentActiveMenu, target);
+        }
     }
 
     private IEnumerator SlideMenu(GameObject menu, Vector3 targetPosition)
@@ -230,10 +573,15 @@ public class PauseMenu : MonoBehaviour
         isTransitioning = true; // Start transition
         RectTransform menuRect = menu.GetComponent<RectTransform>();
 
-        // Smoothly interpolate position
+        // Smoothly interpolate position (easing out, but at least the whole
+        // way per second: the easing's long tail kept the menus from taking
+        // taps for seconds after a submenu left the screen)
+        float minSpeed = Vector3.Distance(menuRect.anchoredPosition, targetPosition);
         while (Vector3.Distance(menuRect.anchoredPosition, targetPosition) > 1f)
         {
-            menuRect.anchoredPosition = Vector3.Lerp(menuRect.anchoredPosition, targetPosition, Time.deltaTime * slideSpeed);
+            Vector3 eased = Vector3.Lerp(menuRect.anchoredPosition, targetPosition, Time.deltaTime * slideSpeed);
+            Vector3 least = Vector3.MoveTowards(menuRect.anchoredPosition, targetPosition, minSpeed * Time.deltaTime);
+            menuRect.anchoredPosition = Vector3.Distance(eased, targetPosition) < Vector3.Distance(least, targetPosition) ? eased : least;
             yield return null;
         }
 
@@ -252,9 +600,14 @@ public class PauseMenu : MonoBehaviour
     {
         // Android's back button arrives as KeyCode.Escape.
         // It closes an open file browser (or its question) first.
+        // In portrait, with a submenu open (and nothing above it), it goes back
+        // to the navigation menu.
         if (Input.GetKeyDown(KeyCode.Escape) && !VirtueCore.Shared.FileBrowser.TryClose() && !ErrorMessage.TryDismiss(errorText)
-            && !VirtueCore.Shared.CreditsView.TryClose(credits))
-            VirtueCore.Shared.CreditsView.TryClose(controls);
+            && !VirtueCore.Shared.CreditsView.TryClose(credits) && !VirtueCore.Shared.CreditsView.TryClose(controls)
+            && Portrait && currentActiveMenu != null)
+            Back();
+
+        LayOutForOrientation();
 
         // Swipes on the credits or the controls scroll them; they don't pause or resume;
         // touches in a file browser are its own (scrolling its list).
@@ -398,6 +751,18 @@ public class PauseMenu : MonoBehaviour
             return;
 
         DropdownUtil.CloseOpenDropdowns();
+
+        // Portrait: an open submenu (and its Back button, and the logo above
+        // it) would stick out of the lowered menu: it closes at once, and the
+        // menu opens again on the navigation menu.
+        if (Portrait && currentActiveMenu != null)
+        {
+            SetMenu(currentActiveMenu, HiddenPosition(currentActiveMenu));
+            currentActiveMenu = null;
+            foreach (CanvasGroup fade in RestoreNavButtons()) fade.alpha = 1f;
+            if (logo != null) logo.anchoredPosition = logoHome;
+            ContainerInFront(false);
+        }
 
         StartCoroutine(SlideMenu(navigationMenu, initialMenuPositions[navigationMenu] + new Vector3(0, containerOffset, 0)));
 
