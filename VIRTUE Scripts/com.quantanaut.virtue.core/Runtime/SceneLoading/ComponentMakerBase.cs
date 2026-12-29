@@ -793,6 +793,15 @@ namespace VirtueCore.SceneLoading
             LoadFile(chaseCompanion: false);
         }
 
+        // As LoadModelFile, but builds the file again even if it's the one
+        // already loaded (an event file reopened from the list reads its
+        // static objects from disk again too).
+        public void ReloadModelFile(string newFilename)
+        {
+            lastFilename = null;
+            LoadModelFile(newFilename);
+        }
+
         // Shows the current model in the dropdown: its entry if listed, its
         // name (without adding an entry) if it's a hidden file, or blank.
         protected void ShowCurrentSelection()

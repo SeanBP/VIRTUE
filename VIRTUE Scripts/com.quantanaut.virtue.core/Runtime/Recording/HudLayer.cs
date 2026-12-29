@@ -9,8 +9,9 @@ namespace VirtueCore.Recording
     // and the tour's text box into screenshots and video frames. The HUD lives in the screen overlay
     // canvas, which the scene camera never draws, so for a capture its
     // objects are moved (Attach) into a canvas of their own drawn by a
-    // hidden camera straight over the frame, laid out exactly as on a 16:9
-    // screen, and moved back afterwards (Detach). Whatever the HUD shows --
+    // hidden camera straight over the frame, laid out as on a screen of the
+    // frame's shape (the screen canvas's scaling), and moved back afterwards
+    // (Detach). Whatever the HUD shows --
     // or nothing, if the user has hidden it -- is what's captured.
     public sealed class HudLayer : IDisposable
     {

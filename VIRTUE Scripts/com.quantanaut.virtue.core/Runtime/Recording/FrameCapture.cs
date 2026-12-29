@@ -5,16 +5,50 @@ namespace VirtueCore.Recording
 {
     // Renders a camera's view off-screen for screenshots and video frames:
     // the HUD (if shown) but no menus or cursor, the VIRTUE logo in the
-    // bottom-right corner, at Width x Height. The view is drawn
-    // at twice that size with anti-aliasing and scaled down, so thin
-    // outlines and tracks come out smooth.
+    // bottom-right corner, at Width x Height (SetSize; the window's shape,
+    // SizeFor). The view is drawn at twice that size with anti-aliasing and
+    // scaled down, so thin outlines and tracks come out smooth.
     public sealed class FrameCapture : IDisposable
     {
-        public const int Width = 1920, Height = 1080;
+        // The frame's short side, and the most its long side may be (H.264).
+        public const int ShortSide = 1080, MaxLongSide = 4096;
+
+        public int Width { get; private set; } = 1920;
+        public int Height { get; private set; } = ShortSide;
 
         // The logo's height and its margin from the bottom-right corner, as
-        // fractions of the frame height.
+        // fractions of the frame's short side (its height in a 16:9 frame).
         public const float LogoHeight = 0.065f, LogoMargin = 0.025f;
+
+        // A frame of the window's shape: the short side ShortSide and the
+        // long side in proportion, both even (video encoders need even
+        // sizes). A window so long and thin that the long side would pass
+        // MaxLongSide keeps its shape: the long side is MaxLongSide and the
+        // short side shrinks to match.
+        public static Vector2Int SizeFor(int windowWidth, int windowHeight)
+        {
+            if (windowWidth <= 0 || windowHeight <= 0) return new Vector2Int(1920, ShortSide);
+            bool wide = windowWidth >= windowHeight;
+            float ratio = wide ? windowWidth / (float)windowHeight : windowHeight / (float)windowWidth;
+            int shortSide = ShortSide;
+            int longSide = 2 * Mathf.RoundToInt(ShortSide * ratio / 2f);
+            if (longSide > MaxLongSide)
+            {
+                longSide = MaxLongSide;
+                shortSide = Mathf.Max(2, 2 * Mathf.RoundToInt(MaxLongSide / ratio / 2f));
+            }
+            return wide ? new Vector2Int(longSide, shortSide) : new Vector2Int(shortSide, longSide);
+        }
+
+        // The size of the frames from now on (the render targets are made
+        // again when it changes).
+        public void SetSize(Vector2Int size)
+        {
+            if (size.x == Width && size.y == Height) return;
+            ReleaseTargets();
+            Width = size.x;
+            Height = size.y;
+        }
         private const int Supersample = 2;
 
         private readonly Texture2D logo;
@@ -67,9 +101,10 @@ namespace VirtueCore.Recording
         private void DrawLogo()
         {
             if (logo == null || !ShowLogo) return;
-            float h = Height * LogoHeight;
+            int shortSide = Mathf.Min(Width, Height);
+            float h = shortSide * LogoHeight;
             float w = h * logo.width / logo.height;
-            float margin = Height * LogoMargin;
+            float margin = shortSide * LogoMargin;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0, Width, Height, 0);
             Graphics.DrawTexture(new Rect(Width - margin - w, Height - margin - h, w, h), logo);
@@ -103,11 +138,14 @@ namespace VirtueCore.Recording
             }
         }
 
-        public void Dispose()
+        public void Dispose() => ReleaseTargets();
+
+        private void ReleaseTargets()
         {
             if (large != null) { large.Release(); UnityEngine.Object.Destroy(large); large = null; }
             if (output != null) { output.Release(); UnityEngine.Object.Destroy(output); output = null; }
             if (readback != null) { UnityEngine.Object.Destroy(readback); readback = null; }
+            pixels = null;
         }
     }
 }

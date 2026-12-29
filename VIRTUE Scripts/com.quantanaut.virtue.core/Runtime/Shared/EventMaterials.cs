@@ -375,16 +375,24 @@ namespace VirtueCore.Shared
         //    objects, before its see-through ones.
         //  - in front of the default band (values < 0): the same, from
         //    sorting order 28001, queues from 3501 (a run first resets).
-        // Static objects never write depth (see-through, as always); a band
-        // or run's occluders keep a solid FBX and the figures hiding.
+        // Static objects don't write depth (see-through, as always), except
+        // in an animated band's see-through step (their value the band's),
+        // where they write it as the band's own see-through objects do; a
+        // band or run's occluders keep a solid FBX and the figures hiding.
 
         // A band's (or a static run's) steps: depth reset, occluders (the
         // figures, a solid FBX: their depth again), solid objects,
-        // see-through objects (a run: its static objects).
+        // see-through objects (a run: its static objects), glow last. Glow
+        // writes no depth and its sprites are batched into one mesh, which
+        // Unity places by the batch's center: drawn with the see-through
+        // objects, a farther static part could cover a nearer glow. After
+        // them, depth-tested, a glow shows in front of what's behind it and
+        // is hidden by what's in front of it that writes depth (solid
+        // objects, static surfaces, the band's see-through objects).
         private struct Layout
         {
-            public int resetQueue, occluderQueue, opaqueQueue, seeQueue;
-            public int resetOrder, occluderOrder, opaqueOrder, seeOrder;
+            public int resetQueue, occluderQueue, opaqueQueue, seeQueue, glowQueue;
+            public int resetOrder, occluderOrder, opaqueOrder, seeOrder, glowOrder;
         }
 
         private sealed class StaticPart
@@ -418,6 +426,7 @@ namespace VirtueCore.Shared
             Load();
             layouts.Clear();
             staticSlots.Clear();
+            inBandStatics.Clear();
             staticParts.RemoveAll(s => s.renderer == null);
             banded.RemoveAll(b => b.material == null && b.renderer == null);
             var statics = new System.Collections.Generic.HashSet<float>();
@@ -443,15 +452,43 @@ namespace VirtueCore.Shared
             foreach (StaticPart s in staticParts)
                 if (staticSlots.TryGetValue(s.value, out var slot))
                 {
-                    if (s.renderer.sharedMaterial != null) s.renderer.sharedMaterial.renderQueue = slot.queue;
+                    Material m = s.renderer.sharedMaterial;
+                    bool inBand = inBandStatics.Contains(s.value);
+                    bool glow = m != null && m.shader != null && m.shader.name.EndsWith("Glow");
+                    if (inBand && glow)
+                    {
+                        // (a static glow: in its band's glow step)
+                        Layout l = LayoutOf(s.value);
+                        slot = (l.glowOrder, l.glowQueue);
+                    }
+                    if (m != null)
+                    {
+                        // (in a band's see-through step a static part writes
+                        // depth, as the band's own see-through objects do,
+                        // so the band's glow drawn after it is hidden behind
+                        // it; elsewhere, as always, it doesn't. A part's
+                        // surface shader can't switch its depth writing:
+                        // its twin with a depth pass is swapped in.)
+                        if (!glow && m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", inBand ? 1f : 0f);
+                        Shader part = VirtueCore.Models.Cutaway.PartShader, depth = VirtueCore.Models.Cutaway.PartDepthShader;
+                        if (depth != null)
+                        {
+                            if (inBand && m.shader == part) m.shader = depth;
+                            else if (!inBand && m.shader == depth) m.shader = part;
+                        }
+                        m.renderQueue = slot.queue;
+                    }
                     s.renderer.sortingOrder = slot.order;
                 }
         }
 
+        // Draw order values whose static parts share an animated band's steps.
+        private static readonly System.Collections.Generic.HashSet<float> inBandStatics = new System.Collections.Generic.HashSet<float>();
+
         // One side of the default band, values in drawing order.
         private static void LayoutRegion(System.Collections.Generic.List<float> desc, System.Collections.Generic.HashSet<float> statics, bool behind)
         {
-            // steps: 0 an animated band (4 sorting orders), 1 a static run's
+            // steps: 0 an animated band (5 sorting orders), 1 a static run's
             // start (reset, occluders: 2), 2 a static value (1)
             var steps = new System.Collections.Generic.List<(int kind, float v)>();
             bool needReset = !behind;   // (in front: after the default band's depth)
@@ -462,31 +499,33 @@ namespace VirtueCore.Shared
                 steps.Add((2, v));
             }
             int n = 0;
-            foreach (var s in steps) n += s.kind == 0 ? 4 : s.kind == 1 ? 2 : 1;
+            foreach (var s in steps) n += s.kind == 0 ? 5 : s.kind == 1 ? 2 : 1;
             int order = behind ? Mathf.Max(short.MinValue + 1, -n) : 28001;
             int maxOrder = behind ? -1 : 28998;
             int nextQueue = behind ? RenderOrder.DetectorTransparentQueue + 1 : RenderOrder.EventQueue + 1;
-            int maxQueue = behind ? RenderOrder.EventDepthResetQueue - 4 : 3996;
+            int maxQueue = behind ? RenderOrder.EventDepthResetQueue - 5 : 3995;
             int staticQueue = behind ? RenderOrder.DetectorTransparentQueue : RenderOrder.EventQueue + 1;
             int Next() { int o = Mathf.Min(order, maxOrder); order++; return o; }
             foreach (var (kind, v) in steps)
             {
                 if (kind == 2) { staticSlots[v] = (Next(), staticQueue); continue; }
                 int q = Mathf.Min(nextQueue, maxQueue);
-                nextQueue += 4;
+                nextQueue += 5;
                 var l = new Layout
                 {
-                    resetQueue = q, occluderQueue = q + 1, opaqueQueue = q + 2, seeQueue = q + 3,
+                    resetQueue = q, occluderQueue = q + 1, opaqueQueue = q + 2, seeQueue = q + 3, glowQueue = q + 4,
                     resetOrder = Next(), occluderOrder = Next()
                 };
-                if (kind == 0) { l.opaqueOrder = Next(); l.seeOrder = Next(); }
-                else { l.opaqueOrder = l.seeOrder = l.occluderOrder; staticQueue = q + 2; }
+                if (kind == 0) { l.opaqueOrder = Next(); l.seeOrder = Next(); l.glowOrder = Next(); }
+                else { l.opaqueOrder = l.seeOrder = l.glowOrder = l.occluderOrder; staticQueue = q + 2; }
                 layouts[v] = l;
                 if (kind == 0)
                 {
-                    staticQueue = q + 3;
-                    // (a static object with the band's own value: in its see-through step)
-                    if (statics.Contains(v)) staticSlots[v] = (l.seeOrder, l.seeQueue);
+                    staticQueue = q + 4;
+                    // (a static object with the band's own value: in its
+                    // see-through step, writing depth like the band's own
+                    // see-through objects; a static glow in its glow step)
+                    if (statics.Contains(v)) { staticSlots[v] = (l.seeOrder, l.seeQueue); inBandStatics.Add(v); }
                 }
             }
         }
@@ -496,10 +535,10 @@ namespace VirtueCore.Shared
             Layout l = LayoutOf(b.value);
             if (b.material != null)
             {
-                b.material.renderQueue = b.opaque ? l.opaqueQueue : l.seeQueue;
+                b.material.renderQueue = b.opaque ? l.opaqueQueue : b.glow ? l.glowQueue : l.seeQueue;
                 if (!b.glow && b.material.HasProperty("_ZWrite")) b.material.SetFloat("_ZWrite", 1f);
             }
-            if (b.renderer != null) b.renderer.sortingOrder = b.opaque ? l.opaqueOrder : l.seeOrder;
+            if (b.renderer != null) b.renderer.sortingOrder = b.opaque ? l.opaqueOrder : b.glow ? l.glowOrder : l.seeOrder;
         }
 
         private static void EnsureBandReset(float v)

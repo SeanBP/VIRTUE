@@ -42,7 +42,8 @@ namespace VirtueCore.Recording
     // A recording is made in two steps. While the user explores, the scene
     // is recorded as it changes (SceneRecorder), which costs very little, so
     // VIRTUE keeps running smoothly. After Stop, the recording is played back
-    // frame by frame at 1920x1080 and 60 fps and saved as an MP4 (PNG frames
+    // frame by frame at 60 fps, in the window's shape when recording started
+    // (short side 1080: FrameCapture.SizeFor), and saved as an MP4 (PNG frames
     // where there's no encoder), so the video is smooth however fast VIRTUE
     // ran at the time. The view is frozen with a progress bar meanwhile, and
     // afterwards everything is back exactly as it was at Stop.
@@ -67,6 +68,7 @@ namespace VirtueCore.Recording
         private State state = State.Idle;
         private bool screenshotRequested;
         private bool cancelRequested;
+        private Vector2Int recordSize;   // the video's size, fixed when recording starts
         private string lastSavedPath;
 
         private GameObject canvasObject, panel, overlay;
@@ -220,13 +222,15 @@ namespace VirtueCore.Recording
         {
             try
             {
+                // (the window's shape at this moment)
+                capture.SetSize(FrameCapture.SizeFor(Screen.width, Screen.height));
                 hudLayer.Attach();
                 byte[] rgba;
                 try { rgba = capture.Render(config.camera); }
                 finally { hudLayer.Detach(); }
 
                 string path = RecorderPaths.NewBase(RecorderPaths.Pictures(), ".png") + ".png";
-                FrameSinks.SavePng(path, rgba, FrameCapture.Width, FrameCapture.Height);
+                FrameSinks.SavePng(path, rgba, capture.Width, capture.Height);
                 Saved(path, "Screenshot saved: ");
             }
             catch (Exception ex)
@@ -257,6 +261,9 @@ namespace VirtueCore.Recording
                 SetStatus("Recording couldn't start: " + ex.Message, true);
                 return;
             }
+            // The video has the window's shape as it is now, for the whole
+            // recording: resizing the window later doesn't change it.
+            recordSize = FrameCapture.SizeFor(Screen.width, Screen.height);
             logoChanges.Clear();
             logoChanges.Add(new KeyValuePair<float, bool>(0f, capture.ShowLogo));
             state = State.Recording;
@@ -313,8 +320,9 @@ namespace VirtueCore.Recording
                 try
                 {
                     recorder.SmoothCamera(smooth ? sigma : 0f);
+                    capture.SetSize(recordSize);
                     sink = FrameSinks.OpenVideo(RecorderPaths.NewBase(RecorderPaths.Videos(), ".mp4"),
-                                                FrameCapture.Width, FrameCapture.Height, Fps, out note);
+                                                capture.Width, capture.Height, Fps, out note);
                     recorder.BeginReplay();
                     replaying = true;
                 }

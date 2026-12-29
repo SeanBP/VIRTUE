@@ -38,6 +38,21 @@ namespace VirtueCore.Models
             }
         }
 
+        // A part's shader while it writes depth in a draw order band
+        // (EventMaterials): ModelDiffuse with a depth pass first.
+        private static Shader partDepthShader;
+
+        public static Shader PartDepthShader
+        {
+            get
+            {
+                if (partDepthShader == null) partDepthShader = Resources.Load<Shader>("VirtueShaders/ModelDiffuseDepth");
+                return partDepthShader;
+            }
+        }
+
+        private static bool IsPartShader(Shader s) => s != null && (s == PartShader || s == PartDepthShader);
+
         public static Shader LineShader
         {
             get
@@ -69,7 +84,7 @@ namespace VirtueCore.Models
             Changed = null;
             model = null;
             updater = null;
-            partShader = lineShader = null;
+            partShader = lineShader = partDepthShader = null;
             parts = null;
             open = null;
             moved.Clear();
@@ -216,7 +231,7 @@ namespace VirtueCore.Models
             var list = new System.Collections.Generic.List<Renderer>();
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
                 foreach (Material m in r.sharedMaterials)
-                    if (m != null && m.HasProperty(Cull) && m.shader == partShader) { list.Add(r); break; }
+                    if (m != null && m.HasProperty(Cull) && IsPartShader(m.shader)) { list.Add(r); break; }
             parts = list.ToArray();
             open = new bool[parts.Length];
         }
@@ -226,7 +241,7 @@ namespace VirtueCore.Models
             if (r == null) return;
             float cull = on ? (float)UnityEngine.Rendering.CullMode.Off : (float)UnityEngine.Rendering.CullMode.Back;
             foreach (Material m in r.sharedMaterials)
-                if (m != null && m.HasProperty(Cull) && m.shader == partShader) m.SetFloat(Cull, cull);
+                if (m != null && m.HasProperty(Cull) && IsPartShader(m.shader)) m.SetFloat(Cull, cull);
         }
 
         // world plane through c, normal n (unit)

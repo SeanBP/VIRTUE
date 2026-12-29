@@ -9,6 +9,8 @@ Shader "Hidden/VIRTUE/ModelLine"
     {
         _MainTex ("Texture", 2D) = "white" {}
         _Color ("Tint", Color) = (1,1,1,1)
+        // 1 only in an animated band's see-through step (EventMaterials)
+        _ZWrite ("Write depth", Float) = 0
     }
 
     SubShader
@@ -17,7 +19,7 @@ Shader "Hidden/VIRTUE/ModelLine"
 
         Cull Off
         Lighting Off
-        ZWrite Off
+        ZWrite [_ZWrite]
         Blend One OneMinusSrcAlpha
 
         Pass

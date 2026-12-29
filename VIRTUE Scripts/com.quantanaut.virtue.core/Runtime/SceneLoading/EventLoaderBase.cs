@@ -126,6 +126,7 @@ namespace VirtueCore.SceneLoading
         [NonSerialized] public string filename = StartupFile;
         private const string StartupFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
         protected string lastFilename = null;
+        private bool reloadModelToo, reloadingModel;
         private string targetVersion = VirtueCore.Shared.FileFormat.Version;
         // Only format FileFormat.Version is read: no older versions.
         private List<string> compatibleVersions = new List<string>();
@@ -841,9 +842,14 @@ namespace VirtueCore.SceneLoading
         // cleans up the load in progress (CancelAndClearCurrentLoad).
         private void LoadFile(bool chaseCompanion)
         {
+            // A reload asked for (ReloadSelected) also rebuilds the static
+            // objects it chases, even when that file is already loaded.
+            bool reload = reloadModelToo;
+            reloadModelToo = false;
             if (!String.Equals(filename, lastFilename))
             {
                 lastFilename = filename;
+                reloadingModel = reload;
 
                 CancelAndClearCurrentLoad();
 
@@ -1202,13 +1208,15 @@ namespace VirtueCore.SceneLoading
             {
                 if (!string.IsNullOrEmpty(eventDataWrapper.header.model_file) && componentMaker != null)
                 {
-                    componentMaker.LoadModelFile(eventDataWrapper.header.model_file);
+                    if (reloadingModel) componentMaker.ReloadModelFile(eventDataWrapper.header.model_file);
+                    else componentMaker.LoadModelFile(eventDataWrapper.header.model_file);
                 }
                 // A scene is one file: its static objects (and its includes')
                 // are the Model menu's side of the same file.
                 else if (componentMaker != null && filename.EndsWith(".vworld.json", StringComparison.OrdinalIgnoreCase))
                 {
-                    componentMaker.LoadModelFile(filename);
+                    if (reloadingModel) componentMaker.ReloadModelFile(filename);
+                    else componentMaker.LoadModelFile(filename);
                 }
             }
 
@@ -1812,6 +1820,7 @@ namespace VirtueCore.SceneLoading
         {
             OnFileSelected(index);
             lastFilename = null;
+            reloadModelToo = true;
             LoadFile();
         }
 
