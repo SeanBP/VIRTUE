@@ -1292,10 +1292,11 @@ def build_event(header, ev, time=None):
     """the event's objects (the header's object lists are drawn with every event), as they stand at `time` (in
     the file's time unit; None: fully played -- objects with one time are shown, ones with a [start, end] range
     are over, tracks are whole and particles aren't drawn)."""
-    u = header.get("units") or {}
+    # (an event's own units and scale, over the file's, apply to its own objects)
+    u = ev.get("units") or header.get("units") or {}
     units = length_m(u.get("length"), "mm")
     ang = u.get("angle", "deg")
-    scale = header.get("scale", 1.0)
+    scale = ev.get("scale", header.get("scale", 1.0))
     tot = units * scale
     escale = {"ev": 1e0, "kev": 1e3, "mev": 1e6, "gev": 1e9, "tev": 1e12, "pev": 1e15, "eev": 1e18}.get(
         str(u.get("energy", "GeV")).lower(), 1e9)
@@ -1540,10 +1541,14 @@ def build_event(header, ev, time=None):
 
     # the event's still parts ("model_components": static objects carried by the event, e.g. orbits drawn as
     # lines), built as the model's are, in the event's units and scale, shown with the event
-    comps = [c for c in (header.get("model_components") or []) + (ev.get("model_components") or [])
-             if "time" not in c or shown(c)]
-    if comps:
-        mh = {"units": {"length": u.get("length", "mm"), "angle": ang}, "scale": scale}
+    hu = header.get("units") or {}
+    for comps, mh in (([c for c in header.get("model_components") or [] if "time" not in c or shown(c)],
+                       {"units": {"length": hu.get("length", "mm"), "angle": hu.get("angle", "deg")},
+                        "scale": header.get("scale", 1.0)}),
+                      ([c for c in ev.get("model_components") or [] if "time" not in c or shown(c)],
+                       {"units": {"length": u.get("length", "mm"), "angle": ang}, "scale": scale})):
+        if not comps:
+            continue
         for p in build_model({"header": mh, "components": comps}):
             if p.tag is not None:
                 out.tags.append(p.tag + (p.name,))
