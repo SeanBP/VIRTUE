@@ -1120,21 +1120,23 @@ namespace VirtueCore.Shared
                         shared = pf;
                         step = npf;
                     }
+                    // The object's rotation turns the whole member about the
+                    // object's origin: numbers, formulas of t or keys, as on
+                    // any object; the member's own rotation stays inside it.
                     Quaternion? turn = null;
+                    double[] ne3 = nr != null ? Numbers(nr, 3) : null;
+                    bool changing = nr != null && ne3 == null;
                     if (nr != null)
                     {
-                        if (!(Numbers(nr, 3) is double[] e))
-                            throw new FormatException(where + ": a collection's object can't have a rotation that changes (a formula of t)");
-                        if (e[0] != 0 || e[1] != 0 || e[2] != 0) turn = ToUnity(e, rad);
-                        if (rot != null)
+                        if (ne3 != null && (ne3[0] != 0 || ne3[1] != 0 || ne3[2] != 0)) turn = ToUnity(ne3, rad);
+                        if (rot == null) rot = nr;
+                        else if (!changing && Numbers(rot, 3) is double[] me)
                         {
-                            if (!(Numbers(rot, 3) is double[] me))
-                                throw new FormatException(where + ": a member turned by its collection's object can't have a rotation that changes");
                             if (turn.HasValue) rot = FromUnity(turn.Value * ToUnity(me, rad), rad);
                         }
-                        else rot = nr;
+                        else if (changing || turn.HasValue) rot = Composed(nr, rot, rad, where);
                     }
-                    pos = Turned(pos, turn, where, nr != null ? Numbers(nr, 3) : null, rad);
+                    pos = changing ? (pos == null ? null : TurnedBy(pos, nr, rad, where)) : Turned(pos, turn, where, ne3, rad);
                     pos = pos == null ? np : np == null ? pos : Add(np, pos, where);
                 }
                 if (!anyPos)
@@ -1234,6 +1236,45 @@ namespace VirtueCore.Shared
                 o.Add(sum);
             }
             return o;
+        }
+
+        // A rotation [x, y, z] (numbers, formulas, keys) as Unity's matrix
+        // R = Ry Rx Rz of Euler(x, -y, z), entries numbers or formula text.
+        private static object[,] UnityMatrix(object rotation, double rad, string where)
+        {
+            if (HasKeys(rotation)) rotation = KeysAsText(rotation);
+            if (!(rotation is List<object> rl) || rl.Count != 3) throw new FormatException(where + ": rotation must be [x, y, z]");
+            object A(object v, bool minus) =>
+                v is double d ? (minus ? -d : d) * rad : "(" + (minus ? "-(" + v + ")" : "(" + v + ")") + ")*" + rad.ToString("R", CultureInfo.InvariantCulture);
+            object ax = A(rl[0], false), ay = A(rl[1], true), az = A(rl[2], false);
+            object cx = Cos(ax), sx = Sin(ax), cy = Cos(ay), sy = Sin(ay), cz = Cos(az), sz = Sin(az);
+            var r = new object[3, 3];
+            r[0, 0] = SAdd(SMul(cy, cz), SMul(SMul(sy, sx), sz));
+            r[0, 1] = SAdd(SNeg(SMul(cy, sz)), SMul(SMul(sy, sx), cz));
+            r[0, 2] = SMul(sy, cx);
+            r[1, 0] = SMul(cx, sz);
+            r[1, 1] = SMul(cx, cz);
+            r[1, 2] = SNeg(sx);
+            r[2, 0] = SAdd(SNeg(SMul(sy, cz)), SMul(SMul(cy, sx), sz));
+            r[2, 1] = SAdd(SMul(sy, sz), SMul(SMul(cy, sx), cz));
+            r[2, 2] = SMul(cy, cx);
+            return r;
+        }
+
+        // The rotation `inner` inside `outer` (either may change: formulas
+        // or keys) as one file rotation: Unity's Q_outer * Q_inner, its
+        // Euler angles read back from the product matrix as formulas.
+        private static List<object> Composed(object outer, object inner, double rad, string where)
+        {
+            object[,] a = UnityMatrix(outer, rad, where), b = UnityMatrix(inner, rad, where);
+            object P(int i, int j) => SAdd(SAdd(SMul(a[i, 0], b[0, j]), SMul(a[i, 1], b[1, j])), SMul(a[i, 2], b[2, j]));
+            string r = rad.ToString("R", CultureInfo.InvariantCulture);
+            string Txt(object v) => v is double d ? d.ToString("R", CultureInfo.InvariantCulture) : "(" + v + ")";
+            // R = Ry Rx Rz: R12 = -sin x, R02/R22 = tan y, R10/R11 = tan z
+            object x = "asin(max(-1,min(1," + Txt(SNeg(P(1, 2))) + ")))";
+            object y = "atan2(" + Txt(P(0, 2)) + "," + Txt(P(2, 2)) + ")";
+            object z = "atan2(" + Txt(P(1, 0)) + "," + Txt(P(1, 1)) + ")";
+            return new List<object> { "(" + x + ")/" + r, "-(" + y + ")/" + r, "(" + z + ")/" + r };
         }
 
         // (formula text with numbers worked out: a, b numbers or text)

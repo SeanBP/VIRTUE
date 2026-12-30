@@ -2242,22 +2242,27 @@ class _Resolver:
                   isinstance(pos, list) and pn is None and nr_zero):
                 shared = pos
                 step = np_
+            # The object's rotation turns the whole member about the object's
+            # origin: numbers, formulas of t or keys, as on any object; the
+            # member's own rotation stays inside it.
             turn = None
+            ne3 = _numbers(nr, 3) if nr is not None else None
+            changing = nr is not None and ne3 is None
             if nr is not None:
-                e = _numbers(nr, 3)
-                if e is None:
-                    raise FormatError(where + ": a collection's object can't have a rotation that changes (a formula of t)")
-                if e[0] != 0 or e[1] != 0 or e[2] != 0:
-                    turn = _to_unity(e, rad)
-                if rot is not None:
-                    me = _numbers(rot, 3)
-                    if me is None:
-                        raise FormatError(where + ": a member turned by its collection's object can't have a rotation that changes")
+                if ne3 is not None and (ne3[0] != 0 or ne3[1] != 0 or ne3[2] != 0):
+                    turn = _to_unity(ne3, rad)
+                me = _numbers(rot, 3) if rot is not None else None
+                if rot is None:
+                    rot = nr
+                elif not changing and me is not None:
                     if turn is not None:
                         rot = _from_unity(_qmul(turn, _to_unity(me, rad)), rad)
-                else:
-                    rot = nr
-            pos = _turned(pos, turn, where, _numbers(nr, 3) if nr is not None else None, rad)
+                elif changing or turn is not None:
+                    rot = _composed(nr, rot, rad, where)
+            if changing:
+                pos = None if pos is None else _turned_by(pos, nr, rad, where)
+            else:
+                pos = _turned(pos, turn, where, ne3, rad)
             pos = np_ if pos is None else (pos if np_ is None else _add(np_, pos, where))
         if not anyPos:
             for e in es:
@@ -2363,6 +2368,54 @@ def _turned_by(pos, rotation, rad, where):
             s = _s_add(s, _s_mul(m[i][j], pos[j]))
         o.append(s)
     return o
+
+
+def _unity_matrix(rotation, rad, where):
+    """SceneFormat.UnityMatrix: a rotation [x, y, z] (numbers, formulas, keys)
+    as Unity's matrix R = Ry Rx Rz of Euler(x, -y, z)."""
+    if _has_keys(rotation):
+        rotation = _keys_as_text(rotation)
+    if not isinstance(rotation, list) or len(rotation) != 3:
+        raise FormatError(where + ": rotation must be [x, y, z]")
+    rs = fmt_r(rad)
+
+    def A(v, minus):
+        if isinstance(v, float):
+            return (-v if minus else v) * rad
+        return "(" + ("-(" + _cs_concat(v) + ")" if minus else "(" + _cs_concat(v) + ")") + ")*" + rs
+
+    ax, ay, az = A(rotation[0], False), A(rotation[1], True), A(rotation[2], False)
+    cx, sx, cy, sy, cz, sz = _s_cos(ax), _s_sin(ax), _s_cos(ay), _s_sin(ay), _s_cos(az), _s_sin(az)
+    r = [[None] * 3 for _ in range(3)]
+    r[0][0] = _s_add(_s_mul(cy, cz), _s_mul(_s_mul(sy, sx), sz))
+    r[0][1] = _s_add(_s_neg(_s_mul(cy, sz)), _s_mul(_s_mul(sy, sx), cz))
+    r[0][2] = _s_mul(sy, cx)
+    r[1][0] = _s_mul(cx, sz)
+    r[1][1] = _s_mul(cx, cz)
+    r[1][2] = _s_neg(sx)
+    r[2][0] = _s_add(_s_neg(_s_mul(sy, cz)), _s_mul(_s_mul(cy, sx), sz))
+    r[2][1] = _s_add(_s_mul(sy, sz), _s_mul(_s_mul(cy, sx), cz))
+    r[2][2] = _s_mul(cy, cx)
+    return r
+
+
+def _composed(outer, inner, rad, where):
+    """SceneFormat.Composed: `inner` inside `outer` (either may change) as one
+    file rotation, Unity's Q_outer * Q_inner read back as Euler formulas."""
+    a, b = _unity_matrix(outer, rad, where), _unity_matrix(inner, rad, where)
+
+    def P(i, j):
+        return _s_add(_s_add(_s_mul(a[i][0], b[0][j]), _s_mul(a[i][1], b[1][j])), _s_mul(a[i][2], b[2][j]))
+
+    r = fmt_r(rad)
+
+    def txt(v):
+        return fmt_r(v) if isinstance(v, float) else "(" + _cs_concat(v) + ")"
+
+    x = "asin(max(-1,min(1," + txt(_s_neg(P(1, 2))) + ")))"
+    y = "atan2(" + txt(P(0, 2)) + "," + txt(P(2, 2)) + ")"
+    z = "atan2(" + txt(P(1, 0)) + "," + txt(P(1, 1)) + ")"
+    return ["(" + x + ")/" + r, "-(" + y + ")/" + r, "(" + z + ")/" + r]
 
 
 def _cs_concat(v):

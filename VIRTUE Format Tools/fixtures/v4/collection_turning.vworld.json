@@ -1,0 +1,22 @@
+{
+"header":{"version":"4.0.0","title":"Collection objects that turn"},
+"library":{
+"defaults":[
+{"units":{"length":"m","time":"s","angle":"deg"}},
+{"type":"events","time_before":0,"time_after":4,"speed":1}
+],
+"collections":{
+"pair":[
+{"type":"spheroid","size":[0.2,0.1,0.1],"position":[1,0,0]},
+{"type":"spheroid","size":[0.2,0.1,0.1],"position":[0,0.5,0],"rotation":["10*t","0","20"]}
+]
+}
+},
+"events":[
+{"tags":"turning","objects":[
+{"collection":"pair","position":[0,0,2],"rotation":["0","45*t","0"],"tags":"formula"},
+{"collection":"pair","position":[0,0,-2],"rotation":{"keys":[[0,0,0,0],[2,0,90,30],[4,0,180,0]]},"tags":"keys"},
+{"collection":"pair","position":[2,0,0],"rotation":[0,30,0],"tags":"fixed"}
+]}
+]
+}
