@@ -388,12 +388,19 @@ namespace VirtueCore.Events
             double lap = 0.0;
             string Lap() { double now = clock.Elapsed.TotalSeconds, d = now - lap; lap = now; return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " s"; }
 #endif
+            // (the loading bar's steps, when read for it: ReadProgress; the
+            // shares are rough averages over the app's files, the parse's
+            // time the measure of the steps after it that can't report)
+            ReadProgress progress = ReadProgress.Current;
+            progress?.Step(0f, 0.07f, 0.0, json);
             if (!(MiniJson.Parse(json) is Dictionary<string, object> root))
                 throw new FormatException("not a world file (no JSON object)");
+            double parsed = Math.Max(0.1, progress?.Seconds ?? 0.0);
 #if VIRTUE_DEV
             string parse = Lap();
 #endif
             bool scene = SceneFormat.IsScene(root);
+            if (scene) progress?.Step(0.07f, 0.28f, 3.0 * parsed);
             if (scene)
             {
 #if VIRTUE_DEV
@@ -408,6 +415,7 @@ namespace VirtueCore.Events
             string translate = scene ? Lap() : "-";
 #endif
             // (still objects: model parts, read as a model is; taken out first)
+            progress?.Step(0.28f, 0.4f, 1.6 * parsed);
             var models = scene ? TakeModelParts(root) : null;
             FileFormat.NormalizeEvents(root);
 #if VIRTUE_DEV
@@ -428,6 +436,8 @@ namespace VirtueCore.Events
 #if VIRTUE_DEV
             string names = Lap();
 #endif
+            // (compiling the paths' formulas: most of the read of a file with many)
+            progress?.Step(0.4f, 1f);
             ReadSecondPass(json, wrapper, root, scene);
             PathExpression.ForgetTemplates();
 #if VIRTUE_DEV
@@ -553,13 +563,27 @@ namespace VirtueCore.Events
                     // its own (a big file's events took most of its loading);
                     // the results are the same as read in turn.
                     var todo = new List<(int i, double c, EventPath.Cache cache)>();
+                    // (the events' particles and tracks: the loading bar's measure of this step)
+                    ReadProgress progress = ReadProgress.Current;
+                    int pathItems = 0;
                     for (int i = 0; i < eventCount; i++)
                     {
-                        if (!(events[i] is Dictionary<string, object>) || wrapper.events[i] == null)
+                        if (!(events[i] is Dictionary<string, object> raw) || wrapper.events[i] == null)
                             continue;
+                        if (wrapper.events[i].particles != null && raw.TryGetValue("particles", out object rp) && rp is List<object> rpl)
+                        {
+                            int n = Math.Min(rpl.Count, wrapper.events[i].particles.Count);
+                            pathItems += n;
+                            if (hasColorLists)
+                                for (int j = 0; j < n; j++)
+                                    if (rpl[j] is Dictionary<string, object> po && po.ContainsKey("color_formula")) pathItems++;
+                        }
+                        if (wrapper.events[i].tracks != null && raw.TryGetValue("tracks", out object rt) && rt is List<object> rtl)
+                            pathItems += Math.Min(rtl.Count, wrapper.events[i].tracks.Count);
                         double ec = EventC(wrapper.header, wrapper.events[i].event_data, fileC);
                         todo.Add((i, ec, ec == fileC ? fileCompiled : new EventPath.Cache()));
                     }
+                    progress?.Items(pathItems);
                     if (todo.Count == 1) ReadEvent(todo[0].i, todo[0].c, todo[0].cache);
                     else if (todo.Count > 1)
                     {
@@ -582,18 +606,18 @@ namespace VirtueCore.Events
                             evt.TryGetValue("particles", out object pv) && pv is List<object> particles)
                         {
                             ReadPaths(particles, wrapper.events[i].particles, ec, cache, "event " + i + ", particle",
-                                (p, path) => p.path = path);
+                                (p, path) => p.path = path, progress);
                         }
                         ReadLineEnds(evt, wrapper.events[i].lines, ec, "event " + i + ", line", cache);
                         if (hasColorLists)
                         {
-                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, ec, cache, "event " + i + ", particle");
+                            ReadColorFormulas(evt, "particles", wrapper.events[i].particles, ec, cache, "event " + i + ", particle", progress);
                             ReadColorFormulas(evt, wrapper.events[i], ec, cache, "event " + i + ", ");
                         }
                         if (wrapper.events[i].tracks != null &&
                             evt.TryGetValue("tracks", out object tv) && tv is List<object> tracks)
                             ReadPaths(tracks, wrapper.events[i].tracks, ec, cache, "event " + i + ", track",
-                                (tr, path) => tr.path = path);
+                                (tr, path) => tr.path = path, progress);
                         if (hasFormulas)
                         {
                             ReadFormulas(evt, "particles", wrapper.events[i].particles, ec, "event " + i + ", particle");
@@ -700,23 +724,26 @@ namespace VirtueCore.Events
 
         // (objects with the same colour formulas share their compiled channels)
         private static void ReadColorFormulas<T>(Dictionary<string, object> owner, string key, List<T> parsed, double c,
-            EventPath.Cache compiled, string label)
+            EventPath.Cache compiled, string label, ReadProgress progress = null)
             where T : EventObject
         {
             if (parsed == null || owner == null || !owner.TryGetValue(key, out object v) || !(v is List<object> raw)) return;
 #if VIRTUE_DEV
             long devT0 = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            int count = Math.Min(raw.Count, parsed.Count);
+            int count = Math.Min(raw.Count, parsed.Count), reported = 0;
             for (int j = 0; j < count; j++)
             {
                 if (parsed[j] == null || !(raw[j] is Dictionary<string, object> obj) || !obj.ContainsKey("color_formula"))
                     continue;
                 parsed[j].colorAt = EventPath.ColorChannels(obj, c, label + " " + j, compiled);
+                // (the loading bar's, as ReadPaths: each colour formula an item)
+                if (progress != null && ++reported == 256) { progress.Done(256); reported = 0; }
 #if VIRTUE_DEV
                 EventPath.DevColors++;
 #endif
             }
+            if (progress != null && reported > 0) progress.Done(reported);
 #if VIRTUE_DEV
             EventPath.DevColorTicks += System.Diagnostics.Stopwatch.GetTimestamp() - devT0;
 #endif
@@ -842,7 +869,7 @@ namespace VirtueCore.Events
         }
 
         private static void ReadPaths<T>(List<object> raw, List<T> parsed, double c, EventPath.Cache compiled, string label,
-            Action<T, EventPath> assign)
+            Action<T, EventPath> assign, ReadProgress progress = null)
         {
             int count = Math.Min(raw.Count, parsed.Count);
             for (int j = 0; j < count; j++)
@@ -853,7 +880,10 @@ namespace VirtueCore.Events
                     if (path != null)
                         assign(parsed[j], path);
                 }
+                // (the loading bar's: compiling a big file's paths is most of its read)
+                if (progress != null && (j & 255) == 255) progress.Done(256);
             }
+            progress?.Done(count & 255);
         }
     }
 }

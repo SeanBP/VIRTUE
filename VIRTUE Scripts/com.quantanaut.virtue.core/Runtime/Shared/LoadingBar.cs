@@ -15,6 +15,11 @@ namespace VirtueCore.Shared
         private RectTransform track, fill;
         private float fraction;
         private bool unknown;
+        // (Toward: creeping on from fraction to creepTo over about creepSeconds)
+        private float creepTo = -1f, creepSeconds, creepStart;
+#if VIRTUE_DEV
+        private int loggedStep = -2;
+#endif
 
         // The bar beside `style` (made the first time).
         public static LoadingBar For(Text style)
@@ -55,19 +60,65 @@ namespace VirtueCore.Shared
                 layer.sortingOrder = SortingOrder;
             }
             if (caption != null && caption.text != label) caption.text = label;
+#if VIRTUE_DEV
+            // (each change of kind, and each twentieth of the bar it reaches)
+            int step = fraction < 0f ? -1 : Mathf.FloorToInt(Mathf.Clamp01(fraction) * 20f);
+            if (step != loggedStep)
+            {
+                loggedStep = step;
+                Mark("show " + label + " " + (fraction < 0f ? "sliding" : fraction.ToString("F2")));
+            }
+#endif
             unknown = fraction < 0f;
             this.fraction = Mathf.Clamp01(fraction);
+            creepTo = -1f;
             if (!unknown) SetFill(0f, this.fraction);
+        }
+
+        // For a step with no measure of its own, expected to take about
+        // seconds: the bar creeps on from where it is toward 	o (most of
+        // the way by then, never quite there) until the next Show.
+        public void Toward(float to, float seconds)
+        {
+            if (!gameObject.activeSelf || unknown) return;
+            if (Ranged) to = rangeFrom + Mathf.Clamp01(to) * (rangeTo - rangeFrom);
+            if (to <= fraction) return;
+            creepTo = to;
+            creepSeconds = Mathf.Max(0.05f, seconds);
+            creepStart = Time.unscaledTime;
         }
 
         public void Hide()
         {
+#if VIRTUE_DEV
+            if (gameObject.activeSelf) Mark("hide");
+            loggedStep = -2;
+#endif
             if (gameObject.activeSelf) gameObject.SetActive(false);
         }
 
+        // Development builds: "[Bar] <s> <what>" in the log, s from the
+        // app's start, and every frame over 100 ms while the bar shows,
+        // with the fill it showed (for finding where it sits full).
+        [System.Diagnostics.Conditional("VIRTUE_DEV")]
+        public static void Mark(string what) =>
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "[Bar] {0:F2} {1}", Time.realtimeSinceStartup, what));
+
         private void Update()
         {
-            if (!unknown) return;
+#if VIRTUE_DEV
+            float dt = Time.unscaledDeltaTime;
+            if (dt > 0.1f) Mark(string.Format(System.Globalization.CultureInfo.InvariantCulture, "long frame {0:F0} ms at {1}", dt * 1000f, unknown ? "sliding" : fraction.ToString("F2")));
+#endif
+            if (!unknown)
+            {
+                if (creepTo > fraction)
+                {
+                    float s = Time.unscaledTime - creepStart;
+                    SetFill(0f, fraction + (creepTo - fraction) * 0.9f * (1f - Mathf.Exp(-1.5f * s / creepSeconds)));
+                }
+                return;
+            }
             // A third of the bar, sliding to and fro.
             float x = Mathf.PingPong(Time.unscaledTime * 0.8f, 1f) * (2f / 3f);
             SetFill(x, x + 1f / 3f);

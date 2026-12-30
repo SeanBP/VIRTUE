@@ -1083,7 +1083,7 @@ namespace VirtueCore.SceneLoading
         {
             // (in a tour, TourMaker's bar covers the whole load)
             LoadingBar bar = PreparingTour ? null : LoadingBar.For(errorText);
-            bar?.Show("Loading files", -1f);
+            if (!EventsLoading()) bar?.Show("Loading files", -1f);
 
             // From disk, or from memory for a locked file that's open but not
             // written out (MemoryFiles, the platformer's level).
@@ -1102,8 +1102,10 @@ namespace VirtueCore.SceneLoading
                 // it (the model cleared).
                 if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }
             }
-            // (one frame with the bar full-width before the build's own frame)
-            bar?.Show("Loading files", 1f);
+            LoadingBar.Mark("model read");
+            // (one frame with the bar full-width before the build's own frame;
+            // unless the events are loading: the bar shows theirs, still to come)
+            if (!EventsLoading()) bar?.Show("Loading files", 1f);
             yield return null;
             if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }
 
@@ -1112,6 +1114,7 @@ namespace VirtueCore.SceneLoading
                 if (reading.IsFaulted)
                     throw reading.Exception.InnerException ?? reading.Exception;
                 BuildJsonModel(reading.Result.text, reading.Result.Item2, chaseCompanion);
+                LoadingBar.Mark("model built");
             }
             catch (Exception ex)
             {
@@ -1122,7 +1125,7 @@ namespace VirtueCore.SceneLoading
             // threads: still under the bar, and still loading, until they do)
             while (ModelFiles.Pending > 0 && token == modelLoadToken)
             {
-                bar?.Show("Loading 3D models", -1f);
+                if (!EventsLoading()) bar?.Show("Loading 3D models", -1f);
                 yield return null;
             }
             if (token != modelLoadToken) { if (bar != null && !loadingModel && !EventsLoading()) bar.Hide(); yield break; }

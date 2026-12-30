@@ -155,7 +155,7 @@ namespace VirtueCore.SceneLoading
         private float fileBefore = 10f;
         private float fileAfter = 50f;
         // (as the header gives them, negative or out of range: not given)
-        private float headerBefore = -1f, headerAfter = -1f, headerSpeed = -1f;
+        private float headerSpeed = -1f;
         private string headerTimeUnit = "ns", headerEnergyUnit = "GeV", headerLengthUnit = "mm";
         private float longestTime = 0f;
         private float speedScale = 1f;
@@ -1084,19 +1084,22 @@ namespace VirtueCore.SceneLoading
 
             // Read and parsed on another thread (plain C#: the file, MiniJson,
             // JsonUtility), so a large file doesn't stall the app; the bar
-            // moves meanwhile.
-            var reading = System.Threading.Tasks.Task.Run(() =>
+            // shows how far it has got (ReadProgress), in the first half of
+            // the bar (ReadShare): the events are built in the rest.
+            var progress = new ReadProgress();
+            var reading = System.Threading.Tasks.Task.Run(() => progress.Run(() =>
             {
                 // From disk (or the app's own files, AppFiles), or from memory for
                 // a locked file that's open but not written out (MemoryFiles, the
                 // platformer's level).
                 string text = fileText ?? MemoryFiles.ReadAllText(filePath);
                 return (text, EventFile.FromJson(text, filePath));
-            });
+            }));
             while (!reading.IsCompleted)
             {
                 yield return null;
                 if (generation != eventGeneration) yield break;
+                bar?.Show("Loading files", ReadShare * progress.Value);
             }
             yield return null;
             if (generation != eventGeneration) yield break;
@@ -1126,7 +1129,8 @@ namespace VirtueCore.SceneLoading
 
             if (VersionCheck.IsCompatible(headerVersion, targetVersion, compatibleVersions))
             {
-                bar?.Show("Loading files", 0f);
+                LoadingBar.Mark("events read");
+                bar?.Show("Loading files", ReadShare);
                 ParseHeader(eventDataWrapper, chaseCompanion);
 
                 // A file with no events (an empty "events" list, or none at all)
@@ -1212,7 +1216,7 @@ namespace VirtueCore.SceneLoading
                         int at = i;
                         Exception problem = null;
                         yield return particles.AddEventGradually(i, eventDataWrapper.events[i], EventGeometry.MakeMaterial,
-                            f => bar?.Show("Loading files", (at + f) / Math.Max(1, numEvents)), ex => problem = ex);
+                            f => bar?.Show("Loading files", Built((at + f) / Math.Max(1, numEvents))), ex => problem = ex);
                         if (generation != eventGeneration) yield break;
                         if (problem != null) { eventOk = false; ReportEventLoadError(problem, i); }
                     }
@@ -1225,8 +1229,9 @@ namespace VirtueCore.SceneLoading
 
                     if (!eventOk) break;
 
-                    bar?.Show("Loading files", (float)(i + 1) / numEvents);
+                    bar?.Show("Loading files", Built((float)(i + 1) / numEvents));
                 }
+                LoadingBar.Mark("events built");
                 // Every event's glow made and readied behind the bar, each as
                 // it will start (GlowBatch.Prepare): the first showing of each,
                 // the loop's first time round included, then makes and works
@@ -1234,15 +1239,20 @@ namespace VirtueCore.SceneLoading
                 for (int i = 0; i < numEvents; i++)
                 {
                     PlannedPlayback(i, out float startAt, out float rate);
+                    // (no measure of its own: creeps over about a second, as a galaxy's takes)
+                    bar?.Toward(Glowed((float)(i + 1) / numEvents), 1f);
                     yield return particles.PrepareGlow(i, startAt, rate, i == 0);
                     if (generation != eventGeneration) yield break;
+                    bar?.Show("Loading files", Glowed((float)(i + 1) / numEvents));
                 }
 
+                LoadingBar.Mark("glow prepared");
                 // The events' still objects, as model parts (see EventModel).
                 var ownScales = new float[numEvents];
                 for (int i = 0; i < numEvents; i++) ownScales[i] = EventHasOwnUnits(i) ? TotScaleOf(i) : 0f;
                 VirtueCore.Models.EventModel.UseEventScales(ownScales);
                 VirtueCore.Models.EventModel.Use(eventDataWrapper, totScale);
+                LoadingBar.Mark("event still objects used");
             }
             else
             {
@@ -1335,15 +1345,27 @@ namespace VirtueCore.SceneLoading
             }
         }
 
+        // The loading bar's shares of an event file's load: its read (on
+        // another thread: ReadProgress), then building its events, then
+        // readying their glow (GlowBatch.Prepare), each over its own part.
+        // (Rough averages over the app's files: a galaxy's read is most of
+        // its load, compiling its paths' formulas most of that; a detector's
+        // events' build about half.)
+        private const float ReadShare = 0.5f, BuildShare = 0.35f;
+        private static float Built(float f) => ReadShare + BuildShare * Mathf.Clamp01(f);
+        private static float Glowed(float f) => ReadShare + BuildShare + (1f - ReadShare - BuildShare) * Mathf.Clamp01(f);
         // Takes the speed and times before/after from an event file's header.
-        // Any the file doesn't set (negative) or sets out of range gets a default
-        // for the file's scale, rather than keeping the previous file's.
+        // A speed the file doesn't set (negative) or sets out of range gets a
+        // default for the file's scale, rather than keeping the previous file's.
+        // A time it doesn't give means none: no time before (the clock starts
+        // at 0) and no end (the clock runs on, so the event never finishes,
+        // loops or hands over to the next one).
         private void ApplyTimingSettings(float timeBefore, float timeAfter, float newSpeed)
         {
-            headerBefore = timeBefore; headerAfter = timeAfter; headerSpeed = newSpeed;
+            headerSpeed = newSpeed;
             fileSpeed = newSpeed >= 0f && newSpeed <= EventHeaderMath.MaxSpeed ? newSpeed : 0.001f * 5f / totScale;
-            fileBefore = timeBefore >= 0f && timeBefore <= EventHeaderMath.MaxTime ? timeBefore : 0.001f * 15f / totScale;
-            fileAfter = timeAfter >= 0f && timeAfter <= EventHeaderMath.MaxTime ? timeAfter : 0.001f * 60f / totScale;
+            fileBefore = timeBefore >= 0f && timeBefore <= EventHeaderMath.MaxTime ? timeBefore : 0f;
+            fileAfter = timeAfter >= 0f && timeAfter <= EventHeaderMath.MaxTime ? timeAfter : float.PositiveInfinity;
         }
 
         private void ResetTimingSettings()
@@ -1471,10 +1493,9 @@ namespace VirtueCore.SceneLoading
         // header's if it gives them, else the defaults for the event's scale.
         private float FileSpeedOf(int i) =>
             EventHasOwnUnits(i) && !(headerSpeed >= 0f && headerSpeed <= EventHeaderMath.MaxSpeed) ? 0.001f * 5f / TotScaleOf(i) : fileSpeed;
-        private float FileBeforeOf(int i) =>
-            EventHasOwnUnits(i) && !(headerBefore >= 0f && headerBefore <= EventHeaderMath.MaxTime) ? 0.001f * 15f / TotScaleOf(i) : fileBefore;
-        private float FileAfterOf(int i) =>
-            EventHasOwnUnits(i) && !(headerAfter >= 0f && headerAfter <= EventHeaderMath.MaxTime) ? 0.001f * 60f / TotScaleOf(i) : fileAfter;
+        // (no time given is no time before and no end, whatever the event's units)
+        private float FileBeforeOf(int i) => fileBefore;
+        private float FileAfterOf(int i) => fileAfter;
 
         private void EmptyEventArrays(int i)
         {
@@ -1585,7 +1606,7 @@ namespace VirtueCore.SceneLoading
                             // (a transition's: wrapped, not restarted, so it
                             // can run either way)
                             float span = timeBeforeCollision + timeAfterCollision;
-                            if (EventRepeats && span > 0f) elapsedTime = Mathf.Repeat(elapsedTime, span);
+                            if (EventRepeats && span > 0f && !float.IsInfinity(span)) elapsedTime = Mathf.Repeat(elapsedTime, span);
                         }
                         else if (looping)
                         {

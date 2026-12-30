@@ -87,6 +87,7 @@ namespace VirtueCore.Models
             builtOwn = want;
             float s = eventScales != null && index < eventScales.Length && eventScales[index] > 0f ? eventScales[index] : fileScale;
             if (want != null) own = Build((ComponentListWrapper)want, "Event model (event " + index + ")", s);
+            if (want != null) VirtueCore.Shared.LoadingBar.Mark("event " + index + " still objects built");
         }
 
         // Each event's own scale (metres per its length unit, times its

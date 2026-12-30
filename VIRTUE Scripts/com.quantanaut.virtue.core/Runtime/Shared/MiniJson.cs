@@ -157,6 +157,7 @@ namespace VirtueCore.Shared
         {
             private readonly string text;
             private int pos;
+            private int sinceReport;
 
             public Reader(string text)
             {
@@ -248,6 +249,8 @@ namespace VirtueCore.Shared
                 while (true)
                 {
                     result.Add(ReadValue());
+                    // (how far it has got, now and then, for the loading bar)
+                    if (++sinceReport >= 4096) { sinceReport = 0; ReadProgress.Parsing(text, pos); }
                     SkipWhitespace();
                     if (AtEnd) throw Error("Unterminated array");
                     if (text[pos] == ',') { pos++; continue; }
