@@ -72,6 +72,18 @@ namespace VirtueCore.Events
         // then kept above the time it takes, so a frame never waits for one.
         private const double LongestStepWhenSlow = 1.5;
         private double workSeconds;   // how long the last key took, real time
+        private double workPeak;      // the slowest key of late (each key's own, or 0.9 of the one before)
+#if VIRTUE_DEV
+        // (VIRTUE_GLOW_ROOM, development builds: another room, for trying)
+        private static readonly double SlowKeyRoom =
+            double.TryParse(Environment.GetEnvironmentVariable("VIRTUE_GLOW_ROOM"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double room) && room > 0.0 ? room : 2.5;
+#else
+        private const double SlowKeyRoom = 2.5;
+#endif
+#if VIRTUE_DEV
+        private int waitFrames;       // frames the particles waited at a key not yet worked out
+#endif
 #if VIRTUE_DEV
         private double fillPart, cornersPart;
 #endif
@@ -523,8 +535,12 @@ namespace VirtueCore.Events
             // (no longer than the showings allow, whatever the step grew to,
             // a jump's included; unless a key takes longer than that to work
             // out, or than a frame)
+            // (and then with room for a slow key: by the slowest of late,
+            // 2.5 times over. Closer, a key a little slower than the last
+            // left the particles waiting at one key a frame or two and then
+            // all jumping ahead at once.)
             if (step > spanCeiling)
-                step = Math.Max(spanCeiling, rate * Math.Max(frame, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds)));
+                step = Math.Max(spanCeiling, rate * Math.Max(frame, Math.Min(LongestStepWhenSlow, SlowKeyRoom * workPeak)));
 
             // A few particles are simply worked out every frame, as spheres
             // are: keys can't be closer than a frame or so, and a glow round
@@ -581,6 +597,9 @@ namespace VirtueCore.Events
 #endif
                 StartWork(step);
             }
+#if VIRTUE_DEV
+            else if (t > keys[2].time) waitFrames++;
+#endif
             if (moving)
             {
                 SendAhead(false);
@@ -1002,6 +1021,7 @@ namespace VirtueCore.Events
                 else if (error < 0.05) realStep = Math.Min(LongestStep, 1.2 * realStep);
                 // (never shorter than the work, with room to spare)
                 realStep = Math.Max(realStep, Math.Min(LongestStepWhenSlow, 1.6 * workSeconds));
+                workPeak = Math.Max(workSeconds, 0.9 * workPeak);
                 if (shaped)
                 {
                     double thin;
@@ -1014,8 +1034,8 @@ namespace VirtueCore.Events
                     if (thin > WorstThinning) WorstThinning = thin;
                 }
 #if VIRTUE_DEV
-                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3} ceiling={8:F4}",
-                    keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart, spanCeiling));
+                if (Log) Debug.Log(string.Format("[GlowLog] key t={0:F4} span={1:F4} error={2:F3} realStep={3:F3} work={4:F3}s rate={5:F4} fill={6:F3} corners={7:F3} ceiling={8:F4} waits={9}",
+                    keys[3].time, span, error, realStep, workSeconds, rate, fillPart, cornersPart, spanCeiling, waitFrames));
 #endif
             }
             catch (AggregateException ex) { Debug.LogException(ex.InnerException ?? ex); }

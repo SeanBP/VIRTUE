@@ -57,7 +57,7 @@ namespace VirtueCore.Events
         private readonly List<Chunk> chunks = new List<Chunk>();
         private Texture2D tex;
         private bool dataDirty, anyDirty;
-        private Material bubbleMat, textMat;
+        private Material lineMat, bubbleMat, textMat;
 
         // ---- slots ----
 
@@ -124,7 +124,7 @@ namespace VirtueCore.Events
                 c.go.transform.SetParent(transform, false);
                 c.filter = c.go.AddComponent<MeshFilter>();
                 var mr = c.go.AddComponent<MeshRenderer>();
-                mr.sharedMaterials = new[] { bubbleMat, textMat };
+                mr.sharedMaterials = new[] { lineMat, bubbleMat, textMat };
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
                 mr.lightProbeUsage = LightProbeUsage.Off;
@@ -140,6 +140,7 @@ namespace VirtueCore.Events
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp
             };
+            lineMat.SetTexture(TagDataId, tex);
             bubbleMat.SetTexture(TagDataId, tex);
             textMat.SetTexture(TagDataId, tex);
             dataDirty = true;
@@ -154,23 +155,27 @@ namespace VirtueCore.Events
             this.onTop = onTop;
             DontDestroyOnLoad(gameObject);
             var shader = Resources.Load<Shader>("VirtueShaders/NameTagBatch");
+            // (every line before every bubble, and the text last, so no line
+            // crosses a tag, its own or another's)
+            lineMat = new Material(shader) { name = onTop ? "Name Tag Lines (on top)" : "Name Tag Lines", renderQueue = onTop ? 3998 : 2998 };
             bubbleMat = new Material(shader) { name = onTop ? "Name Tag Bubbles (on top)" : "Name Tag Bubbles", renderQueue = onTop ? 3999 : 2999 };
             textMat = new Material(shader) { name = onTop ? "Name Tag Text (on top)" : "Name Tag Text", renderQueue = onTop ? 4000 : 3000 };
             float zTest = onTop ? (float)CompareFunction.Always : (float)CompareFunction.LessEqual;
-            foreach (Material m in new[] { bubbleMat, textMat })
+            foreach (Material m in new[] { lineMat, bubbleMat, textMat })
             {
                 m.SetFloat("_ZTest", zTest);
                 m.SetFloat("_TagHeight", Height);
                 m.SetFloat("_TagLineWidth", LineWidth);
                 m.SetFloat("_TagLineH", NameTagLayout.LineHeight);
             }
-            textMat.mainTexture = NameTagLayout.FontTexture;
+            textMat.mainTexture = lineMat.mainTexture = NameTagLayout.FontTexture;
             NameTagLayout.Rebuilt += OnFontRebuilt;
         }
 
         private void OnFontRebuilt()
         {
             if (textMat != null) textMat.mainTexture = NameTagLayout.FontTexture;
+            if (lineMat != null) lineMat.mainTexture = NameTagLayout.FontTexture;
             foreach (Chunk c in chunks) c.dirty = true;
             anyDirty = true;
         }
@@ -214,13 +219,13 @@ namespace VirtueCore.Events
         private readonly List<Vector2> uv = new List<Vector2>();
         private readonly List<Vector2> slotUv = new List<Vector2>();
         private readonly List<Color32> col = new List<Color32>();
-        private readonly List<int> bubbleTris = new List<int>(), textTris = new List<int>();
+        private readonly List<int> lineTris = new List<int>(), bubbleTris = new List<int>(), textTris = new List<int>();
 
         private void Rebuild(int k)
         {
             Chunk c = chunks[k];
             c.dirty = false;
-            pos.Clear(); uv.Clear(); slotUv.Clear(); col.Clear(); bubbleTris.Clear(); textTris.Clear();
+            pos.Clear(); uv.Clear(); slotUv.Clear(); col.Clear(); lineTris.Clear(); bubbleTris.Clear(); textTris.Clear();
             int end = Mathf.Min((k + 1) * PerChunk, used);
             for (int s = k * PerChunk; s < end; s++)
             {
@@ -250,8 +255,8 @@ namespace VirtueCore.Events
                 pos.Add(new Vector3(0f, -1f, 1f)); pos.Add(new Vector3(0f, 1f, 1f));
                 pos.Add(new Vector3(1f, 1f, 1f)); pos.Add(new Vector3(1f, -1f, 1f));
                 for (int i = 0; i < 4; i++) { uv.Add(NoTexture); slotUv.Add(su); col.Add(White); }
-                textTris.Add(l0); textTris.Add(l0 + 1); textTris.Add(l0 + 2);
-                textTris.Add(l0); textTris.Add(l0 + 2); textTris.Add(l0 + 3);
+                lineTris.Add(l0); lineTris.Add(l0 + 1); lineTris.Add(l0 + 2);
+                lineTris.Add(l0); lineTris.Add(l0 + 2); lineTris.Add(l0 + 3);
             }
             if (c.mesh != null) Destroy(c.mesh);
             c.mesh = null;
@@ -263,9 +268,10 @@ namespace VirtueCore.Events
                 m.SetUVs(0, uv);
                 m.SetUVs(1, slotUv);
                 m.SetColors(col);
-                m.subMeshCount = 2;
-                m.SetTriangles(bubbleTris, 0, false);
-                m.SetTriangles(textTris, 1, false);
+                m.subMeshCount = 3;
+                m.SetTriangles(lineTris, 0, false);
+                m.SetTriangles(bubbleTris, 1, false);
+                m.SetTriangles(textTris, 2, false);
                 // (placed by the shader: never culled)
                 m.bounds = new Bounds(Vector3.zero, Vector3.one * 1e9f);
                 m.UploadMeshData(true);
@@ -282,6 +288,7 @@ namespace VirtueCore.Events
             NameTagLayout.Rebuilt -= OnFontRebuilt;
             foreach (Chunk c in chunks) if (c.mesh != null) Destroy(c.mesh);
             if (tex != null) Destroy(tex);
+            if (lineMat != null) Destroy(lineMat);
             if (bubbleMat != null) Destroy(bubbleMat);
             if (textMat != null) Destroy(textMat);
             if (onTopBatch == this) onTopBatch = null;

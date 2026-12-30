@@ -25,7 +25,7 @@ namespace VirtueCore.Events
         private int slot = -1;
 
         // The one switch for all name tags, the model's and the events'
-        // (the settings menu's button; Mobile and VR: the model menu's),
+        // (the menus' Show Name Tags button),
         // remembered between launches. Off by default, as a large model has
         // thousands of tags; the model's own switch from before carries over.
         private const string ShownKey = "nameTags", OldModelKey = "model.nameTags";

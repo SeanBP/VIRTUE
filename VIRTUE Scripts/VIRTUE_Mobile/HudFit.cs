@@ -18,6 +18,7 @@ public class HudFit : MonoBehaviour
         public Text text;
         public Vector2 rowPos, rowSize, textPos, textSize;
         public HorizontalWrapMode wrap;
+        public VerticalWrapMode vwrap;
     }
 
     private RectTransform hud, time, colorbar;
@@ -69,6 +70,7 @@ public class HudFit : MonoBehaviour
                 rowPos = row.anchoredPosition, rowSize = row.sizeDelta,
                 textPos = text.rectTransform.anchoredPosition, textSize = text.rectTransform.sizeDelta,
                 wrap = text.horizontalOverflow,
+                vwrap = text.verticalOverflow,
             });
         }
         // top row first
@@ -105,6 +107,7 @@ public class HudFit : MonoBehaviour
             r.textRect.anchoredPosition = r.textPos;
             r.textRect.sizeDelta = r.textSize;
             r.text.horizontalOverflow = r.wrap;
+            r.text.verticalOverflow = r.vwrap;
         }
     }
 
@@ -129,6 +132,9 @@ public class HudFit : MonoBehaviour
             r.textRect.anchoredPosition = new Vector2(r.textPos.x - (r.textSize.x - lineWidth) * r.textRect.pivot.x, r.textPos.y);
             r.row.anchoredPosition = new Vector2(r.rowPos.x, r.rowPos.y - drop);
 
+            // (lines past the text's box show: the rows under it move down
+            // for them, so none is cut off)
+            r.text.verticalOverflow = VerticalWrapMode.Overflow;
             r.text.horizontalOverflow = HorizontalWrapMode.Overflow;
             float single = r.text.preferredHeight;
             r.text.horizontalOverflow = HorizontalWrapMode.Wrap;
