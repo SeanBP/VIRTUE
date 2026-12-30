@@ -89,15 +89,15 @@ public class PauseMenu : MonoBehaviour
     }
 
     // The loading and error messages (and the loading bar, centered on
-    // them) sit at the top center of the screen, above the menus, which
-    // would cover the middle, and between the HUD's event text and its time.
+    // them) sit in the middle of the screen, as in Lite: at the top they
+    // ran into the HUD's event text, however many lines it wraps to.
     private void PlaceMessages()
     {
         var box = errorText != null ? errorText.transform.parent as RectTransform : null;
         if (box == null) return;
-        box.anchorMin = box.anchorMax = new Vector2(0.5f, 1f);
-        box.pivot = new Vector2(0.5f, 1f);
-        box.anchoredPosition = new Vector2(0f, -5f);   // centered across the screen
+        box.anchorMin = box.anchorMax = new Vector2(0.5f, 0.5f);
+        box.pivot = new Vector2(0.5f, 0.5f);
+        box.anchoredPosition = Vector2.zero;
     }
 
     // ---- Saved settings ----

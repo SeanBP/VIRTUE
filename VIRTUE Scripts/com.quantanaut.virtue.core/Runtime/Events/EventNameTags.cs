@@ -457,11 +457,17 @@ namespace VirtueCore.Events
         private bool stepped;       // (up and to the right of `at`: no name_position)
         private NameTagBatch batch;
         private int slot = -1;
+        private float alpha;        // (shown now, 0..1: fading in tours)
 
         // The file object the tag is for (a field part's member, or the
         // part's own), and, in a tour, whether the scene lists and shows it.
         public VirtueCore.Models.Components Source { get; set; }
         public bool TourOn { get; set; }
+
+        // In a tour a model tag fades in or out over the scene's fade, with
+        // its parts and lines (set by ActivateComponents); elsewhere it shows
+        // or hides at once, with the Show Names button.
+        public static float TourFadeSeconds { get; set; } = 0.5f;
 
         public void Set(Transform part, string label, Vector3 at, Vector3 end, bool stepped)
         {
@@ -495,7 +501,10 @@ namespace VirtueCore.Events
             }
             bool on = NameTagLabel.Visible && (!NameTagLabel.InTour || TourOn) &&
                       part.gameObject.activeInHierarchy && (partRenderer == null || partRenderer.enabled);
-            if (!on)
+            float target = on ? 1f : 0f;
+            float fade = NameTagLabel.InTour ? TourFadeSeconds : 0f;
+            alpha = fade > 0f ? Mathf.MoveTowards(alpha, target, Time.deltaTime / fade) : target;
+            if (alpha <= 0f)
             {
                 Hide();
                 return;
@@ -505,7 +514,7 @@ namespace VirtueCore.Events
                 batch = NameTagBatch.Get(false);
                 slot = batch.Add(label);
             }
-            batch.Set(slot, part.TransformPoint(at), part.TransformPoint(end), stepped, 1f);
+            batch.Set(slot, part.TransformPoint(at), part.TransformPoint(end), stepped, alpha);
         }
 
         private void Hide()
@@ -513,7 +522,11 @@ namespace VirtueCore.Events
             if (batch != null) batch.Hide(slot);
         }
 
-        private void OnDisable() => Hide();
+        private void OnDisable()
+        {
+            alpha = 0f;
+            Hide();
+        }
 
         private void OnDestroy()
         {

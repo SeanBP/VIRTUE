@@ -584,11 +584,26 @@ namespace VirtueCore.Events
             else if (t > keys[2].time && (working == null || working.IsCompleted || t > keys[3].time))
             {
                 // On to the next pair.
+#if VIRTUE_DEV
+                long swapClock = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                 FinishWork();
+#if VIRTUE_DEV
+                long waited = System.Diagnostics.Stopwatch.GetTimestamp();
+                int unsent = (shown.Length - shownSent) + (shown.Length - readySent);
+#endif
                 Key old = keys[0];
                 keys[0] = keys[1]; keys[1] = keys[2]; keys[2] = keys[3]; keys[3] = next;
                 next = old;
                 SendAhead(true);   // (the rest of it)
+#if VIRTUE_DEV
+                if (Log)
+                {
+                    double tick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    Debug.Log(string.Format("[GlowLog] swap frame {0}: wait {1:F2} ms, send {2:F2} ms ({3} of {4} corners x2 left)",
+                        Time.frameCount, (waited - swapClock) * tick, (System.Diagnostics.Stopwatch.GetTimestamp() - waited) * tick, unsent, shown.Length));
+                }
+#endif
                 slot = 1 - slot;
                 NextMesh();
                 Data free = shown; shown = ready; ready = free;
@@ -602,7 +617,7 @@ namespace VirtueCore.Events
 #endif
             if (moving)
             {
-                SendAhead(false);
+                SendAhead(false, t);
                 KeepStartKeys();
             }
             ShowAt(t, eventTime);
@@ -801,8 +816,10 @@ namespace VirtueCore.Events
             logFrames = 6;
 #endif
 #if VIRTUE_DEV
-            if (Log) Debug.Log(string.Format("[GlowLog] jump t={0:F4} step={1:F4} kept={2} keptSpan={3:F4} jumpSeconds={4:F3} rate={5:F4} fillSeconds={6:F3}",
-                t, step, jumpKept && t >= jump[1].time && t < jump[2].time, jump[2].time - jump[1].time, jumpSeconds, rate, fillSeconds));
+            if (Log) Debug.Log(string.Format("[GlowLog] jump t={0:F4} step={1:F4} kept={2} keptSpan={3:F4} jumpSeconds={4:F3} rate={5:F4} fillSeconds={6:F3} items={7}",
+                t, step, jumpKept && t >= jump[1].time && t < jump[2].time, jump[2].time - jump[1].time, jumpSeconds, rate, fillSeconds, items.Length) +
+                (items.Length <= 4 ? string.Format(" first: size={0:G4} color={1} at={2} batch={3}", items[0].size,
+                    items[0].color != null ? string.Join(",", items[0].color) : "-", PlaceOf(items[0], t), GetHashCode()) : ""));
 #endif
             // (kept keys closer together than the step are only more exact;
             // much further apart, they'd make a poor curve)
@@ -1051,10 +1068,21 @@ namespace VirtueCore.Events
         // of what's left when it's needed. (All at once, it's a stutter.)
         private int shownSent, readySent;
 
-        private void SendAhead(bool all)
+        // (a slice of at least an eighth, or of what's left spread over the
+        // frames until the keys change, t being the clock: with keys a few
+        // frames apart, eighths left half of it to the change's own frame,
+        // a stutter every key)
+        private void SendAhead(bool all, double t = double.NaN)
         {
             int target = (current + 1) % meshes.Length, n = shown.Length;
             int budget = all ? int.MaxValue : Math.Max(32768, n / 8);
+            if (!all && !double.IsNaN(t))
+            {
+                int left = (n - shownSent) + (n - readySent);
+                double perFrame = rate * Math.Max(Time.smoothDeltaTime, 1e-3f);
+                double frames = perFrame > 0.0 ? (keys[2].time - t) / perFrame : 8.0;
+                budget = (int)Math.Max(budget, Math.Ceiling(left / Math.Max(1.0, frames - 1.0)));
+            }
             if (shownSent < n)
             {
                 int count = Math.Min(budget, n - shownSent);

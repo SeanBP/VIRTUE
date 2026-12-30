@@ -169,7 +169,7 @@ public class PauseMenu : MonoBehaviour
     }
 
     private static string NameTagsCaption() =>
-        VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Names" : "Show Names";
 
     // With the name tags' switch in the settings menu, the model menu's own
     // button goes and the rest close up: the model list across the top, the

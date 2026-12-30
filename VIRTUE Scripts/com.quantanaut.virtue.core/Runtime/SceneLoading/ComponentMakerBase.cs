@@ -582,7 +582,9 @@ namespace VirtueCore.SceneLoading
                         VirtueCore.Models.PieceStates.For(detectorParts[kv.Key], kv.Value.Length).FadeTo(kv.Value, seconds);
 
             // The scene's name tags: those of the objects it lists and shows
-            // (only listed objects have tags in a tour: NameTagLabel.TourStaticTags).
+            // (only listed objects have tags in a tour: NameTagLabel.TourStaticTags),
+            // fading in and out with the parts and lines.
+            VirtueCore.Events.ModelNameTag.TourFadeSeconds = seconds;
             for (int i = 0; i < nameTagObjects.Count; i++)
                 if (nameTagObjects[i] != null && nameTagObjects[i].TryGetComponent(out VirtueCore.Events.ModelNameTag tag))
                     tag.TourOn = tag.Source != null && tagged.Contains(tag.Source);
@@ -912,7 +914,7 @@ namespace VirtueCore.SceneLoading
             {
                 nameTagObjects[i].SetActive(false);
             }
-            nameText.text = "Show Name Tags";
+            nameText.text = "Show Names";
             tagsActive = false;
             collidersOn = false;
             modelText.text = "Hide Model";
@@ -1372,7 +1374,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(false);
                 }
-                nameText.text = "Show Name Tags";
+                nameText.text = "Show Names";
             }
             else
             {
@@ -1380,7 +1382,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(true);
                 }
-                nameText.text = "Hide Name Tags";
+                nameText.text = "Hide Names";
             }
             tagsActive = !tagsActive;
         }

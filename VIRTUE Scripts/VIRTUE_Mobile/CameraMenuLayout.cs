@@ -60,7 +60,7 @@ public static class CameraMenuLayout
         void LateUpdate()
         {
             if (label == null) return;
-            string text = VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+            string text = VirtueCore.Events.NameTagLabel.Shown ? "Hide Names" : "Show Names";
             if (label.text != text) label.text = text;
         }
     }

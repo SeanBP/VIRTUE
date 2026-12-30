@@ -104,7 +104,6 @@ Events
 
 == Astrophysics ==
 Models
-  Celestial Sphere: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991)
   Local Universe, Local Universe Overview: real galaxies of the 2MASS Redshift Survey, J. P. Huchra et al., ApJS 199 (2012) 26, with galaxy groups from E. Tempel et al., A&A 618 (2018) A81; the gas between them is modeled from the galaxies' density
 Events
   Cartwheel Galaxy: simplified simulation of the collision, after F. Renaud et al., MNRAS 473 (2018) 585; today's stars from the Webb picture of the Cartwheel (NASA, ESA, CSA, STScI, Webb ERO Production Team); G1 shown as the intruder, one of the proposed companions
@@ -114,7 +113,7 @@ Events
   Cygnus X-1, Cygnus X-1 System: simplified models; masses, star radius and inclination from J. C. A. Miller-Jones et al., Science 371 (2021) 1046; spin from X. Zhao et al., ApJ 908 (2021) 117; jet speed from A. J. Tetarenko et al., MNRAS 484 (2019) 2987
   Gravitational Waves: simplified models. Black hole merger: masses, distance and peak strain of GW150914 from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 116 (2016) 061102; ring distortions amplified. Neutron star mergers: GW170817's masses from B. P. Abbott et al. (LIGO Scientific and Virgo Collaborations), Phys. Rev. Lett. 119 (2017) 161101; its kilonova debris from V. A. Villar et al., ApJL 851 (2017) L21; black hole ringdown from E. Berti, V. Cardoso and C. M. Will, Phys. Rev. D 73 (2006) 064030; the collapse and jet shown early. RBH-1 superkick: superkick from J. A. González et al., Phys. Rev. Lett. 98 (2007) 231101, and M. Campanelli et al., Phys. Rev. Lett. 98 (2007) 231102; RBH-1's speed and mass from P. van Dokkum et al., arXiv:2512.04166; its progenitor's spin from T. Islam, T. Venumadhav and D. Wadekar, arXiv:2601.18986; ring distortions and their one-sidedness amplified
   Rose Galaxy: simplified simulation of the encounter, starting from the model of C. A. M. Coelho, "Dinâmica de braços espirais na interação galáctica simulada de Arp 273", bachelor's thesis, Universidade de São Paulo (2025), and C. A. M. Coelho and G. B. Lima Neto, Bol. SAB 35 (2024) 31; today's stars from the Hubble picture of Arp 273 (NASA, ESA and the Hubble Heritage Team, STScI/AURA); relative speed from G. de Vaucouleurs et al., RC3 (1991); the simulated stars hand over to the picture's in the last 210 million years
-  Sky from the North Pole: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991); positions of the Sun, Moon and planets from the JPL Horizons system, with the DE441 ephemeris of R. S. Park et al., AJ 161 (2021) 105; the Milky Way band is a simplified model
+  Celestial Sphere: stars of the Yale Bright Star Catalogue, D. Hoffleit and W. H. Warren Jr., 5th revised ed. (1991); positions of the Sun, Moon and planets from the JPL Horizons system, with the DE441 ephemeris of R. S. Park et al., AJ 161 (2021) 105; the Milky Way band is a simplified model
 
 == Biochemistry ==
 Events

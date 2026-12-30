@@ -7,16 +7,16 @@ namespace VirtueCore.Events
     // say about moving objects (and an event's still ones, EventModel). Each moving object
     // has a label (EventObject.label): where it is and what it goes by --
     //   * the top file's (the selected event's own, the events' defaults',
-    //     the top level's): "*", or a tag or its name. An event's tags are
-    //     among each of its objects' (SceneFormat), so naming them shows
-    //     the event;
-    //   * an include's: "ALIAS/*", or "ALIAS/tag" and "ALIAS/name".
+    //     the top level's): "*", or a tag (never its name: names are for
+    //     display only). An event's tags are among each of its objects'
+    //     (SceneFormat), so naming them shows the event;
+    //   * an include's: "ALIAS/*", or "ALIAS/tag".
     // A top-level object also goes by its place in its file's objects
     // ("12", "ALIAS/12"; static and moving objects counted together, as the
     // model side counts them: EventObject.list_position).
     //
     // Objects with the same label share it (label 0: the event's own with
-    // no tags and no name), so a stop works out once per label what shows
+    // no tags), so a stop works out once per label what shows
     // and what is outlined.
     //
     // Outside tours, and in tours written before 4.0.0, nothing is filtered
@@ -59,16 +59,19 @@ namespace VirtueCore.Events
             anyOutline = anyTags = false;
         }
 
-        // An object's label (0: the event's own, no tags, no name).
+        // An object's label (0: the event's own, no tags).
         public static int Of(EventObject o)
         {
             if (o == null) return 0;
-            string inc = o.include ?? "", name = o.name ?? "";
+            // (not its name: names are for display only, and a name of its
+            // own split a glow from the batch of the glows round it -- the
+            // Sun's halo and core drifted off its named middle)
+            string inc = o.include ?? "", name = "";
             bool noTags = o.tags == null || o.tags.Length == 0;
             int number = o.top ? o.list_position : -1;
-            if (!o.top && inc.Length == 0 && name.Length == 0 && noTags) return 0;
+            if (!o.top && inc.Length == 0 && noTags) return 0;
             bool noRefTags = o.ref_tags == null || o.ref_tags.Length == 0;
-            string key = (o.top ? "1" : "0") + number + "\u0001" + inc + "\u0001" + name + "\u0001" + (noTags ? "" : string.Join("\u0002", o.tags)) +
+            string key = (o.top ? "1" : "0") + number + "\u0001" + inc + "\u0001" + (noTags ? "" : string.Join("\u0002", o.tags)) +
                          (o.referenced ? "\u0001r" + (noRefTags ? "" : string.Join("\u0002", o.ref_tags)) : "");
             // (files may be read off the main thread)
             lock (entries)

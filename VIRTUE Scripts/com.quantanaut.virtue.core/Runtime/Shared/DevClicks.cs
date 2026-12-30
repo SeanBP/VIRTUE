@@ -13,7 +13,8 @@ namespace VirtueCore.Shared
     // "Script.Method()" calls a method taking nothing (see Press).
     // "!name" saves a screenshot as name.png in the folder VIRTUE_DEV_SHOTS
     // (else the app's data folder); "!quit" quits, after any screenshot of
-    // that frame is written. With these, a Windows build of an edition shows
+    // that frame is written; "!fps=N" logs the next N seconds' frame
+    // times. With these, a Windows build of an edition shows
     // its screens without its device (e.g. Mobile without a phone).
     public sealed class DevClicks : MonoBehaviour
     {
@@ -49,6 +50,7 @@ namespace VirtueCore.Shared
                 else if (name == "!sliders=min" || name == "!sliders=max") SetSliders(name.EndsWith("max"));
                 else if (name == "!count3d") Count3D();
                 else if (name == "!queues") Queues();
+                else if (name.StartsWith("!fps=")) StartCoroutine(Fps(name.Substring(5)));
                 else if (name.StartsWith("!")) StartCoroutine(Shoot(name.Substring(1)));
                 else Press(name);
                 next++;
@@ -101,6 +103,29 @@ namespace VirtueCore.Shared
                       ", meshes " + Resources.FindObjectsOfTypeAll<Mesh>().Length +
                       ", materials " + Resources.FindObjectsOfTypeAll<Material>().Length +
                       ", textures " + Resources.FindObjectsOfTypeAll<Texture2D>().Length);
+        }
+
+        // "!fps=N": the frames of the next N seconds -- how many a second,
+        // the 95th-percentile and longest frame, and how many took over 33 ms
+        // (missed two refreshes at 60 Hz), for checking smoothness.
+        private static System.Collections.IEnumerator Fps(string seconds)
+        {
+            float.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out float span);
+            if (!(span > 0f)) span = 5f;
+            var times = new System.Collections.Generic.List<float>();
+            float start = Time.realtimeSinceStartup;
+            yield return null;
+            while (Time.realtimeSinceStartup - start < span)
+            {
+                times.Add(Time.unscaledDeltaTime);
+                yield return null;
+            }
+            float total = 0f; int slow = 0, late = 0;
+            foreach (float t in times) { total += t; if (t > 0.033f) slow++; if (t > 0.017f) late++; }
+            times.Sort();
+            float At(int pct) => times.Count > 0 ? times[(times.Count - 1) * pct / 100] : 0f;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "DevClicks: fps {0:F1} over {1} frames; p50 {2:F1} ms, p95 {3:F1} ms, max {4:F1} ms, {5} over 17 ms, {6} over 33 ms",
+                times.Count / Mathf.Max(total, 1e-6f), times.Count, 1000f * At(50), 1000f * At(95), 1000f * At(100), late, slow));
         }
 
         // The screen as shown, at the end of this frame.

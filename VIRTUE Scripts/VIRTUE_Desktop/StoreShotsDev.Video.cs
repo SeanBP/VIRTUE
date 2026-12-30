@@ -69,7 +69,11 @@ public partial class StoreShotsDev
         public float explodeTime = -1f;   // > 0: the expand slider's move takes this long, from the start
     }
 
-    [Serializable] private class VPart { public string label; public int[] parts; public float from; public float to; public float fade = 0.4f; }
+    // A part to outline: by position in the model file ("parts", named by
+    // the "label" image), or by file tag ("tags", e.g. "ePIC/ePIC: Solenoid
+    // Magnet"), which instead shows the app's own name tags of its objects,
+    // as a tour scene listing them in objects.outline and objects.name_tags.
+    [Serializable] private class VPart { public string label; public int[] parts; public string[] tags; public float from; public float to; public float fade = 0.4f; }
 
     [Serializable] private class VCue { public int @event; public float start; public float collide = 0.9f; public float end = 5f; }
     [Serializable] private class VLabel { public string path; public float from; public float to = 1e9f; public float fade = 0.4f; }
@@ -81,6 +85,7 @@ public partial class StoreShotsDev
         public float dissolve = 0.8f;
         public bool stills; public int only = -1;
         public float stillsEvery;   // > 0: stills every so many seconds instead of first, middle, last
+        public float stillsUntil = -1f;   // > 0: (with stillsEvery) only a scene's first so many seconds
         public List<VScene> scenes = new List<VScene>();
     }
 
@@ -141,16 +146,43 @@ public partial class StoreShotsDev
             float defaultFov = cam.fieldOfView, defaultNear = cam.nearClipPlane, defaultFar = cam.farClipPlane;
             if (sc.near > 0f) cam.nearClipPlane = sc.near;
             if (sc.far > 0f) cam.farClipPlane = sc.far;
+            // Parts outlined by tag show the app's name tags: as in a tour,
+            // the model is built with tags for only those objects.
+            var tagParts = new List<VPart>();
+            var tagNames = new HashSet<string>();
+            foreach (VPart p in sc.parts)
+                if (p.tags != null && p.tags.Length > 0)
+                {
+                    tagParts.Add(p);
+                    foreach (string g in p.tags) tagNames.Add(g.Substring(g.LastIndexOf('/') + 1));
+                }
+            if (tagParts.Count > 0)
+            {
+                VirtueCore.Events.NameTagLabel.InTour = true;
+                VirtueCore.Events.NameTagLabel.TourTags = true;
+                VirtueCore.Events.NameTagLabel.TourStaticTags = c =>
+                {
+                    if (c?.tags != null) foreach (string g in c.tags) if (g != null && tagNames.Contains(g)) return true;
+                    return c != null && !string.IsNullOrEmpty(c.group) && tagNames.Contains(c.group);
+                };
+            }
             yield return SetUpScene(sc, cam, r => ok = r);
-            if (!ok) { Debug.LogError("[StoreVideo] scene " + si + " failed"); continue; }
+            if (!ok)
+            {
+                Debug.LogError("[StoreVideo] scene " + si + " failed");
+                if (tagParts.Count > 0) VirtueCore.Events.NameTagLabel.InTour = false;
+                continue;
+            }
             var labels = new List<(Texture2D tex, VLabel when)>();
             if (sc.label != null) labels.Add((VideoFrames.LoadTexture(sc.label), new VLabel { from = -1f, fade = 0f }));
             foreach (VLabel l in sc.labels) labels.Add((VideoFrames.LoadTexture(l.path), l));
             // Outlined parts: their name labels and renderers.
             var partLabels = new List<(Texture2D tex, VPart part, List<Renderer> renderers)>();
-            foreach (VPart p in sc.parts) partLabels.Add((VideoFrames.LoadTexture(p.label), p, PartRenderers(p.parts)));
+            foreach (VPart p in sc.parts)
+                if (p.tags == null || p.tags.Length == 0) partLabels.Add((VideoFrames.LoadTexture(p.label), p, PartRenderers(p.parts)));
             string outlined = null;
-            if (partLabels.Count > 0) PrepareOutlines(true);
+            bool outlines = partLabels.Count > 0 || tagParts.Count > 0;
+            if (outlines) PrepareOutlines(true);
 
             int N = Mathf.Max(2, R(sc.duration));
             // The events, by the frame each starts on; the first is already
@@ -175,17 +207,26 @@ public partial class StoreShotsDev
                     float ue = sc.explodeTime > 0f ? Mathf.Clamp01(t / sc.explodeTime) : u;
                     SetExplode(Mathf.Lerp(sc.explode, sc.explodeTo, Ease(ue, 0.8f)));
                 }
-                if (partLabels.Count > 0)
+                if (outlines)
                 {
-                    // The outlines of the parts showing now (they fade over half a second).
+                    // The outlines (and, by tag, name tags) of the parts
+                    // showing now (outlines fade over half a second).
                     var on = new List<int>();
-                    foreach (VPart p in sc.parts) if (t >= p.from && t < p.to) on.AddRange(p.parts);
-                    string key = string.Join(",", on);
+                    var onTags = new List<string>();
+                    foreach (VPart p in sc.parts)
+                    {
+                        if (t < p.from || t >= p.to) continue;
+                        if (p.tags != null && p.tags.Length > 0) onTags.AddRange(p.tags);
+                        else if (p.parts != null) on.AddRange(p.parts);
+                    }
+                    string key = string.Join(",", on) + "|" + string.Join("|", onTags);
                     if (key != outlined)
                     {
                         outlined = key;
                         var ms = new VirtueCore.Tours.ModelSettings { all_components = true };
                         ms.lines_active.AddRange(on);
+                        ms.line_groups.AddRange(onTags);
+                        ms.tag_groups.AddRange(onTags);
                         models.ActivateComponents(ms);
                     }
                 }
@@ -193,7 +234,8 @@ public partial class StoreShotsDev
                 // are culled by distance from where the camera really is.
                 if (sc.path != null && sc.path.Length >= 14) PathPose(cam, sc.path, t, true);
                 yield return new WaitForEndOfFrame();
-                bool needed = !stills || (everyFrames > 0 ? (f % everyFrames == 0 || f == N - 1) : (f == 0 || f == N / 2 || f == N - 1));
+                bool needed = !stills || (everyFrames > 0 ? (f % everyFrames == 0 || f == N - 1) && (spec.stillsUntil <= 0f || t <= spec.stillsUntil)
+                                                          : (f == 0 || f == N / 2 || f == N - 1));
                 if (!needed) continue;
                 if (sc.fov > 0f) cam.fieldOfView = sc.fov;
                 if (sc.path != null && sc.path.Length >= 14) PathPose(cam, sc.path, t, false); else Pose(cam, sc, u);
@@ -262,7 +304,8 @@ public partial class StoreShotsDev
             tail = nextTail;
             foreach (var (tex, _) in labels) Destroy(tex);
             foreach (var (tex, _, _) in partLabels) Destroy(tex);
-            if (partLabels.Count > 0) PrepareOutlines(false);
+            if (outlines) PrepareOutlines(false);
+            if (tagParts.Count > 0) VirtueCore.Events.NameTagLabel.InTour = false;
             ShowHidden();
             Debug.Log($"[StoreVideo] scene {si + 1}/{spec.scenes.Count} '{models.detectorText.text}' {N} frames in {Time.realtimeSinceStartup - t0:0}s");
         }
@@ -298,6 +341,14 @@ public partial class StoreShotsDev
         ShowHidden();
         if (events.Looping) events.StopLoop();
         yield return new WaitUntil(() => (!events.loadingEvent && events.activeCoroutines == 0) || timedOut());
+        // Back to the files' own timing before anything loads: the glow is
+        // readied as it will start, at the playback rate of the moment
+        // (GlowBatch.Prepare), and the last scene's cue left a scene loaded
+        // after another with keys worked out for that rate -- the Milky Way
+        // after the EIC complex at 100 times its own, its first keys 44 Myr
+        // apart and the inner stars swinging about for seconds.
+        events.videoSpeed = -1f;
+        events.videoBefore = -1f;
         // An event file can name its own model, which then replaces the one
         // chosen: "eventsFirst" loads the events, then the model (a scene
         // model such as the IP6 Menagerie, shown with ePIC's events).
@@ -343,7 +394,11 @@ public partial class StoreShotsDev
         if (!string.IsNullOrEmpty(sc.tour) && sc.tourScene >= 0)
         {
             // The parts a tour scene shows (they fade in over half a second).
-            var tour = VirtueCore.Tours.TourFile.FromJson(File.ReadAllText(Path.Combine(Application.streamingAssetsPath, "Tours", sc.tour)));
+            // (a 4.0.0 tour by its path under StreamingAssets, beside its
+            // world; an older one under Tours)
+            string tourPath = Path.Combine(Application.streamingAssetsPath, sc.tour);
+            if (!File.Exists(tourPath)) tourPath = Path.Combine(Application.streamingAssetsPath, "Tours", sc.tour);
+            var tour = VirtueCore.Tours.TourFile.FromJson(File.ReadAllText(tourPath), tourPath);
             models.ActivateComponents(tour.scenes[sc.tourScene].model_settings);
             for (int k = 0; k < 60; k++) yield return null;
         }

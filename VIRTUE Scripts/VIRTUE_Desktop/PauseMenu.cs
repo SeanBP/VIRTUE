@@ -167,7 +167,7 @@ public class PauseMenu : MonoBehaviour
     }
 
     private static string NameTagsCaption() =>
-        VirtueCore.Events.NameTagLabel.Shown ? "Hide Name Tags" : "Show Name Tags";
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Names" : "Show Names";
 
     // The button's name tags are off during a tour (its scenes show the
     // tags their objects.name_tags list, NameTagLabel.InTour) and come back
