@@ -122,11 +122,20 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         }
 
         // Then the models the user added (by path; buildSimModel reads them
-        // from there), marked if a built-in model has the same label.
+        // from there), marked if a built-in model has the same label. Their
+        // pictures and 3D models are assets, as the built-in ones: not
+        // listed, shown through a world file that includes them (they still
+        // load by path, as when just added).
         var kinds = new List<string> { ".json" };
         kinds.AddRange(ImageFiles.Extensions);   // (a picture: a world of that one image)
+        kinds.AddRange(ModelFiles.Extensions);
         foreach (string path in AddedFiles.List("Models", kinds.ToArray()))
         {
+            if (ImageFiles.IsImagePath(path) || ModelFiles.IsModelPath(path))
+            {
+                hiddenFileNames.Add(path);
+                continue;
+            }
             string label = TreeFiles.Bare(path);
             fileNames.Add(path);
             displayNames.Add(displayNames.Contains(label) ? label + " (user)" : label);
@@ -251,7 +260,8 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         {
             RefreshFileList();
             int index = fileNames.IndexOf(added);
-            if (index < 0) return;
+            // (a picture or 3D model: not listed, opened as it is)
+            if (index < 0) { if (hiddenFileNames.Contains(added)) ReloadModelFile(added); return; }
             // Selecting it loads it (the dropdown's onValueChanged); the
             // file already selected (replaced) is loaded again.
             if (fileDropdown.value == index) ReloadSelected(index);

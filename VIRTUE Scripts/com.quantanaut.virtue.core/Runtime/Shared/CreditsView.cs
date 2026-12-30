@@ -10,12 +10,11 @@ namespace VirtueCore.Shared
     // to find the data sources: each edition's Sources.txt, next to its
     // models and events) from Resources/VirtueCredits/Credits.txt.
     //
-    // Built at runtime from the scene's "Credit Display" object, so the
-    // scenes stay as they are: Attach moves that object onto its own overlay
-    // canvas, takes the logo sprites from its images and replaces the rest.
-    // The PauseMenu's Credits() still shows and hides the same object; the
-    // panel's Close button, a click outside it, or Escape (Android's back
-    // button, through the PauseMenu's TryClose) hide it too.
+    // Made at runtime (Make; the scenes have no credits panel), on its own
+    // overlay canvas, with the logos from Resources/CreditsLogos. The
+    // PauseMenu keeps the object Make returns and its Credits() shows and
+    // hides it; the panel's Close button, a click outside it, or Escape
+    // (Android's back button, through the PauseMenu's TryClose) hide it too.
     //
     // Credits.txt markup, one block per line: "# " a section heading, "## "
     // an entry, "> " a line under an entry, anything else a paragraph;
@@ -40,7 +39,7 @@ namespace VirtueCore.Shared
         private const float MaxMessageWidth = 820f;   // a message: a narrower panel
         private const float Margin = 28f;
 
-        // Logo order along the top, by the scene's image names (others after).
+        // Logo order along the top, by the logos' file names (others after).
         private static readonly string[] LogoOrder = { "Riverside", "UCOP", "Cali", "Cal EIC", "ePIC" };
 
         private static readonly Color Accent = new Color(0.55f, 0.8f, 1f, 1f);
@@ -54,12 +53,46 @@ namespace VirtueCore.Shared
         private readonly List<(LayoutElement element, Vector2 size)> logoSizes = new List<(LayoutElement, Vector2)>();
         private float logoInsets;
 
-        // Turns the scene's credits object into the panel. Safe to call more
+        // The credits panel, made here (the scenes have none), hidden until
+        // shown; style gives its font. A Credits.txt line starting "?tag "
+        // shows only when `tags` includes that tag.
+        public static GameObject Make(Text style, params string[] tags)
+        {
+            GameObject credits = NewPanelObject(style);
+            Attach(credits, tags);
+            return credits;
+        }
+
+        // The same in VR, on the menus' grid (see AttachWorld).
+        public static GameObject MakeWorld(Text style, RectTransform menuPanel, RectTransform rowButton, params string[] tags)
+        {
+            GameObject credits = NewPanelObject(style);
+            AttachWorld(credits, menuPanel, rowButton, tags);
+            return credits;
+        }
+
+        // An empty, hidden object for a panel, with a hidden Text in style's
+        // font (Attach takes its font from the object's texts).
+        private static GameObject NewPanelObject(Text style)
+        {
+            var go = new GameObject("Credits", typeof(RectTransform));
+            go.SetActive(false);
+            if (style != null && style.font != null)
+            {
+                var font = new GameObject("Font", typeof(RectTransform));
+                font.transform.SetParent(go.transform, false);
+                font.AddComponent<Text>().font = style.font;
+            }
+            return go;
+        }
+
+        // Turns a credits object into the panel. Safe to call more
         // than once. A Credits.txt line starting "?tag " shows only when
         // `tags` includes that tag (e.g. "platformer" for Desktop and Lite).
         public static void Attach(GameObject credits, params string[] tags)
         {
-            Attach(credits, "Credits", Resource, false, tags);
+            // (as tall as what it holds, up to the screen's height, as the controls)
+            Attach(credits, "Credits", Resource, true, tags);
         }
 
         // A line such as "VIRTUE Desktop v4.0.0" in the panel's top bar, to
@@ -347,9 +380,9 @@ namespace VirtueCore.Shared
                 if (font == null && t.font != null) { font = t.font; break; }
             if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             var logos = new List<(string name, Sprite sprite)>();
-            foreach (Image im in credits.GetComponentsInChildren<Image>(true))
-                if (!fitHeight && im.sprite != null && im.gameObject != credits && im.name != "Background")
-                    logos.Add((im.name, im.sprite));
+            // (the credits' logos: core's Resources/CreditsLogos, named as LogoOrder)
+            if (resource == Resource)
+                foreach (Sprite logo in Resources.LoadAll<Sprite>("CreditsLogos")) logos.Add((logo.name, logo));
             logos.Sort((a, b) => Rank(a.name).CompareTo(Rank(b.name)));
 
             bool wasActive = credits.activeSelf;
@@ -583,7 +616,7 @@ namespace VirtueCore.Shared
                 {
                     if (!firstHeading) Spacer(content, body * 0.6f);
                     firstHeading = false;
-                    Label(content, font, line.Substring(2), fitHeight ? Mathf.RoundToInt(body * 1.25f) : heading, FontStyle.Bold, Accent);
+                    Label(content, font, line.Substring(2), fitHeight && resource != Resource ? Mathf.RoundToInt(body * 1.25f) : heading, FontStyle.Bold, Accent);
                     Rule(content);
                 }
                 else if (line.StartsWith("## "))

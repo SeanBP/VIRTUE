@@ -10,19 +10,19 @@ namespace VirtueCore.SceneLoading
     // The file controls in the settings menu (each edition's FileMenu), laid
     // out by default as Lite has them:
     //
-    //                  Settings Menu
-    //   Tour  Beamline Tour        Volume ----o----
-    //   [ Start Tour ][ Select File ][   Manual   ]
-    //   [   Reset    ][  Controls   ][  Credits   ]
+    //          Settings Menu
+    //   [ Select Tour ][ Select World ]
+    //   [   Manual    ][   Controls   ]
+    //   [    Reset    ][   Credits    ]
     //
-    // The tour in use by name, Start Tour (the scene's, moved here) and Select
-    // File; Move Speed and Sensitivity in the controls window (CreditsView.
+    // Volume, Move Speed and Sensitivity in the controls window (CreditsView.
     // AddSliders); the version line in the credits' top bar.
     //
-    // Select File is the only way in: one file browser (FileBrowser) over
-    // every scene file and tour, in their subject folders (the one-tree
-    // layout, SceneFiles). A picked scene opens; a tour is only selected
-    // (Start Tour starts it).
+    // Select World and Select Tour are the only ways in: one file browser
+    // (FileBrowser) in their subject folders (the one-tree layout,
+    // SceneFiles), listing only worlds or only tours. A picked world opens;
+    // a picked tour starts (through the tour menu's Start Tour, which stays
+    // there, hidden, with its calls).
     //
     // The three lists stay where they are -- the static objects' and animated
     // objects' file dropdowns and the tour dropdown, all hidden -- so loading,
@@ -35,12 +35,12 @@ namespace VirtueCore.SceneLoading
         {
             public string caption;                // "Tour"
             public System.Func<FileBrowser.Source> source;   // (made in the lists' Start)
-            public Text name;                     // its name in the menu (the tour's only)
         }
 
         private readonly List<FileList> lists = new List<FileList>();
         private readonly List<(FileList list, int index)> entries = new List<(FileList, int)>();
         private FileBrowser.Source browser;
+        private bool browsingTours;               // the browser lists tours (Select Tour), else worlds
         protected string lastFolder;              // the folder of the file picked last
         protected ComponentMakerBase models;
         protected EventLoaderBase events;
@@ -69,17 +69,32 @@ namespace VirtueCore.SceneLoading
         // The model and event menus' list rows closed up here (an edition
         // whose menus close them up themselves says no).
         protected virtual bool ClosesUpListRows => true;
-        // Between the caption and the name: "Tour  EIC Tour (Short)".
-        protected virtual string NameGap => "  ";
         // More for the browser (e.g. adding files), once it is made.
         protected virtual void ConfigureBrowser(FileBrowser.Source source) { }
         // A frame after Start, once the lists are made.
         protected virtual void OnListsMade() { }
 
-        protected Text TourName
+        // Select World and Select Tour: copies of `like` (a settings button)
+        // without its calls, named and lettered so, opening the browser.
+        protected Button[] SelectButtons(GameObject like)
         {
-            get => lists.Count > 2 ? lists[2].name : null;
-            set { if (lists.Count > 2) lists[2].name = value; }
+            var made = new Button[2];
+            for (int k = 0; k < 2; k++)
+            {
+                bool tours = k == 1;
+                string caption = tours ? "Select Tour" : "Select World";
+                var b = Instantiate(like, settings, false).GetComponent<Button>();
+                b.name = caption;
+                for (int i = 0; i < b.onClick.GetPersistentEventCount(); i++)
+                    b.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+                b.onClick.RemoveAllListeners();
+                if (tours) b.onClick.AddListener(OpenTours); else b.onClick.AddListener(OpenWorlds);
+                b.gameObject.SetActive(true);
+                Text t = b.GetComponentInChildren<Text>(true);
+                if (t != null) t.text = caption;
+                made[k] = b;
+            }
+            return made;
         }
 
         // ---- Setup ----
@@ -129,8 +144,7 @@ namespace VirtueCore.SceneLoading
             };
             ConfigureBrowser(browser);
 
-            if (!LaysOutBeforeStart && !LayOutMenu()) yield break;
-            ShowNames();
+            if (!LaysOutBeforeStart) LayOutMenu();
         }
 
         // ---- The settings menu (Lite's layout; an edition may lay it out
@@ -147,58 +161,47 @@ namespace VirtueCore.SceneLoading
             Slider volume = settings.Find("Audio Slider")?.GetComponent<Slider>();
             Slider speed = settings.Find("Speed")?.GetComponent<Slider>();
             Slider sensitivity = settings.Find("Sensitivity")?.GetComponent<Slider>();
-            Text captionStyle = SliderRow.CaptionOf(volume != null ? volume : speed) ?? style;
 
-            // Start Tour (with its calls) and Select File.
-            RectTransform start = startTour;
-            start.SetParent(settings, false);
-            Cell(start, manual, manual.anchoredPosition, style);
-            Button select = Copy(manual, "Select File", reset, manual.anchoredPosition.y, style);
-            select.onClick.AddListener(OpenBrowser);
+            // Select Tour and Select World, as Manual (without its calls).
+            Button[] select = SelectButtons(manual.gameObject);
+            RectTransform tourButton = (RectTransform)select[1].transform, worldButton = (RectTransform)select[0].transform;
+            Cell(tourButton, manual, manual.anchoredPosition, style);
+            Cell(worldButton, manual, manual.anchoredPosition, style);
 
-            // Three columns as wide as the longest caption, the right column's
-            // right edge and the gap between columns as the scene has them.
+            // Two columns, as the event menu's: its cells' width and the gap
+            // between them (else as wide as the longest caption, with the
+            // scene's gap), the right column's right edge where the scene
+            // has it. From the bottom row up:
+            //   [Reset] [Credits]
+            //   [Manual] [Controls]
+            //   [Select Tour] [Select World]
+            // with the title above, the menu no taller than that, its bottom
+            // level with the navigation menu's (SettingsMenuLayout).
             float width = CellWidth(style, reset.sizeDelta.x);
             float gap = (reset.anchoredPosition.x - reset.pivot.x * reset.sizeDelta.x)
                       - (manual.anchoredPosition.x + (1f - manual.pivot.x) * manual.sizeDelta.x);
+            if (EventMenuCells(out float eventWidth, out float eventGap))
+            {
+                width = Mathf.Max(width, eventWidth);
+                gap = eventGap;
+            }
+            if (gap <= 0f) gap = 4f;
             float rightEdge = reset.anchoredPosition.x + (1f - reset.pivot.x) * reset.sizeDelta.x;
-            float Column(int i) => rightEdge - (2 - i) * (width + gap) - width * 0.5f;   // centers, left to right
+            float Column(int i) => rightEdge - (1 - i) * (width + gap) - width * 0.5f;   // centers, left to right
             void Put(RectTransform rt, int column, int fromBottom)
             {
                 rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
                 rt.anchoredPosition = new Vector2(Column(column) + (rt.pivot.x - 0.5f) * width, bottom + fromBottom * row);
             }
-            Put(start, 0, 1); Put((RectTransform)select.transform, 1, 1); Put(manual, 2, 1);
-            Put(reset, 0, 0); Put(controls, 1, 0); Put(credits, 2, 0);
+            Put(tourButton, 0, 2); Put(worldButton, 1, 2);
+            Put(manual, 0, 1); Put(controls, 1, 1);
+            Put(reset, 0, 0); Put(credits, 1, 0);
 
-            // The top row: Volume on the right (its slider 4/5 of a column),
-            // the tour's name in the rest, on one line (a long name shrinks).
-            float top = bottom + 2f * row;
-            // Both captions in the buttons' size, so the name has room.
-            int textSize = style != null ? style.fontSize : captionStyle.fontSize;
-            float left = Column(0) - width * 0.5f, nameRight = rightEdge;
-            if (volume != null)
-            {
-                Text caption = SliderRow.CaptionOf(volume);
-                if (caption != null) caption.fontSize = textSize;
-                float captionWidth = caption == null ? 0f
-                    : (caption.preferredWidth >= 1f ? caption.preferredWidth : caption.text.Length * caption.fontSize * 0.6f) * caption.transform.localScale.x + 4f;
-                float sliderLeft = rightEdge - width * 0.8f;
-                nameRight = sliderLeft - SliderRow.Gap - captionWidth;
-                SliderRow.Place(volume, sliderLeft, rightEdge, top, caption, nameRight);
-            }
-            Text name = TourName = NameText(captionStyle);
-            name.fontSize = name.resizeTextMaxSize = textSize;
-            name.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(textSize * 0.6f));
-            var nameRect = (RectTransform)name.transform;
-            nameRect.anchorMin = nameRect.anchorMax = new Vector2(1f, 0f);
-            nameRect.pivot = new Vector2(0f, 0.5f);
-            nameRect.sizeDelta = new Vector2(nameRight - 2f * SliderRow.Gap - left, Mathf.Min(row, name.fontSize * 1.3f));
-            nameRect.anchoredPosition = new Vector2(left, top);
-
-            // Move Speed and Sensitivity into the controls window.
-            CreditsView.AddSliders(ControlsWindow, speed, sensitivity);
-
+            // Volume (Desktop's music), Speed and Sensitivity into the
+            // controls window: the menu has no row left for them.
+            var moved = new List<Slider>();
+            foreach (Slider sl in new[] { volume, speed, sensitivity }) if (sl != null) moved.Add(sl);
+            CreditsView.AddSliders(ControlsWindow, moved.ToArray());
             // The version line into the credits.
             if (settings.Find("Version") is Transform version)
             {
@@ -216,10 +219,29 @@ namespace VirtueCore.SceneLoading
                     Text t = b.GetComponentInChildren<Text>(true);
                     if (t != null && t.text != null && t.text.Trim() == "Tour Menu") { RemoveNavButton(b.gameObject); break; }
                 }
-            RearrangeSettings(nameRect);
+            RearrangeSettings(null);
             return true;
         }
 
+        // The event menu's cell width and the gap between its two columns
+        // (its Replay and Pause buttons, side by side), for the settings
+        // menu's grid. False if it isn't found.
+        private bool EventMenuCells(out float cellWidth, out float cellGap)
+        {
+            cellWidth = cellGap = 0f;
+            if (settings == null || settings.parent == null) return false;
+            foreach (Transform m in settings.parent)
+            {
+                if (m == settings || !(m is RectTransform menu)) continue;
+                RectTransform replay = ButtonCalled(menu, "Replay"), pause = ButtonCalled(menu, "Pause");
+                if (replay == null || pause == null || Mathf.Abs(replay.anchoredPosition.y - pause.anchoredPosition.y) > 1f) continue;
+                if (Mathf.Abs(menu.localScale.x - settings.localScale.x) > 0.001f) return false;
+                cellWidth = replay.sizeDelta.x;
+                cellGap = Mathf.Abs(pause.anchoredPosition.x - replay.anchoredPosition.x) - cellWidth;
+                return cellWidth > 1f;
+            }
+            return false;
+        }
         protected static RectTransform ButtonCalled(RectTransform menu, string caption)
         {
             foreach (Button b in menu.GetComponentsInChildren<Button>(true))
@@ -259,7 +281,7 @@ namespace VirtueCore.SceneLoading
         }
 
         // The grid's columns: as wide as the longest caption, at least `least`.
-        private static readonly string[] Captions = { "Start Tour", "Select File", "Manual", "Reset", "Controls", "Credits" };
+        private static readonly string[] Captions = { "Select Tour", "Select World", "Manual", "Reset", "Controls", "Credits" };
         private const float CaptionPadding = 10f;
 
         private static float CellWidth(Text style, float least)
@@ -273,65 +295,29 @@ namespace VirtueCore.SceneLoading
             return Mathf.Ceil(need);
         }
 
-        private Text NameText(Text style)
-        {
-            var go = new GameObject("Tour File", typeof(RectTransform));
-            go.transform.SetParent(settings, false);
-            var text = go.AddComponent<Text>();
-            text.font = style != null ? style.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.color = style != null ? style.color : Color.white;
-            int size = style != null ? style.fontSize : 14;
-            text.fontSize = size;
-            text.alignment = TextAnchor.MiddleLeft;
-            text.supportRichText = true;
-            text.horizontalOverflow = HorizontalWrapMode.Wrap;
-            text.verticalOverflow = VerticalWrapMode.Truncate;
-            text.resizeTextForBestFit = true;   // a long name shrinks (the box is one line tall)
-            text.resizeTextMaxSize = size;
-            text.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(size * 0.6f));
-            text.raycastTarget = false;
-            return text;
-        }
-
-        // "Tour  EIC Tour (Detailed)": what the list's dropdown shows (also a
-        // file loaded without being listed, e.g. by a tour).
-        protected void ShowNames()
-        {
-            foreach (FileList l in lists)
-            {
-                if (l.name == null) continue;
-                FileBrowser.Source s = l.source();
-                TMP_Dropdown d = s != null ? s.dropdown : null;
-                string shown = d != null && d.captionText != null ? d.captionText.text : "";
-                if (shown.EndsWith(" (user)")) shown = shown.Substring(0, shown.Length - 7);
-                shown = shown.Substring(shown.LastIndexOf('/') + 1);   // the file's own name, not its folders
-                if (string.IsNullOrWhiteSpace(shown)) shown = "None";
-                string text = "<b>" + l.caption + "</b>" + NameGap + shown;
-                if (l.name.text != text) l.name.text = text;
-            }
-        }
-
-        protected virtual void Update()
-        {
-            if (settings != null && settings.gameObject.activeInHierarchy) ShowNames();
-        }
-
         // ---- The browser ----
-        // (protected, so DevClicks "FileMenu.OpenBrowser()" finds it)
-        protected void OpenBrowser()
-        {
-            if (browser != null) FileBrowser.Open(browser, lastFolder ?? "");
-        }
+        // (protected, so DevClicks "FileMenu.OpenWorlds()" finds them)
+        protected void OpenWorlds() => OpenBrowser(false);
+        protected void OpenTours() => OpenBrowser(true);
+        private string lastTourFolder;            // the folder of the tour picked last
 
-        // Every list's entries, afresh (files may be added and removed). The
-        // event list is left out: it has the same scene files as the model
-        // list, and Pick sends those with events there.
+        private void OpenBrowser(bool tours)
+        {
+            if (browser == null) return;
+            browsingTours = tours;
+            browser.title = tours ? "Tours" : "Worlds";
+            FileBrowser.Open(browser, (tours ? lastTourFolder : lastFolder) ?? "");
+        }
+        // The browsed list's entries, afresh (files may be added and removed):
+        // the tours, or the worlds. The event list is left out: it has the
+        // same world files as the model list, and Pick sends those with
+        // events there.
         private void ListEntries()
         {
             entries.Clear();
             foreach (FileList l in lists)
             {
-                if (l == lists[1]) continue;
+                if (l == lists[1] || (l == lists[2]) != browsingTours) continue;
                 FileBrowser.Source s = l.source();
                 int n = s != null && s.dropdown != null ? s.dropdown.options.Count : 0;
                 for (int i = 0; i < n; i++) entries.Add((l, i));
@@ -375,18 +361,30 @@ namespace VirtueCore.SceneLoading
             return k >= 0 && events.BrowserSource.dropdown.value == k;
         }
 
-        // As from the list's own browser: the selected file again reloads it;
-        // another is selected, and it loads. One scene at a time: a scene file
-        // with events goes to the event list (which loads its static objects
-        // too); any other to the model list, after the previous scene's
-        // animated objects are cleared (its own, if any, then load with it).
+        // A tour is selected and starts at once (the tour menu's Start Tour,
+        // with its calls). A world, as from the list's own browser: the
+        // selected file again reloads it; another is selected, and it loads.
+        // One world at a time: a world file with events goes to the event
+        // list (which loads its static objects too); any other to the model
+        // list, after the previous world's animated objects are cleared (its
+        // own, if any, then load with it).
         private void Pick(int i)
         {
             if (i < 0 || i >= entries.Count) return;
             var (l, j) = entries[i];
             string p = Path(i);
             int slash = p.LastIndexOf('/');
-            lastFolder = slash > 0 ? p.Substring(0, slash) : "";
+            string folder = slash > 0 ? p.Substring(0, slash) : "";
+            if (l == lists[2])
+            {
+                lastTourFolder = folder;
+                TMP_Dropdown tours = l.source().dropdown;
+                tours.value = j;
+                tours.RefreshShownValue();
+                startTour.GetComponent<Button>()?.onClick.Invoke();
+                return;
+            }
+            lastFolder = folder;
             if (l == lists[0])
             {
                 string full = models.FullPathOf(j);
@@ -397,7 +395,6 @@ namespace VirtueCore.SceneLoading
             FileBrowser.Source s = l.source();
             if (s.dropdown.value == j) s.reselected?.Invoke(j);
             else s.dropdown.value = j;
-            ShowNames();
         }
 
         // The browser's Remove: an added file off its own list.
@@ -409,13 +406,14 @@ namespace VirtueCore.SceneLoading
 #if VIRTUE_DEV
         // For checks (DevClicks "FileMenu.PickNamed=Scenes|Rose Galaxy"):
         // picks the first file of that name, as the browser would ("Tours|..."
-        // a tour, any other folder text a scene file).
+        // a tour, which then starts; any other folder text a world file).
         public void PickNamed(string spec)
         {
             int bar = spec.IndexOf('|');
             if (bar < 0 || browser == null) return;
             string folder = spec.Substring(0, bar), name = spec.Substring(bar + 1);
             FileBrowser.TryClose();   // (a pick closes the browser)
+            browsingTours = folder == "Tours";
             ListEntries();
             for (int i = 0; i < entries.Count; i++)
             {

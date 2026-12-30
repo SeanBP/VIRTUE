@@ -9,16 +9,15 @@ using VirtueCore.Shared;
 // rows 3 apart):
 //
 //              Settings Menu
-//   Tour  EIC Tour (Detailed)
-//   [   Reset    ][   Start Tour    ]
-//   [  Credits   ][   Select File   ]
+//   [   Reset    ][   Select Tour   ]
+//   [  Credits   ][  Select World   ]
 //   [  Controls  ] Volume ----o----
 //
-// The tour in use by name (in the version line's row), Start Tour (the
-// scene's, moved here) and Select File (new) in the right column, on the
-// scene's rows; the version line moved into the credits' top bar. Laid out
-// a frame after the scene's Start. Added in code, so the scene isn't
-// edited. (The name tags' switch is in the camera menu: PauseMenu.)
+// Select Tour and Select World (new) in the right column; the rows start
+// in the version line's row (the version line moved into the credits' top
+// bar), and the panel is a row shorter. Laid out a frame after the scene's
+// Start. Added in code, so the scene isn't edited. (The name tags' switch
+// is in the camera menu: PauseMenu.)
 public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 {
     // VR uses the 4.0.0 one-tree layout (SceneFiles): scene files and tours
@@ -80,7 +79,6 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 
     // VR's menus close up their own rows (top down), here.
     protected override bool ClosesUpListRows => false;
-    protected override string NameGap => "   ";
 
     // In the settings menu's colors (the tour menu isn't shown in VR).
     protected override void ConfigureBrowser(FileBrowser.Source source)
@@ -99,46 +97,32 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         RectTransform panel = settings.Find("Panel") as RectTransform;
         if (reset == null || credits == null || controls == null || volume == null || panel == null) return false;
 
-        // The scene's rows: the version's under the title is the tour's,
-        // then Reset's and the two under it. The right column is the volume
-        // slider's cell in the scene (its x and width, in menu units).
-        float tourY = reset.anchoredPosition.y + Row;
-        float row1 = reset.anchoredPosition.y, row2 = row1 - Row, row3 = row2 - Row;
+        // The scene's rows, from the version's under the title (the version
+        // goes into the credits) down: Reset's and the one under it. The
+        // right column is the volume slider's cell in the scene (its x and
+        // width, in menu units).
+        float row1 = reset.anchoredPosition.y + Row, row2 = row1 - Row, row3 = row2 - Row;
         float rightX = volume.anchoredPosition.x, rightWidth = volume.sizeDelta.x * volume.localScale.x;
+        reset.anchoredPosition = new Vector2(reset.anchoredPosition.x, row1);
         credits.anchoredPosition = new Vector2(reset.anchoredPosition.x, row2);
         controls.anchoredPosition = new Vector2(reset.anchoredPosition.x, row3);
         PauseMenu.PlaceSliderInCell(volume, row3, 55f);
 
-        // Start Tour (with its calls) and Select File (a copy of Reset
-        // without its call) in the right column, as Reset's buttons.
-        RectTransform start = startTour;
-        start.SetParent(settings, false);
-        start.anchorMin = reset.anchorMin;
-        start.anchorMax = reset.anchorMax;
-        start.pivot = reset.pivot;
-        start.localScale = reset.localScale;
-        start.sizeDelta = new Vector2(rightWidth / reset.localScale.x, reset.sizeDelta.y);
-        start.anchoredPosition = new Vector2(rightX, row1);
-        start.gameObject.SetActive(true);
-        Letter(start, reset);
-
-        var select = Instantiate(reset.gameObject, settings, false).GetComponent<Button>();
-        select.name = "Select File";
-        for (int i = 0; i < select.onClick.GetPersistentEventCount(); i++)
-            select.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
-        select.onClick.RemoveAllListeners();
-        select.onClick.AddListener(OpenBrowser);
-        var selectRect = (RectTransform)select.transform;
-        selectRect.sizeDelta = new Vector2(rightWidth / selectRect.localScale.x, selectRect.sizeDelta.y);
-        selectRect.anchoredPosition = new Vector2(rightX, row2);
-        Text selectText = select.GetComponentInChildren<Text>(true);
-        if (selectText != null) { selectText.text = "Select File"; selectText.horizontalOverflow = HorizontalWrapMode.Overflow; }
-
-        // The tour's name across the row above them, from Start Tour's left
-        // edge to Select File's right edge.
-        float left = reset.anchoredPosition.x - reset.pivot.x * reset.sizeDelta.x * reset.localScale.x;
-        float rightEdge = selectRect.anchoredPosition.x + (1f - selectRect.pivot.x) * selectRect.sizeDelta.x * selectRect.localScale.x;
-        TourName = NameText(reset, left, rightEdge, tourY);
+        // Select Tour and Select World (copies of Reset without its call) in
+        // the right column, as Reset's buttons. The tour menu's Start Tour
+        // stays there, hidden, and starts a picked tour.
+        Button[] select = SelectButtons(reset.gameObject);
+        float[] rows = { row2, row1 };   // (select[0] is Select World)
+        for (int k = 0; k < 2; k++)
+        {
+            var rt = (RectTransform)select[k].transform;
+            rt.sizeDelta = new Vector2(rightWidth / rt.localScale.x, rt.sizeDelta.y);
+            rt.anchoredPosition = new Vector2(rightX, rows[k]);
+            Text t = select[k].GetComponentInChildren<Text>(true);
+            if (t != null) t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        }
+        // The row left empty at the bottom goes.
+        Grow(panel, -Row);
 
         // The version line into the credits panel's top right corner, as the
         // other editions have it in their credits' top bar.
@@ -161,47 +145,6 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         if (pause.navigationMenu != null && pause.navigationMenu.transform.Find("Tour Menu Button") is Transform tourButton)
             RemoveNavButton(tourButton.gameObject);
         return true;
-    }
-
-    // Lettered as another button (font and size).
-    private static void Letter(RectTransform button, RectTransform like)
-    {
-        Text t = button.GetComponentInChildren<Text>(true), l = like.GetComponentInChildren<Text>(true);
-        if (t == null || l == null) return;
-        t.font = l.font;
-        t.fontSize = l.fontSize;
-        t.color = l.color;
-        var tr = (RectTransform)t.transform;
-        var lr = (RectTransform)l.transform;
-        tr.localScale = lr.localScale;
-        tr.sizeDelta = lr.sizeDelta;
-        tr.anchoredPosition = lr.anchoredPosition;
-    }
-
-    // "Tour  EIC Tour (Detailed)": a caption made from a settings button
-    // (its look, without its background or click), stretched across the row.
-    private Text NameText(RectTransform like, float left, float right, float y)
-    {
-        Graphic titleColour = settings.Find("MenuTitle")?.GetComponent<Graphic>();
-        Text text = EventSpeedRow.MakeCaption(like.GetComponent<Button>(), titleColour,
-            new Vector2((left + right) / 2f, y), "Tour File");
-        if (text == null) return null;
-        var rt = (RectTransform)text.transform.parent;
-        float scale = Mathf.Max(1e-6f, rt.localScale.x);
-        float widen = (right - left) / scale / Mathf.Max(1e-6f, rt.sizeDelta.x);
-        rt.pivot = new Vector2(0.5f, rt.pivot.y);
-        rt.sizeDelta = new Vector2((right - left) / scale, rt.sizeDelta.y);
-        var tr = (RectTransform)text.transform;
-        if (tr.anchorMin == tr.anchorMax) tr.sizeDelta = new Vector2(tr.sizeDelta.x * widen, tr.sizeDelta.y);
-        text.alignment = TextAnchor.MiddleLeft;
-        text.supportRichText = true;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        text.resizeTextForBestFit = true;   // a long name shrinks
-        text.resizeTextMaxSize = text.fontSize;
-        text.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(text.fontSize * 0.6f));
-        text.raycastTarget = false;
-        return text;
     }
 
     // ---- The other menus (laid out from the top down) ----
@@ -233,7 +176,7 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
     }
 
 #if VIRTUE_DEV
-    // For checks: the Select File button pressed (DevMenuShots).
-    public void DevOpenBrowser() => OpenBrowser();
+    // For checks: the Select World button pressed (DevMenuShots).
+    public void DevOpenBrowser() => OpenWorlds();
 #endif
 }

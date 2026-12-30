@@ -76,7 +76,7 @@ public class PauseMenu : MonoBehaviour
         componentMaker = FindAnyObjectByType<ComponentMaker>();
         eventLoader = FindAnyObjectByType<EventLoader>();
         ErrorMessage.EnableClickToDismiss(errorText);
-        VirtueCore.Shared.CreditsView.Attach(credits);
+        credits = VirtueCore.Shared.CreditsView.Make(errorText);   // (made here: the scene has no credits panel)
         VirtueCore.Shared.CreditsView.AttachControls(controls, "lite");
 
         // The data folder (Browse / Open / Default) is in the file windows'

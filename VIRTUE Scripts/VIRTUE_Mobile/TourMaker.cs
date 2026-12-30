@@ -166,7 +166,9 @@ public class TourMaker : MonoBehaviour, ITourStage
 
     // A picked tour file kept (AddedFiles) and selected; the File menu's Add
     // File calls this for a file it found to be a tour (FileKinds).
-    public void AddPickedFile(string path)
+    // `selected` runs once the added tour is listed and selected (the File
+    // menu then starts it).
+    public void AddPickedFile(string path, System.Action selected = null)
     {
         if (errorText != null) errorText.text = "";
         if (!string.Equals(Path.GetExtension(path), ".json", System.StringComparison.OrdinalIgnoreCase))
@@ -180,6 +182,7 @@ public class TourMaker : MonoBehaviour, ITourStage
             int index = tourPaths.FindIndex(p => p != null && string.Equals(p, added, System.StringComparison.OrdinalIgnoreCase));
             if (index >= 0) tourDropdown.value = index;
             tourDropdown.RefreshShownValue();
+            if (index >= 0) selected?.Invoke();
         }, message => { if (errorText != null) errorText.text = message; });
     }
 

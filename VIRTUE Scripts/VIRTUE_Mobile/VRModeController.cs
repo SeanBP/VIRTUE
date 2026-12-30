@@ -229,7 +229,7 @@ public class VRModeController : MonoBehaviour
         {
             Debug.LogWarning("[VRMode] VR Reset View Button not found; no calibrate button added.");
         }
-        CreditScanIcon();
+        // (the scan icon's credit, CC BY 4.0: Credits.txt's "viewer" line, shown on Mobile)
 
         if (reset != null)
         {
@@ -545,25 +545,6 @@ public class VRModeController : MonoBehaviour
         image.preserveAspect = true;
         image.raycastTarget = false;
         return button;
-    }
-
-    // The scan icon's licence (CC BY 4.0) asks for credit: one line in the
-    // credits panel, after TriLib's (added here, so the scene is untouched).
-    private void CreditScanIcon()
-    {
-        const string after = "TriLib 2: Ricardo Reis";
-        const string credit = "Viewer icon: Font Awesome Free (CC BY 4.0)";
-        if (pauseMenu == null || pauseMenu.credits == null) return;
-        foreach (Text t in pauseMenu.credits.GetComponentsInChildren<Text>(true))
-        {
-            int i = t.text.IndexOf(after, System.StringComparison.Ordinal);
-            if (i < 0 || t.text.Contains(credit)) continue;
-            int end = i + after.Length;
-            while (end < t.text.Length && t.text[end] == ' ') end++;   // the scene has a trailing space
-            t.text = t.text.Substring(0, i) + after + "\n" + credit + t.text.Substring(end);
-            return;
-        }
-        Debug.LogWarning("[VRMode] Credits text not found; scan icon not credited.");
     }
 
     // Opens Google's code scanner for the viewer's QR code (Android only).

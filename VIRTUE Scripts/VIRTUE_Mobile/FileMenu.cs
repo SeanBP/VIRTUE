@@ -8,19 +8,18 @@ using VirtueCore.Shared;
 // needs: the menu on the phone's grid (MenuGrid), and Add File (the native
 // file picker).
 //
-//           Settings Menu
-//      Volume     ------o------
-//   Tour  EIC Tour (Detailed)
-//   [ Start Tour ][ Select File ]
-//   [   Reset    ][   Credits   ]
+//            Settings Menu
+//      Volume      ------o------
+//   [ Select Tour ][ Select World ]
+//   [    Reset    ][   Credits    ]
 //
-// Four rows, as the model and event menus, and the navigation menu, one
-// button shorter, as tall as they are. Laid out after every Awake and before
+// Three rows and the title, level with the navigation menu's bottom (no
+// taller than its rows need). Laid out after every Awake and before
 // any Start (PauseMenu.Start records where the menus are). The model and
 // event menus close up their own list rows (ComponentMaker, EventLoader).
 public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 {
-    private const int Rows = 4;   // as the model and event menus
+    private const int Rows = 3;
 
     // Again each time the scene reloads (Settings > Reset reloads it, and
     // the File menu goes with the old scene).
@@ -62,11 +61,10 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
 
     protected override bool LaysOutBeforeStart => true;
     protected override bool ClosesUpListRows => false;
-    protected override string NameGap => "   ";
 
     // ---- The menu, on the grid ----
-    // Bottom up: Reset and Credits, Start Tour and Select File, the tour's
-    // name across both columns, the Volume row; the title above them.
+    // Bottom up: Reset and Credits, Select Tour and Select World, the Volume
+    // row; the title above them.
     protected override bool LayOutMenu()
     {
         RectTransform menu = settings;
@@ -90,21 +88,16 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         MenuGrid.Place(menu, "Credits", MenuGrid.Right, 0);
         var resetRect = (RectTransform)reset.transform;
 
-        // Start Tour (with its calls) and Select File, a copy of it without
-        // them, sized and lettered as the settings buttons.
-        start.transform.SetParent(menu, false);
-        start.transform.localScale = reset.transform.localScale;
-        Restyle(start, reset);
-        MenuGrid.Place(menu, "Start Tour", MenuGrid.Left, 1);
-        var select = Instantiate(start.gameObject, menu, false).GetComponent<Button>();
-        select.name = "Select File";
-        for (int i = 0; i < select.onClick.GetPersistentEventCount(); i++)
-            select.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
-        select.onClick.RemoveAllListeners();
-        select.onClick.AddListener(OpenBrowser);
-        Text selectText = select.GetComponentInChildren<Text>(true);
-        if (selectText != null) selectText.text = "Select File";
-        MenuGrid.Place(menu, "Select File", MenuGrid.Right, 1);
+        // Select Tour and Select World: copies of the tour menu's Start Tour
+        // without its calls (it stays there, hidden, and starts a picked
+        // tour), sized and lettered as the settings buttons.
+        foreach (Button select in SelectButtons(start.gameObject))
+        {
+            select.transform.localScale = reset.transform.localScale;
+            Restyle(select, reset);
+        }
+        MenuGrid.Place(menu, "Select Tour", MenuGrid.Left, 1);
+        MenuGrid.Place(menu, "Select World", MenuGrid.Right, 1);
 
         // Volume: the caption in the left cell, the slider in the right one.
         if (volume != null)
@@ -120,8 +113,6 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
             rt.anchoredPosition = new Vector2(MenuGrid.Right, MenuGrid.RowY(Rows - 1));
             EventSpeedRow.FitHandleToCell(volume, resetRect);
         }
-
-        TourName = NameRow("Tour", 2);
         return true;
     }
 
@@ -141,34 +132,6 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         t.resizeTextForBestFit = l.resizeTextForBestFit;
         t.resizeTextMaxSize = l.resizeTextMaxSize;
         t.resizeTextMinSize = l.resizeTextMinSize;
-    }
-
-    private Text NameRow(string caption, int row)
-    {
-        var go = new GameObject(caption + " File", typeof(RectTransform));
-        go.transform.SetParent(settings, false);
-        var rt = (RectTransform)go.transform;
-        rt.anchorMin = startTour.anchorMin;
-        rt.anchorMax = startTour.anchorMax;
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        float inset = MenuGrid.Margin * 2f;   // the text in from the panel's edges
-        rt.sizeDelta = new Vector2(MenuGrid.Both - 2f * inset, MenuGrid.Row);
-        rt.anchoredPosition = new Vector2(MenuGrid.Middle, MenuGrid.RowY(row));
-        var text = go.AddComponent<Text>();
-        Text buttonText = settings.Find("Reset")?.GetComponentInChildren<Text>(true);
-        text.font = titleText != null ? titleText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        text.color = titleText != null ? titleText.color : Color.white;
-        int size = buttonText != null ? buttonText.fontSize : 24;
-        text.fontSize = size;
-        text.alignment = TextAnchor.MiddleLeft;
-        text.supportRichText = true;
-        text.horizontalOverflow = HorizontalWrapMode.Wrap;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
-        text.resizeTextForBestFit = true;   // a long name shrinks, then takes two lines
-        text.resizeTextMaxSize = size;
-        text.resizeTextMinSize = Mathf.Max(1, Mathf.RoundToInt(size * 0.6f));
-        text.raycastTarget = false;
-        return text;
     }
 
     // ---- The browser: in the settings menu's colors, with Add File and
@@ -196,7 +159,14 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
             {
                 case "Models": lastFolder = ""; events.ClearEventFile(); ((ComponentMaker)models).AddPickedFile(path); break;
                 case "Events": lastFolder = ""; ((EventLoader)events).AddPickedFile(path); break;
-                case "Tours": lastFolder = ""; tours.AddPickedFile(path); break;
+                case "Tours":
+                    // Started at once, as a tour picked in the window.
+                    tours.AddPickedFile(path, () =>
+                    {
+                        FileBrowser.TryClose();
+                        startTour.GetComponent<Button>()?.onClick.Invoke();
+                    });
+                    break;
                 default:
                     if (models.errorText != null)
                         models.errorText.text = "Not a VIRTUE scene or tour file";

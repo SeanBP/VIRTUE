@@ -427,11 +427,14 @@ def scan_event(unpol, polar, wsig, eps, spins, seed):
         objs.append(box([0, round(y, 4), GZ - 0.08], [0, round(y, 4), GZ + 0.08], 0.02, [0.8, 0.8, 0.8, 0.6]))
         objs.append({"type": "name_tag", "text": ("1 GeV", "10 GeV", "100 GeV", "1 TeV", "10 TeV", "100 TeV", "1 PeV")[k],
                      "position": [0, round(y, 4), round(GZ - 0.3, 4)]})   # the tick's label, beyond its outer end
+    # the scale's heading: the beam energy that would give the same collision energy on a proton at rest; the top
+    # of the scale is the EIC's electron-gold reach with gold's density folded in, not a beam energy (Sean 2026-12-29)
+    objs.append({"type": "name_tag", "text": "Fixed-target equivalent energy", "position": [0, round(Y0 + DY + 0.3, 4), GZ]})
     objs.append({"type": "curve", "thickness": 0.07, "color": [1.0, 1.0, 1.0, 0.9], "segment": 1e9, "time": [-1e30, 1e30],
                  "position": ["0", f"{Y0}+s*({DY}*{LU}/{LA:.5f})", f"{GZ}"]})
     print(("polarized" if spins else "unpolarized") + ": slots, partons shown per species", counts, "objects", len(objs))
-    return {"text": {"body": ("Polarized" if spins else "Unpolarized") + " proton: collision energy from 0 to the EIC and back"},
-            "loop": True, "functions": {"w0(a0,a1,a2)": "a0*sin(PI*(t-a1)/a2)**2"}, "objects": objs}
+    return {"text": {"body": ("Polarized" if spins else "Unpolarized") + " proton: fixed-target equivalent energy, 0 to EIC e+Au and back"},
+            "functions": {"w0(a0,a1,a2)": "a0*sin(PI*(t-a1)/a2)**2"}, "objects": objs}
 
 # ================================================================ main
 def main():

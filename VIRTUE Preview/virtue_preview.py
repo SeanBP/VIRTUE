@@ -1288,6 +1288,42 @@ def outside(boundary, units, U):
 OBJECT_TYPES = ("hits", "clusters", "tracks", "particles", "jets", "blocks", "hexahedrons", "lines")
 
 
+def _floated(v):
+    """numbers in keyframe rows as floats (vformat's spline writer takes floats only)"""
+    if isinstance(v, list):
+        return [_floated(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _floated(x) for k, x in v.items()}
+    return float(v) if isinstance(v, int) and not isinstance(v, bool) else v
+
+
+def unkeyed(o):
+    """an object with its keyframed values ({"keys": [[t, ...], ...], "interp"}) as the formulas of t they stand
+    for (the core's cubic Hermite / linear pieces, holding the end values outside the key range); a keyed
+    position or path also sets the object's time to the keys' range (within its own time, if it has one)."""
+    import vformat
+    if not any(vformat._has_keys(v) for k, v in o.items() if k != "time"):
+        return o
+    o = dict(o)
+    for k, v in list(o.items()):
+        if k == "time" or not vformat._has_keys(v):
+            continue
+        if k in ("position", "path") and isinstance(v, dict) and isinstance(v.get("keys"), list) and v["keys"]:
+            ts = [float(r[0]) for r in v["keys"] if isinstance(r, list) and r]
+            lo, hi = min(ts), max(ts)
+            t = o.get("time")
+            if isinstance(t, list) and len(t) == 2:
+                lo, hi = max(lo, float(t[0])), min(hi, float(t[1]))
+            elif isinstance(t, (int, float)) and not isinstance(t, bool):
+                lo = max(lo, float(t))
+            o["time"] = [lo, hi]
+        w = vformat._keys_as_text(_floated(v))
+        if k == "path" and isinstance(w, list) and len(w) == 3:
+            w = dict(zip("xyz", w))
+        o[k] = w
+    return o
+
+
 def build_event(header, ev, time=None):
     """the event's objects (the header's object lists are drawn with every event), as they stand at `time` (in
     the file's time unit; None: fully played -- objects with one time are shown, ones with a [start, end] range
@@ -1309,7 +1345,7 @@ def build_event(header, ev, time=None):
         out = []
         for j, o in enumerate((header.get(kind) or []) + (ev.get(kind) or [])):
             try:
-                out += [with_defaults(m, D.get(kind)) for m in expand(o, collections, ang, f"{kind} {j}")]
+                out += [unkeyed(with_defaults(m, D.get(kind))) for m in expand(o, collections, ang, f"{kind} {j}")]
             except KeyError as e:
                 raise SystemExit(f"{kind} {j}: no collection named {e.args[0]!r} in header.collections")
         return out
@@ -1526,7 +1562,8 @@ def build_event(header, ev, time=None):
             if isinstance(col, list) and any(isinstance(v, str) for v in col):   # channels that are formulas of t
                 col = [min(1.0, max(0.0, compile_formula(v, names, f"particle {k}, color")(tt))) if isinstance(v, str)
                        else v for v in col]
-            rgba = parse_color(col, [1, 1, 1, 1])
+            rgba = list(parse_color(col, [1, 1, 1, 1]))
+            rgba += [1.0] * (4 - len(rgba))                       # [r, g, b]: opaque
             gv = b.get("glow")
             g = glow_amount(compile_formula(gv, names, f"particle {k}, glow")(tt) if isinstance(gv, str) else gv)
             if size > 0 and (len(rgba) < 4 or rgba[3] > 0.002):

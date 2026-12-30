@@ -116,7 +116,9 @@ namespace VirtueCore.Shared
             // file already has.
             public string Label;
             public string FullPath;
-            // A JSON file whose header says "hidden": true.
+            // A JSON file whose header says "hidden": true, or a picture or 3D
+            // model: assets, shown only through the world files that include
+            // them (they still load by name).
             public bool Hidden;
             public bool User;
         }
@@ -183,6 +185,7 @@ namespace VirtueCore.Shared
         }
 
         private static bool IsHidden(string full) =>
+            ModelFiles.IsModelPath(full) || ImageFiles.IsImagePath(full) ||
             string.Equals(Path.GetExtension(full), ".json", StringComparison.OrdinalIgnoreCase) && FileHeaderFlags.IsHidden(full);
 
         public static bool SameFolder(string a, string b)

@@ -3,6 +3,7 @@
 <b>Supervisor:</b> Prof. Kenneth Barish
 <b>Logo:</b> Justyna Babinska "JustaSuta"
 <b>TriLib 2:</b> Ricardo Reis, ricardoreis.net/trilib-2
+?viewer <b>Viewer icon:</b> Font Awesome Free (CC BY 4.0)
 This work was supported by the University of California, Office of the President.
 ?music # Music
 ?music Tracks by Kevin MacLeod (incompetech.com), licensed under CC BY 4.0 (creativecommons.org/licenses/by/4.0): “Arcadia”, “Beauty Flow”, “Brittle Rille”, “Clean Soul”, “Deliberate Thought”, “Dreams Become Real”, “Eternal Hope”, “Floating Cities”, “Frost Waltz”, “Lightless Dawn”.
