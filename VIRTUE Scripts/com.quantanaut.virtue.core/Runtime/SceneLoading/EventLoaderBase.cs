@@ -58,12 +58,27 @@ namespace VirtueCore.SceneLoading
 
         // While looping, an event's clock stops at its end (time after) and
         // holds there until the loop moves on (EventHeaderMath.MinLoopSeconds).
-        private float LoopClock(float t) =>
-            looping || EventRepeats ? Mathf.Min(t, timeBeforeCollision + timeAfterCollision) : t;
+        // With Loop: Off, or in a tour scene that doesn't loop, it stops at
+        // the last change of the event's objects (EventSpan), or at its end if
+        // that comes first, so the event holds its last frame instead of
+        // running on past it. (Not the platformer's quiet file: its token
+        // fireworks play out and go, as they always have.)
+        private float LoopClock(float t)
+        {
+            if (looping || EventRepeats) return Mathf.Min(t, timeBeforeCollision + timeAfterCollision);
+            if (inTour ? tourLoop : loopMode != LoopMode.Off || Quiet) return t;
+            double last = lastChange != null && iEvt >= 0 && iEvt < lastChange.Length ? lastChange[iEvt] : double.PositiveInfinity;
+            double stop = timeBeforeCollision + System.Math.Max(System.Math.Min((double)timeAfterCollision, last), -timeBeforeCollision);
+            return double.IsInfinity(stop) || double.IsNaN(stop) ? t : Mathf.Min(t, (float)stop);
+        }
+
+        // Each event's last change (EventSpan.LastChange), in its time unit.
+        private double[] lastChange;
 
         // ---- Looping ----
         // The event menu's Loop button cycles three modes, its label naming
-        // the current one: Off (an event plays once), One (it repeats in
+        // the current one: Off (an event plays once and holds its last
+        // frame: LoopClock), One (it repeats in
         // place) and All (at its end the next starts, the last
         // going round to the first). It starts at All, in every edition (VR,
         // which has no Loop button, always goes through every event); Replay, Next, Previous
@@ -1163,6 +1178,7 @@ namespace VirtueCore.SceneLoading
                     try
                     {
                         ParseEnergyScale(eventDataWrapper.events[i].event_data, i);
+                        lastChange[i] = EventSpan.LastChange(eventDataWrapper.events[i], eventDataWrapper.header?.particles);
                         (hitObjects[i], hitTime[i]) = EventGeometry.CreateHitObjects(eventDataWrapper.events[i].hits, TotScaleOf(i), EventGeometry.MakeMaterial);
                     }
                     catch (Exception ex) { eventOk = false; ReportEventLoadError(ex, i); }
@@ -1411,6 +1427,8 @@ namespace VirtueCore.SceneLoading
             clusterTime = new float[numEvents][];
             jetTime = new float[numEvents][];
             trackTime = new List<float>[numEvents];
+            lastChange = new double[numEvents];
+            for (int i = 0; i < numEvents; i++) lastChange[i] = double.PositiveInfinity;
 
             // Pre-filled with empty (non-null) placeholders rather than left
             // null, so that if the per-event loading loop bails out early on a

@@ -399,6 +399,11 @@ namespace VirtueCore.Shared
             float titleWidth = width - 2f * m - closeWidth - gap - (addWidth > 0f ? addWidth + gap : 0f);
             Text title = NewText("Title", window, src.title, Mathf.Round(fontSize * 1.3f), ink, TextAnchor.MiddleLeft);
             Place((RectTransform)title.transform, m, y, titleWidth, row);
+            // One line, smaller if need be ("Worlds" broke as "Worl/ds" on narrow portrait phones).
+            // (Best fit off, or preferredWidth measures at its smallest size and it overflows.)
+            title.resizeTextForBestFit = false;
+            title.horizontalOverflow = HorizontalWrapMode.Overflow;
+            while (title.fontSize > 8 && title.preferredWidth > titleWidth) title.fontSize--;
             if (src.addFile != null)
             {
                 Button add = NewButton("Add File", window, "Add File");
