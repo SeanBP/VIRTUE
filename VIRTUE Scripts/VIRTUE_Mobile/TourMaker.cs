@@ -351,15 +351,8 @@ public class TourMaker : MonoBehaviour, ITourStage
         // Every tour in the tree (TreeFiles), by its path there.
         List<string> files = TreeFiles.List(SceneFiles.IsTourPath);
 
-        if (files.Count == 0)
-        {
-            if (errorText != null)
-                errorText.text = "No tour files found";
-
-            Debug.LogError("No tour files found");
-            return;
-        }
-
+        // No old-style tour files is normal (tours are world files); the
+        // list is then empty, as in the other editions.
         tourDropdown.ClearOptions();
         tourFiles.Clear();
         tourPaths.Clear();

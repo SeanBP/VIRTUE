@@ -442,9 +442,8 @@ namespace VirtueCore.Shared
                 canvas.sortingOrder = messageSource != null ? 510 : 500;   // (a message over the credits)
                 CanvasScaler scaler = root.AddComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
                 scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-                scaler.matchWidthOrHeight = 1f;
+                root.AddComponent<ShortSide>().Fit();
                 root.AddComponent<GraphicRaycaster>();
             }
 
@@ -473,6 +472,27 @@ namespace VirtueCore.Shared
             if (view.OnGrid) { view.margin = 0f; view.PlaceOnGrid(); }
             view.Build(font, title, resource, logos, tags ?? new string[0]);
             credits.SetActive(wasActive);
+        }
+
+        // A screen panel's canvas is CanvasHeight units on the screen's short
+        // side, so a phone held upright shows it as large as held sideways
+        // (matching the height upright squeezed it to a sliver).
+        private sealed class ShortSide : MonoBehaviour
+        {
+            private CanvasScaler scaler;
+            private bool? portrait;
+
+            public void Fit()
+            {
+                if (scaler == null) scaler = GetComponent<CanvasScaler>();
+                bool now = Screen.height > Screen.width;
+                if (scaler == null || portrait == now) return;
+                portrait = now;
+                scaler.referenceResolution = now ? new Vector2(CanvasHeight, CanvasHeight * 16f / 9f) : new Vector2(CanvasHeight * 16f / 9f, CanvasHeight);
+                scaler.matchWidthOrHeight = now ? 0f : 1f;
+            }
+
+            private void Update() => Fit();
         }
 
         private static int Rank(string name)

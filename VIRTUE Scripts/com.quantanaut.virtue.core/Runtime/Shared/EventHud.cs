@@ -340,6 +340,7 @@ namespace VirtueCore.Shared
             float screenH = vr ? VrUnitsHigh : Screen.height;   // (anchors: the whole screen)
             double t = Shader.GetGlobalFloat(EventNowId);
             placedRects.Clear();
+            placedUp.Clear();
             // (each where it's meant to be first; then placed nearest its
             // anchor's edge first, so a text pushes those meant below it,
             // whatever their order in the list)
@@ -362,7 +363,7 @@ namespace VirtueCore.Shared
                 r = Clamp(r, safe);
                 if (!vr) r = Clear(r, safe);
                 Place(it, r, t);
-                if (!it.image && !string.IsNullOrWhiteSpace(it.text)) placedRects.Add(r);
+                if (!it.image && !string.IsNullOrWhiteSpace(it.text)) { placedRects.Add(r); placedUp.Add(it.anchor.y < 0.5f); }
                 foreach (Item child in it.items) PlaceInFrame(child, r.size, t, H, safe.width);
             }
 #if VIRTUE_DEV
@@ -484,14 +485,24 @@ namespace VirtueCore.Shared
         private static readonly List<Rect> placedRects = new List<Rect>();
         private static readonly List<(int index, Rect meant, float fromEdge)> order = new List<(int index, Rect meant, float fromEdge)>();
 
+        // A text also never sits nearer its edge than an earlier one from
+        // the same edge in the same columns: one moved off a control (the
+        // phone's Menu corner, a wide text held upright) keeps the texts
+        // placed after it beyond it, as meant, not in the room it left.
+        private static readonly List<bool> placedUp = new List<bool>();
+
         private static Rect Stack(Rect r, bool up, float gap)
         {
             for (int pass = 0; pass < 32; pass++)
             {
                 bool moved = false;
-                foreach (Rect b in placedRects)
+                for (int i = 0; i < placedRects.Count; i++)
                 {
-                    if (!r.Overlaps(b)) continue;
+                    Rect b = placedRects[i];
+                    bool hit = r.Overlaps(b);
+                    if (!hit && placedUp[i] == up && r.xMin < b.xMax && b.xMin < r.xMax)
+                        hit = up ? r.yMin < b.yMax : r.yMax > b.yMin;
+                    if (!hit) continue;
                     r.y = up ? b.yMax + gap : b.yMin - gap - r.height;
                     moved = true;
                 }
@@ -513,6 +524,15 @@ namespace VirtueCore.Shared
         // each shown control it covers, staying in the safe area.
         private static readonly List<Rect> shownAvoid = new List<Rect>();
 
+        // A text showing nothing (such as the old clock label, when the clock
+        // is a HUD text) takes no room.
+        private static bool BlankText(RectTransform a)
+        {
+            if (a.TryGetComponent(out TMPro.TMP_Text tmp)) return string.IsNullOrWhiteSpace(tmp.text);
+            if (a.TryGetComponent(out UnityEngine.UI.Text text)) return string.IsNullOrWhiteSpace(text.text);
+            return false;
+        }
+
         private static Rect Clear(Rect r, Rect safe)
         {
             avoid.RemoveAll(a => a == null);
@@ -520,7 +540,7 @@ namespace VirtueCore.Shared
             bool hit = false;
             foreach (RectTransform a in avoid)
             {
-                if (!a.gameObject.activeInHierarchy) continue;
+                if (!a.gameObject.activeInHierarchy || BlankText(a)) continue;
                 Rect b = ScreenRect(a);
                 if (b.width <= 0f) continue;
                 shownAvoid.Add(b);

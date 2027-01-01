@@ -22,15 +22,21 @@ untagged ones) and written out on each scene. The tour's library functions
 and params are kept.
 
 Usage:
-  python tour_to_world.py TOUR.vtour.json [...] [--write] [--keep-old-include]
+  python tour_to_world.py TOUR.vtour.json [...] [--write] [--keep-old-include] [--mobile]
   python tour_to_world.py FOLDER [--write]          (every *.vtour.json under it)
 
 Without --write it prints what it would write and every warning. With
 --write it writes NAME.virtue.json beside the tour; the tour itself is left
 for the caller to retire. --keep-old-include keeps the include's .vworld.json
 name (by default it is renamed to .virtue.json, as upgrade_v4_names.py
-renames the files).
+renames the files). --mobile writes the tour text at the sizes of Mobile's
+old tour text box (larger, for phones).
 """
+
+# The tour text (title, text) sizes and text width, in the screen's short
+# side: the desktop editions' old tour text box, or Mobile's (--mobile).
+TEXT_SIZES = {"title": 0.039, "text": 0.03, "width": 0.8}
+MOBILE_TEXT_SIZES = {"title": 0.048, "text": 0.048, "width": 1.37}
 import json
 import os
 import re
@@ -399,9 +405,9 @@ def hud_texts(text, own_hud_tags, hide_all):
     # bottom, the title just above it -- meant a little higher, so it is
     # placed after the text and stacks above it however many lines it wraps to)
     items.append({"type": "text", "tags": "Title", "text": title or "", "anchor": "bottom_left",
-                  "position": [0.026, 0.023], "size": 0.039})
+                  "position": [0.026, 0.023], "size": TEXT_SIZES["title"]})
     items.append({"type": "text", "tags": "Text", "text": body or "", "anchor": "bottom_left",
-                  "position": [0.026, 0.022], "size": 0.03, "width": 0.8})
+                  "position": [0.026, 0.022], "size": TEXT_SIZES["text"], "width": TEXT_SIZES["width"]})
     if hide_all:
         # (the tour hid the scene's HUD: its own items left blank)
         have = {t.lower() for it in items for t in as_list(it["tags"])}
@@ -566,6 +572,8 @@ def dump(root):
 def main(argv):
     write = "--write" in argv
     keep = "--keep-old-include" in argv
+    if "--mobile" in argv:
+        TEXT_SIZES.update(MOBILE_TEXT_SIZES)
     paths = [a for a in argv if not a.startswith("--")]
     tours = []
     for p in paths:
