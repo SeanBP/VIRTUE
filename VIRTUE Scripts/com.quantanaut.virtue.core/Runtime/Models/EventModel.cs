@@ -35,6 +35,8 @@ namespace VirtueCore.Models
             public readonly List<Components> sources = new List<Components>();
             // per line: the part it outlines (-1: none found)
             public readonly List<int> lineOwner = new List<int>();
+            // (from here on in lines: edges the file asks for, Components.wire 1)
+            public int wireFrom = int.MaxValue;
         }
 
         private static EventModel instance;
@@ -162,7 +164,10 @@ namespace VirtueCore.Models
                 int p = b.lineOwner[k];
                 bool shown = p < 0 || Shows(b, p);
                 bool outlined = p >= 0 && Outlines(b, p);
-                l.SetActive(shown && (wire || outlined));
+                // (edges the file asks for: on, or where a scene's "show"
+                // picks -- its outline list -- the ones it picks)
+                if (k >= b.wireFrom) l.SetActive(shown && (outlined || !EventLabels.AnyOutline));
+                else l.SetActive(shown && (wire || outlined));
             }
         }
 
@@ -223,6 +228,8 @@ namespace VirtueCore.Models
                              : !string.IsNullOrEmpty(src?.group) ? new[] { src.group } : null);
             }
             b.lines.AddRange(r.LineObjects);
+            b.wireFrom = b.lines.Count;
+            b.lines.AddRange(r.WireObjects);
             foreach (GameObject l in b.lines)
             {
                 int owner = -1;

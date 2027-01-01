@@ -162,6 +162,7 @@ namespace VirtueCore.Tours
         public IEnumerator Open()
         {
             int first = FirstStop;
+            StopFollowing();
             if (first < 0) yield break;
             Stop = first;
             Moving = false;
@@ -174,6 +175,7 @@ namespace VirtueCore.Tours
             if (!IsFree(first)) stage.PlaceCamera(StopPosition(first), StopFocus(first));
             yield return null;
             Arrive(first, s, true);
+            if (tour.world) Follow(first);
         }
 
         public IEnumerator Next() => tour.world ? WorldGo(1) : Go(1);
@@ -195,6 +197,7 @@ namespace VirtueCore.Tours
             int from = Moving ? target : Stop;
             target = Wrap(from + dir);
             if (!Moving) stage.Leaving();
+            StopFollowing();
             Moving = true;
             Stop = from;
             TourScene s = scenes[target];
@@ -249,6 +252,50 @@ namespace VirtueCore.Tours
             Stop = target;
             Moving = false;
             Arrive(target, s, true);
+            Follow(target);
+        }
+
+        // ---- a world scene whose camera changes with its clock (formulas
+        // of t, Sean 2027-01-01): placed every frame from the scene's time
+        // while it plays, from its arrival until the next move starts or the
+        // file stops playing.
+        private sealed class Follower : MonoBehaviour
+        {
+            public Action tick;
+            private void LateUpdate() => tick?.Invoke();
+        }
+
+        private static Follower follower;
+        private static readonly int EventNowId = Shader.PropertyToID("_VirtueEventNow");
+
+        private static void StopFollowing()
+        {
+            if (follower != null) follower.tick = null;
+        }
+
+        private void Follow(int s)
+        {
+            StopFollowing();
+            CameraSettings cs = scenes[s]?.camera_settings;
+            if (cs == null || cs.free || (cs.movingPosition == null && cs.movingFocus == null)) return;
+            if (follower == null)
+            {
+                var go = new GameObject("Scene Camera Follower") { hideFlags = HideFlags.HideInHierarchy };
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                follower = go.AddComponent<Follower>();
+            }
+            double[] p = cs.FilePosition(tour.header), f = cs.FileFocus(tour.header);
+            follower.tick = () =>
+            {
+                if (!VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying) { StopFollowing(); return; }
+                double t = Shader.GetGlobalFloat(EventNowId);
+                for (int k = 0; k < 3; k++)
+                {
+                    if (cs.movingPosition != null) p[k] = cs.movingPosition[k](t);
+                    if (cs.movingFocus != null) f[k] = cs.movingFocus[k](t);
+                }
+                stage.PlaceCamera(CameraSettings.ToWorld(p[0], p[1], p[2], tour.header), CameraSettings.ToWorld(f[0], f[1], f[2], tour.header));
+            };
         }
 
         // The camera now, in file coordinates: Camera.main, its focus straight

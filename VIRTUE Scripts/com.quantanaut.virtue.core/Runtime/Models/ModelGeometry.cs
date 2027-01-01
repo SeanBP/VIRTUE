@@ -25,6 +25,9 @@ namespace VirtueCore.Models
     {
         public List<GameObject> DetectorParts;
         public List<GameObject> LineObjects;
+        // The edges of parts whose file asks for them (Components.wire 1):
+        // on whatever the lines switch says.
+        public List<GameObject> WireObjects;
         public List<GameObject> NameTagObjects;
         public List<GameObject> Pivots;
         // Components that were skipped, one message each, worded for the
@@ -1517,6 +1520,7 @@ namespace VirtueCore.Models
             {
                 DetectorParts = new List<GameObject>(),
                 LineObjects = new List<GameObject>(),
+                WireObjects = new List<GameObject>(),
                 NameTagObjects = new List<GameObject>(),
                 Pivots = new List<GameObject>(),
                 Warnings = new List<string>(),
@@ -1840,7 +1844,27 @@ namespace VirtueCore.Models
             else for (int i = 0; i < members.Count; i++) result.Pieces.Add(new BuiltPiece { Part = part, Slot = i, Source = members[i] });
             result.DetectorParts.Add(piece.Piece);
             result.Sources.Add(source);
-            result.LineObjects.AddRange(piece.Lines);
+            // (its edges: the lines switch's, or by the file's "wireframe" --
+            // always, in their color, or none at all)
+            int wire = members == null && source != null ? source.wire : 0;
+            if (wire == 0 || piece.Lines == null) { if (piece.Lines != null) result.LineObjects.AddRange(piece.Lines); }
+            else if (wire < 0)
+            {
+                foreach (GameObject l in piece.Lines)
+                    if (l != null) { l.transform.SetParent(null, false); UnityEngine.Object.Destroy(l); }
+            }
+            else
+            {
+                float[] wc = source.wire_color;
+                foreach (GameObject l in piece.Lines)
+                {
+                    if (l == null) continue;
+                    if (wc != null && wc.Length >= 3 && l.TryGetComponent(out LineRenderer lr))
+                        lr.startColor = lr.endColor = new Color(wc[0], wc[1], wc[2], wc.Length > 3 ? wc[3] : 1f);
+                    l.SetActive(true);
+                }
+                result.WireObjects.AddRange(piece.Lines);
+            }
             if (piece.MoreTags != null)
                 foreach (NameTagResult tag in piece.MoreTags)
                 {

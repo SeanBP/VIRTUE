@@ -61,6 +61,12 @@ namespace VirtueCore.Models
         // Optional ("accept_light"): an opaque part lit by the scene's
         // lights (EventMaterials.AcceptLight); off by default.
         public bool accept_light;
+        // Its edges (the refined 4.0.0 layout's "wireframe"): 1 drawn always
+        // (where the scene's "show" picks them), -1 none; 0 (older files):
+        // outlines that follow the lines switch. wire_color: r, g, b, a
+        // (null: white).
+        public int wire;
+        public float[] wire_color;
         public string name = "";
         // Optional label a tour can use to show or outline every part that
         // carries it, instead of listing the parts by number. Never shown.

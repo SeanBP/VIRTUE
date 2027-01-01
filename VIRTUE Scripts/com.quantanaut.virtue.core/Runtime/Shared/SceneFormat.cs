@@ -48,7 +48,7 @@ namespace VirtueCore.Shared
         public static bool IsScene(Dictionary<string, object> root)
         {
             if (root == null) return false;
-            if (root.ContainsKey("library") || root.ContainsKey("objects")) return true;
+            if (root.ContainsKey("library") || root.ContainsKey("objects") || root.ContainsKey("defaults")) return true;
             if (root.TryGetValue("header", out object h) && h is Dictionary<string, object> header && header.ContainsKey("include"))
                 return true;
             if (root.TryGetValue("events", out object ev) && ev is List<object> events)
@@ -1960,6 +1960,8 @@ namespace VirtueCore.Shared
             lock (upgraded)
             {
                 if (upgraded.TryGetValue(root, out _)) return;
+                // (the refined layout, read as the one below: RefinedFormat)
+                RefinedFormat.Normalize(root);
                 bool tour = root.ContainsKey("scenes");
                 StripInfo(root);
                 if (tour) UpgradeTour(root); else UpgradeWorld(root);
@@ -2646,7 +2648,9 @@ namespace VirtueCore.Shared
                     {
                         if (!named.TryGetValue(name, out var list)) named[name] = list = new List<string>();
                         list.Add(text);
-                        if (Uses(text, "t") || Uses(text, "s") || text.IndexOf("time[", StringComparison.Ordinal) >= 0) changing.Add(name);
+                        // (position[..] and focus[..]: a transition's two cameras, known as it plays)
+                        if (Uses(text, "t") || Uses(text, "s") || text.IndexOf("time[", StringComparison.Ordinal) >= 0 ||
+                            text.IndexOf("position[", StringComparison.Ordinal) >= 0 || text.IndexOf("focus[", StringComparison.Ordinal) >= 0) changing.Add(name);
                     }
                     // (keyframes: a value of t, read as a function: Functions)
                     else if (kv.Value is Dictionary<string, object> kd && kd.ContainsKey("keys")) changing.Add(name);
@@ -2793,6 +2797,7 @@ namespace VirtueCore.Shared
             "type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
             "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file", "accept_light",
             "bubble",   // (a text object's: Resolver.Make)
+            "wire", "wire_color",   // (RefinedFormat: a shape's edges drawn, 1, or not, -1; their color)
             "name_position", "name_size", "name_color", "name_bubble", GroupTag, LabelTagsKey, LabelStyleKey   // (the file's "text", as NameTags reads it)
         };
 
@@ -3144,7 +3149,11 @@ namespace VirtueCore.Shared
                                       Func<Dictionary<string, object>> ps, string where)
         {
             if (e.TryGetValue("transition", out object trv))
-                oe[SceneTransitionKey] = CompiledTransition(TransitionField(trv, where), cx, ps, where);
+            {
+                // (null: its own, switching at once, over any default's -- RefinedFormat)
+                if (trv == null) oe.Remove(SceneTransitionKey);
+                else oe[SceneTransitionKey] = CompiledTransition(TransitionField(trv, where), cx, ps, where);
+            }
             else if (!oe.ContainsKey(SceneTransitionKey))
             {
                 var tr = e.TryGetValue(TaggedTransitionKey, out object tt) ? tt as Dictionary<string, object> : scenesTransition;
@@ -3178,16 +3187,50 @@ namespace VirtueCore.Shared
                 }
             var o = new Dictionary<string, object>();
             if (cd.TryGetValue("projection", out object pj)) o["projection"] = pj;
-            if (IsTransitionCamera(cd, cx))
-                throw new FormatException(where + ": a scene's camera is where the view stays (no keys or formulas of t); a path goes in " +
-                                          "the scene's transition: \"transition\": {\"camera\": {...}}");
+            // A camera that changes with the scene's clock (formulas of t;
+            // Sean 2027-01-01): "position" / "focus" are where it is at the
+            // clock's 0, and "moving" keeps the formulas (the library's
+            // functions written out) with the params they use, for the
+            // runner to follow as the scene plays.
+            bool moving = IsTransitionCamera(cd, cx);
+            Dictionary<string, double> constants = moving ? cx.Constants(ps(), where) : null;
+            Dictionary<string, object> formulas = null;
             foreach (string k in new[] { "position", "focus" })
             {
                 if (!cd.TryGetValue(k, out object v)) continue;
+                if (v is string whole) v = cx.Array(whole, 3, k, where);
                 if (!(v is List<object> vl) || vl.Count != 3)
-                    throw new FormatException(where + ": camera \"" + k + "\" must be [x, y, z] (numbers, or formulas without t)");
-                o[k] = vl.ConvertAll(x => x is double ? x : x is string ? (object)Fixed(x, cx, ps(), "camera " + k, where)
-                                          : throw new FormatException(where + ": camera \"" + k + "\": each value must be a number or a formula"));
+                    throw new FormatException(where + ": camera \"" + k + "\" must be [x, y, z] (numbers or formulas)");
+                if (!moving)
+                {
+                    o[k] = vl.ConvertAll(x => x is double ? x : x is string ? (object)Fixed(x, cx, ps(), "camera " + k, where)
+                                              : throw new FormatException(where + ": camera \"" + k + "\": each value must be a number or a formula"));
+                    continue;
+                }
+                var texts = new List<object>(3);
+                var at0 = new List<object>(3);
+                foreach (object x in vl)
+                {
+                    if (x is double xd) { texts.Add(xd); at0.Add(xd); continue; }
+                    if (!(x is string xs)) throw new FormatException(where + ": camera \"" + k + "\": each value must be a number or a formula");
+                    string text = cx.fn.Inline(xs);
+                    if (text.IndexOf('[') >= 0)
+                        throw new FormatException(where + ": camera \"" + k + "\": a scene camera's formulas use t (position[..], focus[..] and time[..] are a transition's)");
+                    double v0;
+                    try { v0 = PathExpression.Compile(text, constants)(0.0); }
+                    catch (FormatException e) { throw new FormatException(where + ", camera " + k + ": " + e.Message); }
+                    texts.Add(text);
+                    at0.Add(v0);
+                }
+                o[k] = at0;
+                (formulas ??= new Dictionary<string, object>())[k] = texts;
+            }
+            if (formulas != null)
+            {
+                var k2 = new Dictionary<string, object>();
+                foreach (var kv in constants) k2[kv.Key] = kv.Value;
+                formulas["params"] = k2;
+                o["moving"] = formulas;
             }
             return o;
         }
@@ -3594,10 +3637,27 @@ namespace VirtueCore.Shared
                     throw new FormatException(where + ": unknown camera setting \"" + k + "\"");
             var path = new Dictionary<string, object>();
             double start = 0.0, end = double.NaN;
+            // (a start or end that is a formula of the move's two cameras,
+            // position[a][b] / focus[a][b]: worked out as it plays, TourPath.Bind)
+            string startText = null, endText = null;
             if (cd.TryGetValue("time", out object tv))
             {
-                if (tv is List<object> tl0 && AnyString(tl0))
-                    tv = tl0.ConvertAll(x => x is string ? (object)Fixed(x, cx, ps, "camera time", where) : x);
+                if (tv is List<object> tl0 && tl0.Count == 2 && AnyString(tl0))
+                {
+                    string Ends(object x)
+                    {
+                        if (!(x is string xs)) return null;
+                        string r = cx.fn.Inline(xs);
+                        return r.IndexOf("position[", StringComparison.Ordinal) >= 0 || r.IndexOf("focus[", StringComparison.Ordinal) >= 0 ? r : null;
+                    }
+                    startText = Ends(tl0[0]);
+                    endText = Ends(tl0[1]);
+                    tv = new List<object>
+                    {
+                        startText != null ? 0.0 : tl0[0] is string ? (object)Fixed(tl0[0], cx, ps, "camera time", where) : tl0[0],
+                        endText != null ? double.MaxValue : tl0[1] is string ? (object)Fixed(tl0[1], cx, ps, "camera time", where) : tl0[1],
+                    };
+                }
                 if (!(Numbers(tv, 2) is double[] tt) || !(tt[1] > tt[0]))
                     throw new FormatException(where + ": camera \"time\" must be [start, end] with end after start");
                 start = tt[0];
@@ -3630,8 +3690,8 @@ namespace VirtueCore.Shared
             if (double.IsNaN(end))
                 throw new FormatException(where + ": a transition needs an end: camera \"time\" [start, end] or keys whose last time is the end");
             if (!(end > start)) throw new FormatException(where + ": a transition's end (camera \"time\" or last key) must be after its start");
-            path["start"] = start;
-            path["end"] = end;
+            path["start"] = startText != null ? (object)startText : start;
+            path["end"] = endText != null ? (object)endText : end;
             path["seconds_per_unit"] = secondsPerUnit;
             var k2 = new Dictionary<string, object>();
             if (ps != null) foreach (var kv in ps) if (kv.Value is double d) k2[kv.Key] = d;
@@ -4225,7 +4285,7 @@ namespace VirtueCore.Shared
         {
             if (string.IsNullOrEmpty(text)) return false;
             if (text.IndexOf("\"camera\"", StringComparison.Ordinal) < 0 && text.IndexOf("\"override\"", StringComparison.Ordinal) < 0 &&
-                text.IndexOf("\"transition\"", StringComparison.Ordinal) < 0) return false;
+                text.IndexOf("\"transition\"", StringComparison.Ordinal) < 0 && text.IndexOf("\"show\"", StringComparison.Ordinal) < 0) return false;
             int n = text.Length;
             for (int i = 0; i < n; i++)
             {
@@ -4234,14 +4294,22 @@ namespace VirtueCore.Shared
                 while (j < n && text[j] != '"') j += text[j] == '\\' ? 2 : 1;
                 if (j >= n) break;
                 int len = j - i - 1;
-                if (len == 6 || len == 8 || len == 10)
+                if (len == 4 || len == 6 || len == 8 || len == 10)
                 {
                     string w = text.Substring(i + 1, len);
-                    if (w == "camera" || w == "override" || w == "transition")
+                    if (w == "camera" || w == "override" || w == "transition" || w == "show")
                     {
                         int k = j + 1;
                         while (k < n && char.IsWhiteSpace(text[k])) k++;
-                        if (k < n && text[k] == ':') return true;
+                        if (k < n && text[k] == ':')
+                        {
+                            if (len != 4) return true;
+                            // (the refined layout's "show" is a tag expression,
+                            // a string; an override entry's is true or false)
+                            k++;
+                            while (k < n && char.IsWhiteSpace(text[k])) k++;
+                            if (k < n && text[k] == '"') return true;
+                        }
                     }
                 }
                 i = j;
@@ -4277,13 +4345,22 @@ namespace VirtueCore.Shared
         // MoveEventsDefaults), so the file is its own model.
         public static bool HasDefaultsObjects(string text)
         {
-            if (!(MiniJson.Parse(text) is Dictionary<string, object> root) ||
-                !(root.TryGetValue("library", out object lv) && lv is Dictionary<string, object> lib) ||
-                !(lib.TryGetValue("defaults", out object dv) && dv is List<object> defs)) return false;
-            foreach (object d in defs)
-                if (d is Dictionary<string, object> e && e.TryGetValue("type", out object t) && t as string == "events" &&
-                    e.TryGetValue("objects", out object ov) && (ov is Dictionary<string, object> || ov is List<object> ol && ol.Count > 0))
-                    return true;
+            if (!(MiniJson.Parse(text) is Dictionary<string, object> root)) return false;
+            // (the refined layout: "defaults" at the top level, where objects
+            // with an "anchor" are screen objects, not the file's static ones)
+            bool refined = root.TryGetValue("defaults", out object dv) && dv is List<object>;
+            if (!refined && !(root.TryGetValue("library", out object lv) && lv is Dictionary<string, object> lib &&
+                              lib.TryGetValue("defaults", out dv) && dv is List<object>)) return false;
+            foreach (object d in (List<object>)dv)
+                if (d is Dictionary<string, object> e && e.TryGetValue("type", out object t) && (t as string == "events" || t as string == "scenes") &&
+                    e.TryGetValue("objects", out object ov))
+                {
+                    if (ov is Dictionary<string, object>) return true;
+                    if (!(ov is List<object> ol)) continue;
+                    if (!refined) { if (ol.Count > 0) return true; continue; }
+                    foreach (object x in ol)
+                        if (!(x is Dictionary<string, object> xo) || !xo.ContainsKey("anchor")) return true;
+                }
             return false;
         }
 

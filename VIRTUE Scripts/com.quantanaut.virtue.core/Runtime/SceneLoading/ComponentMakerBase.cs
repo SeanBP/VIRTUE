@@ -535,6 +535,7 @@ namespace VirtueCore.SceneLoading
             if (modelSettings.line_off_groups.Count > 0)
                 PartLookup.ResolveInto(partLookup, null, modelSettings.line_off_groups, false, lineOffSet, unknownGroups);
             bool linesByButton = modelSettings.linesFollowButton && wireOn;
+            bool wireAll = modelSettings.line_groups.Count == 0 && (modelSettings.lines_active == null || modelSettings.lines_active.Count == 0);
             if (unknownGroups.Count > 0)
                 UnityEngine.Debug.LogWarning("Tour scene names groups the model doesn't have: " + string.Join(", ", unknownGroups));
 
@@ -559,7 +560,10 @@ namespace VirtueCore.SceneLoading
                     if (part < 0 || part >= count) continue;
                     bool on = activateAll || (selected != null && selected.Contains(p));
                     if (on) partSelected[part] = true;
-                    if (on && (lineActiveSet.Contains(p) || linesByButton && !lineOffSet.Contains(p))) partLines[part] = true;
+                    // (edges the file asks for, Components.wire 1: on, or where
+                    // the scene's "show" picks -- its outline list -- those it picks)
+                    bool wired = wireAll && partLookup.PieceSources[p] != null && partLookup.PieceSources[p].wire > 0;
+                    if (on && (lineActiveSet.Contains(p) || wired || linesByButton && !lineOffSet.Contains(p))) partLines[part] = true;
                     if (on && tagSet.Contains(p) && partLookup.PieceSources[p] != null) tagged.Add(partLookup.PieceSources[p]);
                     if (on && forcedSet.Contains(p) && partLookup.PieceSources[p] != null) forcedTags.Add(partLookup.PieceSources[p]);
                     if (slot < 0) continue;

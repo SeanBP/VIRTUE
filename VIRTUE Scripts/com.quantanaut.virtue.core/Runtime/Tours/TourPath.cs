@@ -39,8 +39,16 @@ namespace VirtueCore.Tours
         private readonly double secondsPerUnit;
         private readonly object position, focus;   // List<object> of 3, keys dict, or null
         private readonly Dictionary<string, double> constants;
+        // A start or end that is a formula of the two cameras (position[a][b],
+        // focus[a][b]): worked out in Bind, for the cameras either side. The
+        // path's own Start / Finish / End are then those of cameras at 0.
+        private readonly string startText, endText;
 
-        private TourPath(object position, object focus, double start, double finish, double secondsPerUnit, Dictionary<string, double> constants)
+        // (a move whose formula gives no time, or less: as good as at once)
+        private const double Shortest = 1e-3;
+
+        private TourPath(object position, object focus, double start, double finish, double secondsPerUnit, Dictionary<string, double> constants,
+                         string startText, string endText)
         {
             this.position = position;
             this.focus = focus;
@@ -49,22 +57,24 @@ namespace VirtueCore.Tours
             this.secondsPerUnit = secondsPerUnit;
             End = (finish - start) * secondsPerUnit;
             this.constants = constants;
+            this.startText = startText;
+            this.endText = endText;
         }
-
-        // The tour's time of a moment `seconds` into the transition.
-        private double TimeAt(double seconds) => Start + seconds / secondsPerUnit;
 
         public static TourPath FromJson(Dictionary<string, object> d, string where)
         {
-            double start = d.TryGetValue("start", out object sv) && sv is double st ? st : 0.0;
+            string startText = d.TryGetValue("start", out object sv) ? sv as string : null;
+            string endText = d.TryGetValue("end", out object ev) ? ev as string : null;
+            double start = sv is double st ? st : 0.0;
             double spu = d.TryGetValue("seconds_per_unit", out object uv) && uv is double u && u > 0.0 ? u : 1.0;
-            if (!(d.TryGetValue("end", out object ev) && ev is double end) || !(end > start))
+            double end = ev is double en ? en : start + 1.0;
+            if (endText == null && startText == null && (!(ev is double) || !(end > start)))
                 throw new FormatException(where + ": a transition needs an end after its start");
             var k = new Dictionary<string, double>();
             if (d.TryGetValue("params", out object pv) && pv is Dictionary<string, object> ps)
                 foreach (var kv in ps) if (kv.Value is double x) k[kv.Key] = x;
             var path = new TourPath(d.TryGetValue("position", out object p) ? p : null,
-                                    d.TryGetValue("focus", out object f) ? f : null, start, end, spu, k);
+                                    d.TryGetValue("focus", out object f) ? f : null, start, end, spu, k, startText, endText);
             // (every formula and key checked now, so a mistake is a load error)
             var zero = new double[3];
             path.Bind(zero, zero, zero, zero, true, where);
@@ -83,14 +93,29 @@ namespace VirtueCore.Tours
                 k["__p0_" + i] = p0[i]; k["__f0_" + i] = f0[i];
                 k["__p1_" + i] = p1[i]; k["__f1_" + i] = f1[i];
             }
-            k["__T0"] = Start;
-            k["__T"] = Finish;
-            Func<double, double>[] pos = Axes(position, p0, p1, k, where + ", camera position");
-            Func<double, double>[] foc = Axes(focus, f0, f1, k, where + ", camera focus");
-            return new Bound(this, pos, foc, p0, f0, endsAtStop ? p1 : null, endsAtStop ? f1 : null);
+            // (its start and end: numbers, or formulas of the cameras)
+            double start = Start, finish = Finish;
+            if (startText != null || endText != null)
+            {
+                double At(string text, string what)
+                {
+                    double v;
+                    try { v = PathExpression.Compile(Names(text, where), k)(0.0); }
+                    catch (FormatException e) { throw new FormatException(where + ", " + what + ": " + e.Message); }
+                    return double.IsNaN(v) || double.IsInfinity(v) ? 0.0 : v;
+                }
+                if (startText != null) start = At(startText, "clock start");
+                if (endText != null) finish = At(endText, "clock end");
+                if (!(finish > start + Shortest / secondsPerUnit)) finish = start + Shortest / secondsPerUnit;
+            }
+            k["__T0"] = start;
+            k["__T"] = finish;
+            Func<double, double>[] pos = Axes(position, p0, p1, k, where + ", camera position", start, finish);
+            Func<double, double>[] foc = Axes(focus, f0, f1, k, where + ", camera focus", start, finish);
+            return new Bound(this, pos, foc, p0, f0, endsAtStop ? p1 : null, endsAtStop ? f1 : null, start, finish);
         }
 
-        private Func<double, double>[] Axes(object v, double[] from, double[] to, Dictionary<string, double> k, string where)
+        private Func<double, double>[] Axes(object v, double[] from, double[] to, Dictionary<string, double> k, string where, double Start, double Finish)
         {
             var axes = new Func<double, double>[3];
             if (v == null)
@@ -106,7 +131,7 @@ namespace VirtueCore.Tours
             }
             if (Keyframes.Is(v))
             {
-                Keyframes kf = Keys((Dictionary<string, object>)v, from, to, where);
+                Keyframes kf = Keys((Dictionary<string, object>)v, from, to, where, Start);
                 for (int i = 0; i < 3; i++)
                 {
                     int c = i;
@@ -127,7 +152,7 @@ namespace VirtueCore.Tours
 
         // Keys with the starting camera before them (if they start after
         // Start) and a time-only last key made the next stop's camera.
-        private Keyframes Keys(Dictionary<string, object> d, double[] from, double[] to, string where)
+        private Keyframes Keys(Dictionary<string, object> d, double[] from, double[] to, string where, double Start)
         {
             var rows = new List<object>();
             var given = (List<object>)d["keys"];
@@ -186,21 +211,23 @@ namespace VirtueCore.Tours
             private readonly TourPath path;
             private readonly Func<double, double>[] pos, foc;
             private readonly double[] startPos = new double[3], startFoc = new double[3], endPos = new double[3], endFoc = new double[3];
+            private readonly double start;   // (time[0] between these cameras)
 
             internal Bound(TourPath path, Func<double, double>[] pos, Func<double, double>[] foc,
-                           double[] p0, double[] f0, double[] p1, double[] f1)
+                           double[] p0, double[] f0, double[] p1, double[] f1, double start, double finish)
             {
-                End = path.End;
+                End = (finish - start) * path.secondsPerUnit;
                 this.path = path;
                 this.pos = pos;
                 this.foc = foc;
+                this.start = start;
                 for (int i = 0; i < 3; i++)
                 {
                     // (how far off its ends are: eased away over the path)
-                    startPos[i] = p0[i] - pos[i](path.Start);
-                    startFoc[i] = f0[i] - foc[i](path.Start);
-                    endPos[i] = p1 == null ? 0.0 : p1[i] - pos[i](path.Finish);
-                    endFoc[i] = f1 == null ? 0.0 : f1[i] - foc[i](path.Finish);
+                    startPos[i] = p0[i] - pos[i](start);
+                    startFoc[i] = f0[i] - foc[i](start);
+                    endPos[i] = p1 == null ? 0.0 : p1[i] - pos[i](finish);
+                    endFoc[i] = f1 == null ? 0.0 : f1[i] - foc[i](finish);
                 }
             }
 
@@ -211,7 +238,7 @@ namespace VirtueCore.Tours
                 if (!(t > 0.0)) t = 0.0;
                 if (t > End) t = End;
                 double e = TourMotion.Ease((float)(t / End));
-                double tt = path.TimeAt(t);
+                double tt = start + t / path.secondsPerUnit;
                 for (int i = 0; i < 3; i++)
                 {
                     double p = pos[i](tt), f = foc[i](tt);

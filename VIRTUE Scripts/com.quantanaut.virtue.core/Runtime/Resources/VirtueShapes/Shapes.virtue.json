@@ -1,0 +1,1000 @@
+{
+ "header": {
+  "version": "4.0.0",
+  "hidden": true,
+  "info": "VIRTUE's shapes: its library is outside every file's own, so these types are used by name. Each takes wireframe (0 or 1) and wire_color; edges are curves tagged Wireframe."
+ },
+ "library": {
+  "types": {
+   "hexahedron": {
+    "fields": {
+     "vertices": null,
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "library": {
+     "functions": {
+      "mod(x, y)": "x-y*floor(x/y)",
+      "deg": "PI/180",
+      "face": "[[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]",
+      "edge": "[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]",
+      "f": "floor(i/4)",
+      "h": "mod(floor(i/2), 2)",
+      "w": "mod(i, 2)",
+      "V(k)": "vertices[face[f][k]]",
+      "E(k)": "vertices[edge[i][k]]"
+     }
+    },
+    "objects": [
+     {
+      "type": "triangle",
+      "repeat": 24,
+      "vertices": [
+       "V(0)",
+       "V(1+h+w)",
+       "V(2+h-w)"
+      ],
+      "info": "Face f, its triangle h (corners 0 1 2 or 0 2 3), winding w."
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "12*wireframe",
+      "color": "wire_color",
+      "position": [
+       "E(0)[0]+s*(E(1)[0]-E(0)[0])",
+       "E(0)[1]+s*(E(1)[1]-E(0)[1])",
+       "E(0)[2]+s*(E(1)[2]-E(0)[2])"
+      ]
+     }
+    ]
+   },
+   "tube": {
+    "fields": {
+     "profile": null,
+     "sides": null,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "library": {
+     "functions": {
+      "mod(x, y)": "x-y*floor(x/y)",
+      "deg": "PI/180",
+      "n": "count(profile)",
+      "step": "360/sides",
+      "k0": "floor(arc[0]/step)+1",
+      "k1": "ceil(arc[1]/step)-1",
+      "m": "k1-k0+2",
+      "A(j)": "min(max((k0+j-1)*step, arc[0]), arc[1])",
+      "R(k)": "profile[mod(k, n)][1]",
+      "Z(k)": "profile[mod(k, n)][0]",
+      "P(k, a)": "[R(k)*cos(a*deg), R(k)*sin(a*deg), Z(k)]",
+      "partial": "min(1, ceil(360-(arc[1]-arc[0])))",
+      "w": "mod(i, 2)",
+      "h": "mod(floor(i/2), 2)",
+      "e": "mod(floor(i/4), n)",
+      "j": "floor(i/(4*n))",
+      "Q(q)": "P(e+floor((q+1)/2)-2*floor(q/3), A(j+floor(q/2)))",
+      "rk": "floor(i/m)",
+      "rj": "mod(i, m)",
+      "pk": "mod(i, n)",
+      "pe": "arc[floor(i/n)]",
+      "cw": "mod(i, 2)",
+      "ce": "arc[mod(floor(i/2), 2)]",
+      "ck": "1+floor(i/4)"
+     }
+    },
+    "objects": [
+     {
+      "type": "triangle",
+      "repeat": "4*n*m",
+      "vertices": [
+       "Q(0)",
+       "Q(1+h+w)",
+       "Q(2+h-w)"
+      ],
+      "info": "Facet corners at whole multiples of 360/sides and the arc's two ends."
+     },
+     {
+      "type": "triangle",
+      "repeat": "partial*4*(n-2)",
+      "vertices": [
+       "P(0, ce)",
+       "P(ck+cw, ce)",
+       "P(ck+1-cw, ce)"
+      ],
+      "info": "A partial arc's end caps: the profile fanned from its first point (right when every corner can be seen from it, as in any convex profile)."
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "wireframe*n*m",
+      "color": "wire_color",
+      "position": [
+       "P(rk, A(rj+0))[0]+s*(P(rk, A(rj+1))[0]-P(rk, A(rj+0))[0])",
+       "P(rk, A(rj+0))[1]+s*(P(rk, A(rj+1))[1]-P(rk, A(rj+0))[1])",
+       "P(rk, A(rj+0))[2]+s*(P(rk, A(rj+1))[2]-P(rk, A(rj+0))[2])"
+      ]
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "wireframe*partial*2*n",
+      "color": "wire_color",
+      "position": [
+       "P(pk+0, pe)[0]+s*(P(pk+1, pe)[0]-P(pk+0, pe)[0])",
+       "P(pk+0, pe)[1]+s*(P(pk+1, pe)[1]-P(pk+0, pe)[1])",
+       "P(pk+0, pe)[2]+s*(P(pk+1, pe)[2]-P(pk+0, pe)[2])"
+      ]
+     }
+    ]
+   },
+   "open_tube": {
+    "fields": {
+     "profile": null,
+     "sides": null,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "library": {
+     "functions": {
+      "mod(x, y)": "x-y*floor(x/y)",
+      "deg": "PI/180",
+      "n": "count(profile)",
+      "step": "360/sides",
+      "k0": "floor(arc[0]/step)+1",
+      "k1": "ceil(arc[1]/step)-1",
+      "m": "k1-k0+2",
+      "A(j)": "min(max((k0+j-1)*step, arc[0]), arc[1])",
+      "R(k)": "profile[mod(k, n)][1]",
+      "Z(k)": "profile[mod(k, n)][0]",
+      "P(k, a)": "[R(k)*cos(a*deg), R(k)*sin(a*deg), Z(k)]",
+      "partial": "min(1, ceil(360-(arc[1]-arc[0])))",
+      "w": "mod(i, 2)",
+      "h": "mod(floor(i/2), 2)",
+      "e": "mod(floor(i/4), (n-1))",
+      "j": "floor(i/(4*(n-1)))",
+      "Q(q)": "P(e+floor((q+1)/2)-2*floor(q/3), A(j+floor(q/2)))",
+      "rk": "floor(i/m)",
+      "rj": "mod(i, m)",
+      "pk": "mod(i, (n-1))",
+      "pe": "arc[floor(i/(n-1))]"
+     }
+    },
+    "objects": [
+     {
+      "type": "triangle",
+      "repeat": "4*(n-1)*m",
+      "vertices": [
+       "Q(0)",
+       "Q(1+h+w)",
+       "Q(2+h-w)"
+      ],
+      "info": "Facet corners at whole multiples of 360/sides and the arc's two ends."
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "wireframe*n*m",
+      "color": "wire_color",
+      "position": [
+       "P(rk, A(rj+0))[0]+s*(P(rk, A(rj+1))[0]-P(rk, A(rj+0))[0])",
+       "P(rk, A(rj+0))[1]+s*(P(rk, A(rj+1))[1]-P(rk, A(rj+0))[1])",
+       "P(rk, A(rj+0))[2]+s*(P(rk, A(rj+1))[2]-P(rk, A(rj+0))[2])"
+      ]
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "wireframe*partial*2*(n-1)",
+      "color": "wire_color",
+      "position": [
+       "P(pk+0, pe)[0]+s*(P(pk+1, pe)[0]-P(pk+0, pe)[0])",
+       "P(pk+0, pe)[1]+s*(P(pk+1, pe)[1]-P(pk+0, pe)[1])",
+       "P(pk+0, pe)[2]+s*(P(pk+1, pe)[2]-P(pk+0, pe)[2])"
+      ]
+     }
+    ]
+   },
+   "box": {
+    "fields": {
+     "size": [
+      1,
+      1,
+      1
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "hexahedron",
+      "vertices": [
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "size[0]/2",
+        "size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "size[0]/2",
+        "size[1]/2",
+        "size[2]/2"
+       ]
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ]
+   },
+   "cube": {
+    "fields": {
+     "size": 1,
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "box",
+      "size": [
+       "size",
+       "size",
+       "size"
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ]
+   },
+   "wedge": {
+    "fields": {
+     "size": [
+      1,
+      1,
+      1
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "hexahedron",
+      "vertices": [
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "size[1]/2",
+        "size[2]/2"
+       ]
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "A box cut along a diagonal plane: a right triangle in x-y, size[2] long along z."
+   },
+   "pyramid": {
+    "fields": {
+     "size": [
+      1,
+      1,
+      1
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "hexahedron",
+      "vertices": [
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "-size[2]/2"
+       ],
+       [
+        "-size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        "size[0]/2",
+        "-size[1]/2",
+        "size[2]/2"
+       ],
+       [
+        0,
+        "size[1]/2",
+        0
+       ],
+       [
+        0,
+        "size[1]/2",
+        0
+       ],
+       [
+        0,
+        "size[1]/2",
+        0
+       ],
+       [
+        0,
+        "size[1]/2",
+        0
+       ]
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "A size[0] by size[2] base at -size[1]/2, its tip at +size[1]/2."
+   },
+   "cylinder": {
+    "fields": {
+     "radius": 1,
+     "length": 1,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "-length/2",
+        "radius"
+       ],
+       [
+        "length/2",
+        "radius"
+       ],
+       [
+        "length/2",
+        0
+       ],
+       [
+        "-length/2",
+        0
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ]
+   },
+   "prism": {
+    "fields": {
+     "radius": 1,
+     "length": 1,
+     "sides": 6,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "-length/2",
+        "radius"
+       ],
+       [
+        "length/2",
+        "radius"
+       ],
+       [
+        "length/2",
+        0
+       ],
+       [
+        "-length/2",
+        0
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "A cylinder of few sides; radius reaches its corners."
+   },
+   "cone": {
+    "fields": {
+     "radius": 1,
+     "length": 1,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "-length/2",
+        "radius"
+       ],
+       [
+        "length/2",
+        0
+       ],
+       [
+        "-length/2",
+        0
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "Its base at -length/2, its tip at +length/2."
+   },
+   "frustum": {
+    "fields": {
+     "radius": [
+      1,
+      0.5
+     ],
+     "length": 1,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "-length/2",
+        "radius[0]"
+       ],
+       [
+        "length/2",
+        "radius[1]"
+       ],
+       [
+        "length/2",
+        0
+       ],
+       [
+        "-length/2",
+        0
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ]
+   },
+   "pipe": {
+    "fields": {
+     "radius": [
+      0.5,
+      1
+     ],
+     "length": 1,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "-length/2",
+        "radius[1]"
+       ],
+       [
+        "length/2",
+        "radius[1]"
+       ],
+       [
+        "length/2",
+        "radius[0]"
+       ],
+       [
+        "-length/2",
+        "radius[0]"
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "radius: inner, outer."
+   },
+   "disk": {
+    "fields": {
+     "radius": 1,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "open_tube",
+      "profile": [
+       [
+        0,
+        0
+       ],
+       [
+        0,
+        "radius"
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ]
+   },
+   "ring": {
+    "fields": {
+     "radius": [
+      0.5,
+      1
+     ],
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "open_tube",
+      "profile": [
+       [
+        0,
+        "radius[0]"
+       ],
+       [
+        0,
+        "radius[1]"
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "Flat; radius: inner, outer."
+   },
+   "torus": {
+    "fields": {
+     "radius": 1,
+     "thickness": 0.25,
+     "sides": 32,
+     "arc": [
+      0,
+      360
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "tube",
+      "profile": [
+       [
+        "thickness*0",
+        "radius+thickness*1"
+       ],
+       [
+        "thickness*0.258819",
+        "radius+thickness*0.965926"
+       ],
+       [
+        "thickness*0.5",
+        "radius+thickness*0.866025"
+       ],
+       [
+        "thickness*0.707107",
+        "radius+thickness*0.707107"
+       ],
+       [
+        "thickness*0.866025",
+        "radius+thickness*0.5"
+       ],
+       [
+        "thickness*0.965926",
+        "radius+thickness*0.258819"
+       ],
+       [
+        "thickness*1",
+        "radius+thickness*0"
+       ],
+       [
+        "thickness*0.965926",
+        "radius+thickness*-0.258819"
+       ],
+       [
+        "thickness*0.866025",
+        "radius+thickness*-0.5"
+       ],
+       [
+        "thickness*0.707107",
+        "radius+thickness*-0.707107"
+       ],
+       [
+        "thickness*0.5",
+        "radius+thickness*-0.866025"
+       ],
+       [
+        "thickness*0.258819",
+        "radius+thickness*-0.965926"
+       ],
+       [
+        "thickness*0",
+        "radius+thickness*-1"
+       ],
+       [
+        "thickness*-0.258819",
+        "radius+thickness*-0.965926"
+       ],
+       [
+        "thickness*-0.5",
+        "radius+thickness*-0.866025"
+       ],
+       [
+        "thickness*-0.707107",
+        "radius+thickness*-0.707107"
+       ],
+       [
+        "thickness*-0.866025",
+        "radius+thickness*-0.5"
+       ],
+       [
+        "thickness*-0.965926",
+        "radius+thickness*-0.258819"
+       ],
+       [
+        "thickness*-1",
+        "radius+thickness*0"
+       ],
+       [
+        "thickness*-0.965926",
+        "radius+thickness*0.258819"
+       ],
+       [
+        "thickness*-0.866025",
+        "radius+thickness*0.5"
+       ],
+       [
+        "thickness*-0.707107",
+        "radius+thickness*0.707107"
+       ],
+       [
+        "thickness*-0.5",
+        "radius+thickness*0.866025"
+       ],
+       [
+        "thickness*-0.258819",
+        "radius+thickness*0.965926"
+       ]
+      ],
+      "sides": "sides",
+      "arc": "arc",
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "radius: from the axis to the middle of the ring; thickness: the ring's own radius."
+   },
+   "arrow": {
+    "fields": {
+     "length": 1,
+     "radius": 0.05,
+     "head_length": 0.25,
+     "head_radius": 0.12,
+     "sides": 16,
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "objects": [
+     {
+      "type": "cylinder",
+      "radius": "radius",
+      "length": "length-head_length",
+      "sides": "sides",
+      "position": [
+       0,
+       0,
+       "(length-head_length)/2"
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     },
+     {
+      "type": "cone",
+      "radius": "head_radius",
+      "length": "head_length",
+      "sides": "sides",
+      "position": [
+       0,
+       0,
+       "length-head_length/2"
+      ],
+      "wireframe": "wireframe",
+      "wire_color": "wire_color"
+     }
+    ],
+    "info": "From its position along +z, length long."
+   },
+   "sphere": {
+    "fields": {
+     "size": 1,
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "library": {
+     "functions": {
+      "same(a, b)": "1-min(1, abs(a-b))",
+      "mod(x, y)": "x-y*floor(x/y)",
+      "C(c)": "size[c]/2*(same(c, mod(i+1, 3))*cos(2*PI*s)+same(c, mod(i+2, 3))*sin(2*PI*s))"
+     }
+    },
+    "objects": [
+     {
+      "type": "spheroid",
+      "size": "size"
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "3*wireframe",
+      "color": "wire_color",
+      "position": [
+       "C(0)",
+       "C(1)",
+       "C(2)"
+      ]
+     }
+    ],
+    "info": "A spheroid, and for its wireframe three ellipses through its axes."
+   },
+   "ellipsoid": {
+    "fields": {
+     "size": [
+      1,
+      1,
+      1
+     ],
+     "wireframe": 0,
+     "wire_color": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "library": {
+     "functions": {
+      "same(a, b)": "1-min(1, abs(a-b))",
+      "mod(x, y)": "x-y*floor(x/y)",
+      "C(c)": "size[c]/2*(same(c, mod(i+1, 3))*cos(2*PI*s)+same(c, mod(i+2, 3))*sin(2*PI*s))"
+     }
+    },
+    "objects": [
+     {
+      "type": "spheroid",
+      "size": "size"
+     },
+     {
+      "type": "curve",
+      "tags": "Wireframe",
+      "repeat": "3*wireframe",
+      "color": "wire_color",
+      "position": [
+       "C(0)",
+       "C(1)",
+       "C(2)"
+      ]
+     }
+    ],
+    "info": "A spheroid, and for its wireframe three ellipses through its axes."
+   }
+  }
+ }
+}

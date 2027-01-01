@@ -92,6 +92,12 @@ namespace VirtueCore.Tours
         // placed or moved there, and the user's camera controls work.
         [System.NonSerialized] public bool free;
 
+        // A world's scene whose camera changes with its clock (formulas of
+        // t; WorldTour): x, y, z in file coordinates at the scene's time t
+        // (null: that one stays where position / focus say). TourRunner
+        // follows them while the scene plays.
+        [System.NonSerialized] public System.Func<double, double>[] movingPosition, movingFocus;
+
         public bool IsOrthographic
         {
             get

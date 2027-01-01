@@ -76,6 +76,15 @@ namespace VirtueCore.Tours
                     s.camera_settings.position = Floats(cam, "position");
                     s.camera_settings.focus = Floats(cam, "focus");
                     s.camera_settings.free = s.camera_settings.position == null && s.camera_settings.focus == null;
+                    // (formulas of t: followed as the scene plays)
+                    if (cam.TryGetValue("moving", out object mv) && mv is Dictionary<string, object> moving)
+                    {
+                        var constants = new Dictionary<string, double>();
+                        if (moving.TryGetValue("params", out object pv0) && pv0 is Dictionary<string, object> pd0)
+                            foreach (var kv in pd0) if (kv.Value is double x) constants[kv.Key] = x;
+                        s.camera_settings.movingPosition = Formulas(moving, "position", constants);
+                        s.camera_settings.movingFocus = Formulas(moving, "focus", constants);
+                    }
                 }
                 // (how it is arrived at: at once, the tour move, or a path)
                 s.arrival = new WorldArrival();
@@ -103,6 +112,18 @@ namespace VirtueCore.Tours
         }
 
         private static float Pick(float own, float file, float fallback) => own >= 0f ? own : file >= 0f ? file : fallback;
+
+        private static System.Func<double, double>[] Formulas(Dictionary<string, object> d, string key, Dictionary<string, double> constants)
+        {
+            if (!(d.TryGetValue(key, out object v) && v is List<object> l) || l.Count != 3) return null;
+            var o = new System.Func<double, double>[3];
+            for (int k = 0; k < 3; k++)
+            {
+                if (l[k] is double x) o[k] = _ => x;
+                else o[k] = VirtueCore.Events.PathExpression.Compile(l[k] as string ?? "0", constants);
+            }
+            return o;
+        }
 
         private static float[] Floats(Dictionary<string, object> d, string key)
         {

@@ -48,6 +48,10 @@ namespace VirtueCore.Shared
             userRoot = UserDataFolder.Folder;
         }
 
+        // A folder read as the app's own (the editor's format check reads
+        // files outside the project so: VirtueCore.Editor.FormatCheck).
+        public static void UseAppRoot(string folder) => appRoot = folder;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Init()
         {
