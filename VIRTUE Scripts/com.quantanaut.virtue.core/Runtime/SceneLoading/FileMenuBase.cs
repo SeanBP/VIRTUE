@@ -132,7 +132,6 @@ namespace VirtueCore.SceneLoading
                 path = Path,
                 isUser = i => From(i, (s, j) => s.isUser != null && s.isUser(j)),
                 isSelected = IsSelected,
-                kind = i => i >= 0 && i < entries.Count ? (entries[i].list == lists[2] ? "tour" : "scene") : null,
                 pick = Pick,
             };
             ConfigureBrowser(browser);

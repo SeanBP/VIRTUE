@@ -80,13 +80,13 @@ namespace VirtueCore.SceneLoading
         // the current one: Off (an event plays once and holds its last
         // frame: LoopClock), One (it repeats in
         // place) and All (at its end the next starts, the last
-        // going round to the first). It starts at All, in every edition (VR,
-        // which has no Loop button, always goes through every event); Replay, Next, Previous
+        // going round to the first). It starts at One, in every edition (a
+        // scene repeats until the user moves on); Replay, Next, Previous
         // and Clear leave the mode as it is (after Clear nothing plays, so
         // nothing loops, until Replay). Files have no "loop": in a tour
         // a scene's own "loop" repeats its event (the button is hidden).
         public enum LoopMode { Off, ThisEvent, AllEvents }
-        private LoopMode loopMode = LoopMode.AllEvents;
+        private LoopMode loopMode = LoopMode.ThisEvent;
         private bool tourLoop;
         public LoopMode Loop => loopMode;
 
@@ -154,7 +154,7 @@ namespace VirtueCore.SceneLoading
         // hold an old name ("BNL/ePIC Events.json") that would override this
         // and, after the renames, match no file.
         [NonSerialized] public string filename = StartupFile;
-        private const string StartupFile = "Particle Physics/BNL/EIC/ePIC.vworld.json";
+        private const string StartupFile = "Particle Physics/BNL/EIC/EIC Tour (Detailed).virtue.json";
         protected string lastFilename = null;
         private bool reloadModelToo, reloadingModel;
         private string targetVersion = VirtueCore.Shared.FileFormat.Version;
@@ -516,6 +516,7 @@ namespace VirtueCore.SceneLoading
             DropdownReselect.Attach(fileDropdown, ReloadSelected);
             AttachFileBrowser();
             PauseButton();
+            ShowLoop();
             SavedSettings.Register(this, SaveSettings);
 
             if (RestoreSavedEvent())
@@ -1035,6 +1036,10 @@ namespace VirtueCore.SceneLoading
             // the scene showing picked, outlined and hid is forgotten.
             if (ScenesPlaying)
             {
+                // (scenes that directed the view: the camera goes back to the
+                // user's, so the static objects they were showing go out of
+                // sight now rather than when the next file replaces them)
+                if (DirectsView(loadedWorld)) componentMaker?.HoldModel();
                 ScenesClosed?.Invoke();
                 if (animateEventCoroutine != null) { StopCoroutine(animateEventCoroutine); animateEventCoroutine = null; }
                 sceneClocked = false;
@@ -1075,6 +1080,8 @@ namespace VirtueCore.SceneLoading
             particles.DestroyAll();
             VirtueCore.Models.EventModel.Use(null, 1f);
             playback.Clear();
+            // (the text and screen objects of the scene that has gone)
+            VirtueCore.Shared.EventHud.Show(null);
             LoadingBar.For(errorText)?.Hide();
 
             // The destroyed objects' materials and meshes aren't freed with them.
@@ -1434,9 +1441,37 @@ namespace VirtueCore.SceneLoading
         // one it opens at (ScenesOpened).
         private void OpenScenes()
         {
-            if (inTour || ScenesOpened == null || loadedWorld?.events == null || loadedWorld.events.Count == 0) return;
-            if (hitObjects == null || loadedWorld.events.Count != hitObjects.Length) return;
+            if (inTour || ScenesOpened == null || loadedWorld?.events == null || loadedWorld.events.Count == 0 ||
+                hitObjects == null || loadedWorld.events.Count != hitObjects.Length)
+            {
+                // (no scene to open at: static objects held back for one show)
+                componentMaker?.ShowHeldModel();
+                return;
+            }
             ScenesOpened(filename, iEvt);
+        }
+
+        // Asked by the static objects' side as it builds them: a file's
+        // scenes are still loading, and one may hold the camera or pick
+        // what shows (taken so until the file is read). Such objects stay
+        // hidden until the scene the file opens at is in place
+        // (ComponentMakerBase.HoldModel), rather than showing whole from
+        // wherever the camera was.
+        public bool ScenesMayHoldView =>
+            !inTour && ScenesOpened != null && loadingEvent && (loadedWorld == null || DirectsView(loadedWorld));
+
+        private static bool DirectsView(EventDataWrapper world)
+        {
+            if (world?.events == null) return false;
+            foreach (var e in world.events)
+            {
+                Event_Data d = e?.event_data;
+                if (d == null) continue;
+                if (!string.IsNullOrEmpty(d.camera_json) || !string.IsNullOrEmpty(d.override_show) ||
+                    !string.IsNullOrEmpty(d.override_outline_on) || !string.IsNullOrEmpty(d.override_outline_off) ||
+                    !string.IsNullOrEmpty(d.override_label_show)) return true;
+            }
+            return false;
         }
 
         private void ReportEventLoadError(Exception ex, int eventIndex)
@@ -1508,6 +1543,10 @@ namespace VirtueCore.SceneLoading
                     else componentMaker.LoadModelFile(filename);
                 }
             }
+
+            // (static objects built before this file was read were held back
+            // in case its scenes direct the view: they don't)
+            if (!inTour && !DirectsView(eventDataWrapper)) componentMaker?.ShowHeldModel();
 
             // Timing applies to every event file loaded outside a tour, including
             // one auto-loaded via a static-object file's header.event_file --
@@ -1981,7 +2020,8 @@ namespace VirtueCore.SceneLoading
         }
 #endif
 
-        public bool Looping => looping;
+        // (the Loop button at One or All)
+        public bool Looping => loopMode != LoopMode.Off;
 
         // Ends the event loop, if it's running (the platformer: no loop while a
         // level is played; its token fireworks play through PlayEventOnce).

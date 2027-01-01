@@ -479,6 +479,9 @@ namespace VirtueCore.Shared
             var statics = new System.Collections.Generic.HashSet<float>();
             var values = new System.Collections.Generic.SortedSet<float>(bandValues);
             foreach (StaticPart s in staticParts) { statics.Add(s.value); values.Add(s.value); }
+            // (the edges files ask for: one value of their own, drawn last)
+            wireLines.RemoveWhere(l => l == null);
+            if (wireLines.Count > 0) { statics.Add(WireValue); values.Add(WireValue); }
             var behind = new System.Collections.Generic.List<float>();
             var front = new System.Collections.Generic.List<float>();
             foreach (float v in values.Reverse())   // drawn first to last
@@ -534,6 +537,33 @@ namespace VirtueCore.Shared
                     if (inBand) { Layout l = LayoutOf(s.value); PlaceOutline(s.renderer, l.glowQueue, l.glowOrder); }
                     else PlaceOutline(s.renderer, slot.queue, slot.order + 1);
                 }
+            if (wireLines.Count > 0 && staticSlots.TryGetValue(WireValue, out var wireSlot))
+            {
+                Material wireMaterial = SharedMaterials.ModelLine(wireSlot.queue);
+                foreach (LineRenderer lr in wireLines)
+                {
+                    lr.sharedMaterial = wireMaterial;
+                    lr.sortingOrder = wireSlot.order;
+                }
+            }
+        }
+
+        // ---- The edges a file asks for ----
+        // A static shape's edges drawn because its file says so ("wireframe"
+        // 1, Components.wire) are on the list at the value the shapes file
+        // gives its edge curves: below any value a file uses, so they are
+        // drawn after every other shape, over those in front of them too.
+        // (Edges shown by the lines switch stay with their parts: PlaceOutline.)
+        public const float WireValue = -1000000f;
+        private static readonly System.Collections.Generic.HashSet<LineRenderer> wireLines = new System.Collections.Generic.HashSet<LineRenderer>();
+
+        public static void Wires(System.Collections.Generic.List<GameObject> lines)
+        {
+            if (lines == null) return;
+            int before = wireLines.Count;
+            foreach (GameObject l in lines)
+                if (l != null && l.TryGetComponent(out LineRenderer lr)) wireLines.Add(lr);
+            if (wireLines.Count != before) Relayout();
         }
 
         // Where an animated object's outline draws: after the object (in its
@@ -559,6 +589,7 @@ namespace VirtueCore.Shared
             {
                 LineRenderer lr = child.GetComponent<LineRenderer>();
                 if (lr == null || lr.sharedMaterial == null || lr.sharedMaterial.shader != line) continue;
+                if (wireLines.Contains(lr)) continue;   // (a file's edges: drawn last, Relayout)
                 lr.sharedMaterial = SharedMaterials.ModelLine(queue);
                 lr.sortingOrder = order;
             }

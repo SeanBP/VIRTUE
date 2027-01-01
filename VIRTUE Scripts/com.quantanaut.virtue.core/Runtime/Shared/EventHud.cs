@@ -348,7 +348,12 @@ namespace VirtueCore.Shared
             for (int i = 0; i < items.Count; i++)
             {
                 Item it = items[i];
-                Vector2 size = Size(it, t, H, safe.width);
+                // (the room a text has: the screen's width less its own
+                // offset on both sides, so it wraps where it stands, with
+                // the same margin at the far side, rather than running the
+                // screen's whole width and being moved back onto it)
+                float offset = Mathf.Abs((float)it.x.At(t)) * H;
+                Vector2 size = Size(it, t, H, Mathf.Max(0.25f * safe.width, safe.width - 2f * offset));
                 Vector2 at = new Vector2(it.anchor.x * W + (float)it.x.At(t) * H, it.anchor.y * screenH + (float)it.y.At(t) * H);
                 var meant = new Rect(at - Vector2.Scale(it.anchor, size), size);
                 float fromEdge = it.anchor.y < 0.5f ? meant.yMin : screenH - meant.yMax;

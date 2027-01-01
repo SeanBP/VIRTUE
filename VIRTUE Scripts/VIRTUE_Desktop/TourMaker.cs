@@ -331,8 +331,21 @@ public class TourMaker : MonoBehaviour, ITourStage
             if (!worldTour) return true;
             if (currentTour?.scenes == null || currentSceneIndex < 0 || currentSceneIndex >= currentTour.scenes.Count) return false;
             TourScene s = currentTour.scenes[currentSceneIndex];
-            return s?.camera_settings != null && !s.camera_settings.free;
+            // (given back to the user by the camera editor: ReleaseCamera)
+            return cameraTaken && s?.camera_settings != null && !s.camera_settings.free;
         }
+    }
+
+    // The camera editor (a file with "camera_editor"): the scene's camera has
+    // arrived, and from here the view is the user's, with the app's ordinary
+    // controls, as after a scene with no camera. The next scene change flies
+    // to the file's own camera again.
+    public void ReleaseCamera()
+    {
+        if (!cameraTaken) return;
+        cameraTaken = false;
+        playerController?.FreeHere();
+        cameraController?.ReleaseToFree();
     }
 
     // For tools that need to know where the tour is (the dev camera picker).

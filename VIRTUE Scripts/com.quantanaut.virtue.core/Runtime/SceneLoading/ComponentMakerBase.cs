@@ -27,7 +27,7 @@ namespace VirtueCore.SceneLoading
         public UnityEngine.UI.Text errorText;
 
         // (the same scene as EventLoader's default: one scene at a time)
-        protected const string DefaultModel = "Particle Physics/BNL/EIC/ePIC.vworld.json";
+        protected const string DefaultModel = "Particle Physics/BNL/EIC/EIC Tour (Detailed).virtue.json";
         // (also read by DevProbe, by name)
         protected string filename = DefaultModel;
         protected string lastFilename = null;
@@ -355,6 +355,7 @@ namespace VirtueCore.SceneLoading
             PreparingTour = false;
             VirtueCore.Events.NameTagLabel.InTour = false;   // (the rebuild below makes the user's tags again)
             if (activateComponentsCoroutine != null) { StopCoroutine(activateComponentsCoroutine); activateComponentsCoroutine = null; }
+            activatingComponents = false;
 
             if (!tourReturnState.HasValue)
                 return;
@@ -492,7 +493,52 @@ namespace VirtueCore.SceneLoading
         public void ActivateComponents(ModelSettings modelSettings, float seconds)
         {
             if (activateComponentsCoroutine != null) StopCoroutine(activateComponentsCoroutine);
+            activatingComponents = true;
             activateComponentsCoroutine = StartCoroutine(ActivateComponentsCoroutine(modelSettings, seconds));
+        }
+
+        // Static objects built while their file's scenes are still loading,
+        // where a scene may hold the camera or pick what shows: kept hidden
+        // until the scene the file opens at has placed the camera and made
+        // its picks, so they aren't seen whole from wherever the camera was.
+        private GameObject heldModel;
+        private bool activatingComponents;
+
+        private void HoldModel(GameObject root)
+        {
+            heldModel = root;
+            root.SetActive(false);
+            StartCoroutine(ShowHeldModelWhenIdle(root));
+        }
+
+        // A file whose scenes directed the view is closing (the camera goes
+        // back to the user's): its objects go out of sight until the next
+        // file replaces them, or its scenes open on these same objects.
+        public void HoldModel()
+        {
+            if (activeModel != null && heldModel == null && activeModel.activeSelf && !PreparingTour) HoldModel(activeModel);
+        }
+
+        // Shows the objects HoldModel hid (unless Hide Model has them hidden).
+        public void ShowHeldModel()
+        {
+            if (heldModel == null) return;
+            if (!menagerieActive) heldModel.SetActive(true);
+            heldModel = null;
+        }
+
+        // (no scene came to show them -- the scenes' load failed or was
+        // replaced: shown once nothing is loading any more)
+        private IEnumerator ShowHeldModelWhenIdle(GameObject root)
+        {
+            int idle = 0;
+            while (root != null && ReferenceEquals(heldModel, root))
+            {
+                bool busy = loadingModel || restoringSettings || activatingComponents || (eventLoader != null && eventLoader.loadingEvent);
+                idle = busy ? 0 : idle + 1;
+                if (idle > 3) { ShowHeldModel(); yield break; }
+                yield return null;
+            }
         }
 
         // Part lookups for ComponentFade, kept for the current model.
@@ -510,7 +556,12 @@ namespace VirtueCore.SceneLoading
             // A scene that picks nothing shows the objects as they were
             // built: nothing to do, unless a scene before it left some out
             // of these same objects.
-            if (modelSettings.plain && (sceneViewParts == null || !ReferenceEquals(sceneViewParts, activeModel))) yield break;
+            if (modelSettings.plain && (sceneViewParts == null || !ReferenceEquals(sceneViewParts, activeModel)))
+            {
+                activatingComponents = false;
+                ShowHeldModel();
+                yield break;
+            }
             sceneViewParts = modelSettings.plain ? null : activeModel;
 
             // (a scene shown at once -- the one a file opens at -- isn't
@@ -626,6 +677,9 @@ namespace VirtueCore.SceneLoading
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
             yield return ComponentFade.Fade(componentFadeCache, meshTargets, lineTargets, seconds);
+            // (the scene a file opens at: its picks made, the objects show)
+            activatingComponents = false;
+            ShowHeldModel();
             // (the fade over: the Show Text button's tags show and hide at once)
             if (seconds > 0f) yield return new WaitForSeconds(seconds);
             VirtueCore.Events.ModelNameTag.SceneFadeSeconds = 0f;
@@ -764,8 +818,11 @@ namespace VirtueCore.SceneLoading
             if (activeModel == null && !VirtueCore.Models.EventModel.Any)
                 return;
 
-            bool newState = activeModel != null ? !activeModel.activeSelf : VirtueCore.Models.EventModel.Hidden;
-            if (activeModel != null) activeModel.SetActive(newState);
+            // (objects held back until their file's scenes open, HoldModel:
+            // the button's state is kept and applied when they show)
+            bool held = activeModel != null && ReferenceEquals(heldModel, activeModel);
+            bool newState = held ? menagerieActive : activeModel != null ? !activeModel.activeSelf : VirtueCore.Models.EventModel.Hidden;
+            if (activeModel != null && !held) activeModel.SetActive(newState);
             VirtueCore.Models.EventModel.SetHidden(!newState);
 
             menagerieActive = !newState;
@@ -936,6 +993,7 @@ namespace VirtueCore.SceneLoading
             VirtueCore.Models.Cutaway.Clear(activeModel != null ? activeModel.transform : null);
             OnModelReset();
             activeModel = null;
+            heldModel = null;
             loadingModel = true;
             wireText.text = "Show Wireframe";
             wireOn = false;
@@ -1265,6 +1323,9 @@ namespace VirtueCore.SceneLoading
 
                 activeModel = jsonRoot;
                 OnJsonModelBuilt();
+                // (a scene already waiting to make its picks of these, or
+                // scenes still loading that may direct the view)
+                if (!PreparingTour && (activatingComponents || eventLoader != null && eventLoader.ScenesMayHoldView)) HoldModel(jsonRoot);
             }
             else
             {

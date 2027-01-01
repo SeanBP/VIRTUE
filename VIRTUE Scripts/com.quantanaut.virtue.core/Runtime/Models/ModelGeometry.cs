@@ -1778,6 +1778,8 @@ namespace VirtueCore.Models
             tagOrigin = null;
             tagUnits = 1f;
             MoveToTransparentBand(result.DetectorParts, rawOrder, sortedComponents.Count);
+            // (the edges the file asks for: drawn after every other shape)
+            if (result.WireObjects.Count > 0) EventMaterials.Wires(result.WireObjects);
             return result;
         }
 

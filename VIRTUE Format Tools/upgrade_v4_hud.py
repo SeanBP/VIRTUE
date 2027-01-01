@@ -23,8 +23,8 @@ In code: upgrade_text(text, tour) -> the new text.
 import copy, json, os, struct, sys
 
 # Where the old title line, info line and color bar were (Lite at 1600 x 720, screen heights).
-TITLE = {"anchor": "top_left", "position": [0.026, -0.022], "size": 0.039}
-TEXT = {"anchor": "top_left", "position": [0.026, -0.078], "size": 0.039}
+TITLE = {"anchor": "top_left", "position": [0.026, -0.022], "size": 0.039, "width": 0.8}
+TEXT = {"anchor": "top_left", "position": [0.026, -0.078], "size": 0.039, "width": 0.8}
 BAR = {"anchor": "left", "position": [0.019, 0.006], "size": 0.579}
 LABEL_SIZE = 0.033
 LABEL_X, LABEL_TOP, LABEL_BOTTOM = 0.064, 0.2815, -0.2705

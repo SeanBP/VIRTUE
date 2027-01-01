@@ -1,24 +1,22 @@
 using System;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using VirtueCore.Shared;
 using VirtueCore.Tours;
 
-// The tour camera editor: for tours whose header has "camera_editor": true
-// (hidden otherwise -- nothing shows or responds for ordinary tours).
+// The camera editor: for files whose header has "camera_editor": true
+// (hidden otherwise -- nothing shows or responds for other files).
 //
-// Once the tour camera arrives at a scene:
-//  * Free camera, as in the main view: WASD fly, Space rises, Shift sinks, the mouse
-//    looks (right button held, or R to lock the cursor), the scroll wheel
-//    sets the flying speed.
+//  * The camera goes to each scene's own camera as usual. Once it has
+//    arrived, the view is the user's: the app's ordinary free camera, with
+//    its ordinary controls and cursor (TourMaker.ReleaseCamera). There are
+//    no controls of the editor's own.
 //  * "Save camera" (top left) or P writes the scene's new camera -- this
 //    position, and a focus straight ahead at the scene's own focus distance
-//    -- into an edited copy of the tour, "<tour> (edited).json" in the
-//    Tours folder of the data folder (see TourCameraEdit). Saves add up in
-//    that copy; open the copy (it keeps the flag) to carry on later.
-//  * The next scene change (or Replay Scene) flies to the tour's own camera
-//    as usual.
+//    -- into an edited copy of the file, "<file> (edited).json" in the data
+//    folder (see TourCameraEdit). Saves add up in that copy; open the copy
+//    (it keeps the flag) to carry on later.
+//  * The next scene change (or Replay) flies to the file's own camera again.
 public class TourCameraEditor : MonoBehaviour
 {
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -36,10 +34,8 @@ public class TourCameraEditor : MonoBehaviour
     private Text status;
     private string lastSaved = "";
 
-    private Vector3 focusWorld;          // world (not render) space
-    private Vector3 camWorld;
-    private float yaw, pitchDeg, focusDistance = 1f, speed = 4f;
-    private int arrivalSeen = -1;
+    private float focusDistance = 1f;
+    private int arrivalSeen = -1, arrivalFrame = -1;
 
     void Start()
     {
@@ -64,75 +60,28 @@ public class TourCameraEditor : MonoBehaviour
         if (ui == null) BuildUi();
         if (!ui.activeSelf) ui.SetActive(true);
 
-        // Only once the tour's own camera is in place at a scene. (Starting
-        // from whatever the camera was doing -- e.g. while the tour was still
-        // loading, before the first scene's camera was applied -- left the
-        // free camera far from the model: a black screen until Restart.)
+        // Only once the scene's own camera is in place (and a frame later,
+        // so the camera has turned to its focus): the view is then given
+        // to the user where it is.
         if (!tour.SceneArrived || Moving) return;
         if (tour.ArrivalStamp != arrivalSeen)
         {
             arrivalSeen = tour.ArrivalStamp;
-            StartFreeCamera();
+            arrivalFrame = Time.frameCount;
+            return;
+        }
+        if (arrivalFrame >= 0 && Time.frameCount > arrivalFrame)
+        {
+            arrivalFrame = -1;
+            // (the scene's focus distance, for the focus a save writes)
+            focusDistance = Mathf.Max((cam.FocusPosition - player.player.transform.position).magnitude, 0.05f);
+            tour.ReleaseCamera();
         }
 
         if (Input.GetKeyDown(KeyCode.P)) Save();
-        if (Input.GetKeyDown(KeyCode.R))
-            Cursor.lockState = Cursor.lockState == CursorLockMode.Locked ? CursorLockMode.None : CursorLockMode.Locked;
-
-        bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-        bool changed = false;
-
-        float scroll = Input.mouseScrollDelta.y;
-        if (Mathf.Abs(scroll) > 0f && !overUi)
-        {
-            speed = Mathf.Clamp(speed * Mathf.Pow(1.25f, scroll), 0.01f, 5000f);
-            ShowStatus();
-        }
-
-        if (Cursor.lockState == CursorLockMode.Locked || (Input.GetMouseButton(1) && !overUi))
-        {
-            float mx = Input.GetAxis("Mouse X"), my = Input.GetAxis("Mouse Y");
-            yaw += mx * 2f;
-            pitchDeg = Mathf.Clamp(pitchDeg - my * 2f, -89f, 89f);
-            changed |= Mathf.Abs(mx) + Mathf.Abs(my) > 0f;
-        }
-        Quaternion rot = Quaternion.Euler(pitchDeg, yaw, 0f);
-        Vector3 fwd = rot * Vector3.forward, right = rot * Vector3.right;
-
-        float rise = (Input.GetKey(KeyCode.Space) ? 1f : 0f) -
-                     (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 1f : 0f);
-        Vector3 move = fwd * Input.GetAxis("Vertical") + right * Input.GetAxis("Horizontal") + Vector3.up * rise;
-        if (move.sqrMagnitude > 0f)
-        {
-            if (move.sqrMagnitude > 1f) move.Normalize();
-            camWorld += move * speed * Time.deltaTime;
-            changed = true;
-        }
-
-        if (changed)
-        {
-            focusWorld = camWorld + fwd * focusDistance;
-            Vector3 posRender = WorldOrigin.ToRender(camWorld);
-            player.TeleportPlayerTo(posRender);
-            cam.SnapTargetTo(WorldOrigin.ToRender(focusWorld), posRender);
-        }
     }
 
-    // From the tour's camera as it arrived at the scene.
-    void StartFreeCamera()
-    {
-        camWorld = WorldOrigin.ToWorld(player.player.transform.position);
-        focusWorld = WorldOrigin.ToWorld(cam.FocusPosition);
-        Vector3 toFocus = focusWorld - camWorld;
-        focusDistance = Mathf.Max(toFocus.magnitude, 0.05f);
-        Vector3 f = toFocus / focusDistance;
-        yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
-        pitchDeg = -Mathf.Asin(Mathf.Clamp(f.y, -1f, 1f)) * Mathf.Rad2Deg;
-        speed = Mathf.Clamp(focusDistance * 0.5f, 0.05f, 2000f);   // crosses the scene in a few seconds
-        ShowStatus();
-    }
-
-    // World (Unity) -> tour-file coordinates: x mirrored for 3.3.0+ tours.
+    // World (Unity) -> file coordinates: x mirrored for 3.3.0+ files.
     static Vector3 ToFile(Vector3 w, TourHeader header)
     {
         bool unity = header != null && header.UsesUnityCoordinates;
@@ -146,12 +95,15 @@ public class TourCameraEditor : MonoBehaviour
         string title = tour.CurrentTour.scenes[i].text?.title ?? "";
         try
         {
-            // (a world file playing as a tour: its header and scene count, WorldTour)
+            // (where the user's camera is, looking straight ahead)
+            Vector3 camWorld = WorldOrigin.ToWorld(player.player.transform.position);
+            Vector3 focusWorld = camWorld + cam.transform.forward * focusDistance;
+            // (a world file: its header and scene count, WorldTour)
             bool world = VirtueCore.Shared.SceneFiles.IsWorldPath(tour.CurrentTourPath);
             string path = TourCameraEdit.SaveCamera(tour.CurrentTourPath, i,
                 ToFile(camWorld, tour.CurrentTour.header), ToFile(focusWorld, tour.CurrentTour.header),
                 world ? tour.CurrentTour.header : null, world ? tour.CurrentTour.scenes.Count : -1);
-            lastSaved = $"Saved scene {i + 1} \"{title}\" to {path}";
+            lastSaved = $"Saved scene {i + 1}" + (title.Length > 0 ? $" \"{title}\"" : "") + $" to {path}";
         }
         catch (Exception e)
         {
@@ -163,7 +115,7 @@ public class TourCameraEditor : MonoBehaviour
     void ShowStatus()
     {
         if (status == null) return;
-        status.text = $"Camera editor: WASD fly, Space up, Shift down, right-drag or R to look, scroll = speed ({speed:0.###} m/s)" +
+        status.text = "Camera editor: move the camera as usual, then Save camera (P)" +
                       (string.IsNullOrEmpty(lastSaved) ? "" : "\n" + lastSaved);
     }
 
