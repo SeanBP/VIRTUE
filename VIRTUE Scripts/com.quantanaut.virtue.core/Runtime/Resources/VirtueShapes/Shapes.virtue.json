@@ -2,9 +2,27 @@
  "header": {
   "version": "4.0.0",
   "hidden": true,
-  "info": "VIRTUE's shapes: its library is outside every file's own, so these types are used by name. Each takes wireframe (0 or 1) and wire_color; edges are curves tagged Wireframe."
+  "info": "VIRTUE's shapes: its library is outside every file's own, so these types are used by name. Each takes wireframe (0 or 1) and wire_color; edges are curves tagged Wireframe. Its functions ease, go and move_time make the standard camera move."
  },
  "library": {
+  "functions": {
+   "ease(u)": "min(max(u,0),1)**3*(min(max(u,0),1)*(min(max(u,0),1)*6-15)+10)",
+   "go(a, b)": "a+(b-a)*ease((t-time[0])/(time[1]-time[0]))",
+   "move_time(reach)": {
+    "formula": "1+4*(1-exp(-(max(dp, df)/reach+turn/360)))",
+    "library": {
+     "functions": {
+      "p(k)": "position[1][k]-position[0][k]",
+      "f(k)": "focus[1][k]-focus[0][k]",
+      "a(k)": "focus[0][k]-position[0][k]",
+      "b(k)": "focus[1][k]-position[1][k]",
+      "dp": "sqrt(p(0)**2+p(1)**2+p(2)**2)",
+      "df": "sqrt(f(0)**2+f(1)**2+f(2)**2)",
+      "turn": "acos(min(max((a(0)*b(0)+a(1)*b(1)+a(2)*b(2)+1e-30)/(sqrt(a(0)**2+a(1)**2+a(2)**2)*sqrt(b(0)**2+b(1)**2+b(2)**2)+1e-30),-1),1))*180/PI"
+     }
+    }
+   }
+  },
   "types": {
    "hexahedron": {
     "fields": {

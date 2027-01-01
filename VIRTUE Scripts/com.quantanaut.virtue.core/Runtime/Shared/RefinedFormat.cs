@@ -66,6 +66,21 @@ namespace VirtueCore.Shared
             Dictionary<string, object> aliases = TakeAliases(lib, "library");
             // (the file's functions and types, over the shapes file's types)
             if (lib.TryGetValue("functions", out object ff0)) Flatten(ff0, "library");
+            // (the shapes file's functions, outside the file's own: those
+            // the file doesn't name itself)
+            Dictionary<string, object> shared = ShapesFile.Functions;
+            if (shared != null && (ff0 == null || ff0 is Dictionary<string, object>))
+            {
+                var mine = ff0 as Dictionary<string, object>;
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                if (mine != null) foreach (string k in mine.Keys) names.Add(FunctionName(k));
+                foreach (var kv in shared)
+                    if (!names.Contains(FunctionName(kv.Key)))
+                    {
+                        if (mine == null) lib["functions"] = mine = new Dictionary<string, object>();
+                        mine[kv.Key] = Copy(kv.Value);
+                    }
+            }
             FormulaTree.Scope fileScope = FormulaTree.Functions(lib.TryGetValue("functions", out object ff) ? ff : null, null, "library");
             Dictionary<string, object> userTypes = null;
             if (lib.TryGetValue("types", out object tyv))
@@ -521,8 +536,20 @@ namespace VirtueCore.Shared
         // on the main thread (files are parsed on others).
         public static class ShapesFile
         {
-            private static Dictionary<string, object> types;
+            private static Dictionary<string, object> types, functions;
             private static bool loaded;
+
+            // Its library's functions (those with a library of their own
+            // written out), which every file's formulas can use: a file's
+            // own function of the same name wins.
+            public static Dictionary<string, object> Functions
+            {
+                get
+                {
+                    if (!loaded) Load();
+                    return functions;
+                }
+            }
 
             public static Dictionary<string, object> Types
             {
@@ -540,7 +567,14 @@ namespace VirtueCore.Shared
                 if (asset != null && MiniJson.Parse(asset.text) is Dictionary<string, object> root &&
                     root.TryGetValue("library", out object l) && l is Dictionary<string, object> lib &&
                     lib.TryGetValue("types", out object t))
+                {
                     types = t as Dictionary<string, object>;
+                    if (lib.TryGetValue("functions", out object f) && f is Dictionary<string, object> fd)
+                    {
+                        Flatten(fd, "the shapes file's library");
+                        functions = fd;
+                    }
+                }
                 loaded = true;
             }
         }
@@ -567,6 +601,13 @@ namespace VirtueCore.Shared
                 FormulaTree.Node body = FormulaTree.Expand(def.body, inner, where + ": \"" + sig + "\"");
                 d[sig] = body is FormulaTree.Num n ? (object)n.v : FormulaTree.Print(body);
             }
+        }
+
+        // "name" or "name(args)": the name.
+        private static string FunctionName(string signature)
+        {
+            int open = signature.IndexOf('(');
+            return (open > 0 ? signature.Substring(0, open) : signature).Trim();
         }
 
         private static object Copy(object v)
