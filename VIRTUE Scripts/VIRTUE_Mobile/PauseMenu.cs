@@ -253,6 +253,121 @@ public class PauseMenu : MonoBehaviour
         menuContainer = navigationMenu.transform.Find("MenuContainer");
         if (menuContainer != null) containerIndex = menuContainer.GetSiblingIndex();
         MakeBackButtons();
+        MakeSceneArrows();
+    }
+
+    // ---- Scene arrows ----
+    // Two buttons just above the logo while the menu is closed: Previous
+    // (left) and Next (right). They press the Scene menu's own Previous and
+    // Next buttons, and look like them (a solid triangle, no word). They
+    // fade out as the menu opens and
+    // back in as it closes, and are greyed out for a file with fewer than
+    // two scenes. The "Menu" swipe hint sits above them.
+    private CanvasGroup sceneArrows;
+    private Button arrowPrevious, arrowNext;
+    private EventLoader sceneLoader;
+    private const float ArrowFadeSeconds = 0.25f;
+
+    private void MakeSceneArrows()
+    {
+        if (logo == null || eventMenu == null) return;
+        Button previous = null, next = null;
+        foreach (Button b in eventMenu.GetComponentsInChildren<Button>(true))
+        {
+            if (b.name == "Previous Event") previous = b;
+            else if (b.name == "Next Event") next = b;
+        }
+        if (previous == null || next == null) return;
+        sceneLoader = FindAnyObjectByType<EventLoader>();
+
+        var holder = new GameObject("Scene Arrows", typeof(RectTransform), typeof(CanvasGroup));
+        var hr = (RectTransform)holder.transform;
+        hr.SetParent(logo, false);
+        hr.anchorMin = hr.anchorMax = hr.pivot = new Vector2(0.5f, 0.5f);
+        hr.anchoredPosition = Vector2.zero;
+        hr.sizeDelta = Vector2.zero;
+        sceneArrows = holder.GetComponent<CanvasGroup>();
+
+        // (all in the logo's own units: the buttons at the menu buttons'
+        // scale, side by side across the navigation buttons' width -- the
+        // logo's, without one -- a small gap above the logo)
+        var source = (RectTransform)next.transform;
+        Vector3 s = source.lossyScale, l = logo.lossyScale;
+        var scale = new Vector3(s.x / Mathf.Max(1e-6f, l.x), s.y / Mathf.Max(1e-6f, l.y), 1f);
+        float height = source.rect.height * scale.y, gap = 0.15f * height;
+        float left = logo.rect.xMin, right = logo.rect.xMax;
+        RectTransform navButton = FirstNavButton();
+        if (navButton != null)
+        {
+            var corners = new Vector3[4];
+            navButton.GetWorldCorners(corners);
+            left = logo.InverseTransformPoint(corners[0]).x;
+            right = logo.InverseTransformPoint(corners[2]).x;
+        }
+        float width = (right - left - gap) * 0.5f;
+        float y = logo.rect.yMax + gap + height * 0.5f;
+        Sprite triangle = VirtueCore.Shared.TourArrowButtons.MakeIcon(false);
+        arrowPrevious = MakeSceneArrow(previous, hr, "Previous Arrow", triangle, true, scale, new Vector2(left + width * 0.5f, y), new Vector2(width, height));
+        arrowNext = MakeSceneArrow(next, hr, "Next Arrow", triangle, false, scale, new Vector2(right - width * 0.5f, y), new Vector2(width, height));
+
+        // (the swipe hint's arrow and word, up past them: the arrow's foot
+        // as far above the buttons as the buttons are above the logo)
+        if (logo.Find("Swiper") is Transform hint)
+        {
+            float foot = logo.rect.yMax;
+            var corners = new Vector3[4];
+            foreach (Transform part in hint)
+                if (part is RectTransform pr && part.GetComponent<UnityEngine.UI.Image>() != null)
+                {
+                    pr.GetWorldCorners(corners);
+                    foot = Mathf.Min(foot, logo.InverseTransformPoint(corners[0]).y);
+                }
+            float up = logo.rect.yMax + height + 2f * gap - foot;
+            foreach (Transform part in hint)
+                if (part is RectTransform pr) pr.anchoredPosition += new Vector2(0f, up);
+        }
+    }
+
+    // One arrow: a copy of the Scene menu's button, which it presses.
+    // Place and size in the logo's units.
+    private Button MakeSceneArrow(Button source, RectTransform parent, string name, Sprite triangle, bool left, Vector3 scale, Vector2 center, Vector2 size)
+    {
+        GameObject copy = Instantiate(source.gameObject, parent, false);
+        copy.name = name;
+        copy.SetActive(true);
+        var button = copy.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();   // (the menu's button does the work)
+        button.onClick.AddListener(() => { if (source != null) source.onClick.Invoke(); });
+        var rt = (RectTransform)copy.transform;
+        rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.localScale = scale;
+        rt.anchoredPosition = center;
+        rt.sizeDelta = new Vector2(size.x / scale.x, size.y / scale.y);
+        // (the menu buttons' solid triangle alone, in their caption's color:
+        // no word, and not the copied button's own triangle beside it)
+        Color ink = new Color(0.196f, 0.196f, 0.196f, 1f);
+        foreach (UnityEngine.UI.Text text in copy.GetComponentsInChildren<UnityEngine.UI.Text>(true))
+        {
+            ink = text.color;
+            text.gameObject.SetActive(false);
+        }
+        foreach (Transform child in copy.transform)
+            if (child.name == "Icon") { child.gameObject.SetActive(false); Destroy(child.gameObject); }
+        VirtueCore.Shared.TourArrowButtons.AddIcon(rt, triangle, ink, Mathf.Round(rt.rect.height * 0.45f), Vector2.zero, flip: left);
+        // (a scene's HUD stays clear of them, as of the logo)
+        VirtueCore.Shared.EventHud.Avoid(rt);
+        return button;
+    }
+
+    private void UpdateSceneArrows()
+    {
+        if (sceneArrows == null) return;
+        sceneArrows.alpha = Mathf.MoveTowards(sceneArrows.alpha, GameIsPaused ? 0f : 1f, Time.unscaledDeltaTime / ArrowFadeSeconds);
+        sceneArrows.blocksRaycasts = !GameIsPaused;
+        var world = sceneLoader != null ? sceneLoader.LoadedWorld : null;
+        bool steps = world != null && world.events != null && world.events.Count > 1;
+        if (arrowPrevious != null) arrowPrevious.interactable = steps;
+        if (arrowNext != null) arrowNext.interactable = steps;
     }
 
     // In portrait an open submenu is drawn over the navigation buttons: its
@@ -603,6 +718,7 @@ public class PauseMenu : MonoBehaviour
             Back();
 
         LayOutForOrientation();
+        UpdateSceneArrows();
 
         // Swipes on the credits or the controls scroll them; they don't pause or resume;
         // touches in a file browser are its own (scrolling its list).
