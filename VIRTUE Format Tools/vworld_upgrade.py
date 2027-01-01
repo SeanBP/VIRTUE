@@ -19,9 +19,17 @@ The same rules as the batch converter that rewrote the shipped files:
     built in.
 Run it once, on a generator's own output; never on a file already in the
 revised form (it would turn rotations about z back).
-Copies of this file sit in each "... event tools" folder; keep them alike.
+Then the 2026-12-31 changes (upgrade_v4_hud.py, then upgrade_v4_text.py, which
+must sit beside this file): objects only in events, no titles or event names,
+the HUD (texts and images, the clock), "text" labels and text objects, keyframes
+as functions, tag expressions in tours.
+Copies of this file and of those two sit in each "... event tools" folder; keep
+them alike.
 """
+import json
+import os
 import re
+import sys
 
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NONFORMULA = {"type", "name", "tags", "collection", "title", "body", "info", "text", "file", "as", "version",
@@ -214,7 +222,7 @@ def upgrade_world(root, unitless_includes=UNITLESS):
         for k, v in items:
             root[k] = v
             if k == "header": root["library"] = lib
-    return root
+    return _current(root, False)
 
 
 def upgrade_tour(root):
@@ -238,6 +246,22 @@ def upgrade_tour(root):
                 break
         else:
             defs.insert(0, {"units": units})
+    return _current(root, True)
+
+
+def _current(root, tour):
+    """The 2026-12-31 stages on root (a world or tour in the 2026-12-28 form), in
+    place; returns root."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path: sys.path.insert(0, here)
+    from upgrade_v4_hud import upgrade_text as hud
+    from upgrade_v4_text import upgrade_text as text
+    t = json.dumps(root, ensure_ascii=False, indent=1)
+    t2 = text(hud(t, tour), tour)
+    if t2 != t:
+        new = json.loads(t2)
+        root.clear()
+        root.update(new)
     return root
 
 

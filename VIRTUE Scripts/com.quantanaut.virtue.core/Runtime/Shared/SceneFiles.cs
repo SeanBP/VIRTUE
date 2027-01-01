@@ -22,8 +22,16 @@ namespace VirtueCore.Shared
     // (reparse points) and anything that isn't a .vworld.json are refused.
     public static class SceneFiles
     {
+        // World files are NAME.virtue.json (tours are world files too, Sean
+        // 2026-12-31); the two older extensions still load: .vworld.json as
+        // a world in the old names ("events", "event"), .vtour.json as an
+        // old tour.
+        public const string WorldExtension = ".virtue.json";
         public const string SceneExtension = ".vworld.json";
         public const string TourExtension = ".vtour.json";
+
+        public static bool IsWorldPath(string path) =>
+            path != null && path.EndsWith(WorldExtension, StringComparison.OrdinalIgnoreCase);
 
         // Set by an edition that uses the one-tree layout (Lite), before its
         // lists are made; the others keep Models / Events / Tours.
@@ -52,13 +60,14 @@ namespace VirtueCore.Shared
         public static string UserRoot => userRoot ?? UserDataFolder.Folder;
 
         public static bool IsScenePath(string path) =>
-            path != null && path.EndsWith(SceneExtension, StringComparison.OrdinalIgnoreCase);
+            path != null && (path.EndsWith(SceneExtension, StringComparison.OrdinalIgnoreCase) || IsWorldPath(path));
         public static bool IsTourPath(string path) =>
             path != null && path.EndsWith(TourExtension, StringComparison.OrdinalIgnoreCase);
 
         // "LHC/ATLAS.vworld.json" -> "LHC/ATLAS"; other names unchanged.
         public static string StripExtension(string path)
         {
+            if (IsWorldPath(path)) return path.Substring(0, path.Length - WorldExtension.Length);
             if (IsScenePath(path)) return path.Substring(0, path.Length - SceneExtension.Length);
             if (IsTourPath(path)) return path.Substring(0, path.Length - TourExtension.Length);
             return null;
@@ -78,7 +87,7 @@ namespace VirtueCore.Shared
         {
             if (string.IsNullOrWhiteSpace(file)) throw new FormatException("an include has no \"file\"");
             if (!IsScenePath(file.Trim()))
-                throw new FormatException("include \"" + file + "\": only world files (" + SceneExtension + ") can be included");
+                throw new FormatException("include \"" + file + "\": only world files (" + WorldExtension + ") can be included");
             return Resolve(from, file, "include");
         }
 
@@ -195,8 +204,9 @@ namespace VirtueCore.Shared
 
         // ---- What a scene file is ----
 
-        // Whether a scene file has events (its top level has "events"),
-        // read without parsing the file. False if it can't be read.
+        // Whether a scene file has scenes (its top level has "scenes", or
+        // "events" in the older names), read without parsing the file. False
+        // if it can't be read.
         public static bool HasEvents(string path)
         {
             if (ImageFiles.IsImagePath(path)) return false;   // (a picture: a world of one static image)

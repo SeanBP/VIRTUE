@@ -21,11 +21,24 @@ namespace VirtueCore.Events
     public sealed class NameTagLabel
     {
         private readonly string name;
+        private readonly float size;      // (its letters' height in screen heights; <= 0: the standard)
+        private readonly float[] color;   // (its letters' color; null: white)
+        private readonly bool plain;      // (no bubble round its letters)
+        private readonly VirtueCore.Shared.TextFormula formula;   // (its text, when it changes with time)
         private NameTagBatch batch;
         private int slot = -1;
 
+        // The event's time now, as the HUD's clock reads it (a label's
+        // formulas of t).
+        private static readonly int EventNowId = Shader.PropertyToID("_VirtueEventNow");
+        public static double LabelTime => Shader.GetGlobalFloat(EventNowId);
+
+        // A label's text now: `formula`'s at the event's time, else `text`.
+        public static string TextNow(VirtueCore.Shared.TextFormula formula, string text) =>
+            formula != null ? formula.At(LabelTime) : text;
+
         // The one switch for all name tags, the model's and the events'
-        // (the menus' Show Name Tags button),
+        // (the menus' Show Text button),
         // remembered between launches. Off by default, as a large model has
         // thousands of tags; the model's own switch from before carries over.
         private const string ShownKey = "nameTags", OldModelKey = "model.nameTags";
@@ -55,9 +68,18 @@ namespace VirtueCore.Events
             set
             {
                 inTour = value;
-                if (!value) { TourTags = TourEventTags = false; TourStaticTags = null; }
+                if (!value) { TourTags = TourEventTags = false; TourStaticTags = null; WorldTour = false; }
             }
         }
+
+        // A world playing as a tour (VirtueCore.Tours.WorldTour): labels
+        // follow the button as in any world, each scene's overrides hiding
+        // some (EventLabels.TagsShown, ModelNameTag.TourOn).
+        public static bool WorldTour { get; set; }
+
+        // The world's scene showing forces some labels on (its overrides'
+        // "show": true), whatever the button says (EventLabels.SetStop).
+        public static bool ForcedAny { get; set; }
 
         // The playing tour's lists (ComponentMakerBase.LoadTourFile): whether
         // any scene lists objects for tags; whether any lists an event's; and
@@ -69,9 +91,17 @@ namespace VirtueCore.Events
         // Whether name tags may show (and so are worth making) right now:
         // outside tours, the button's; in a tour, whether it lists any (each
         // object's own: ModelNameTag.TourOn, EventLabels.TagsShown).
-        public static bool Visible => InTour ? TourTags : Shown;
+        public static bool Visible => InTour && !WorldTour ? TourTags : Shown || WorldTour && ForcedAny;
 
-        public NameTagLabel(string name) => this.name = name ?? "";
+        // o: the object labelled, for its label's style (name_size, name_color).
+        public NameTagLabel(string name, EventObject o = null)
+        {
+            this.name = name ?? "";
+            size = o != null ? o.name_size : -1f;
+            color = o?.name_color;
+            plain = o != null && o.name_plain;
+            formula = VirtueCore.Shared.TextFormula.FromFlat(o?.name_parts);
+        }
 
         // Shows the tag by its object (render space): `bounds` the object's;
         // `origin` and `turn` its position and rotation; `unity` Unity units
@@ -89,8 +119,9 @@ namespace VirtueCore.Events
             if (batch == null)
             {
                 batch = NameTagBatch.Get(true);
-                slot = batch.Add(name);
+                slot = batch.Add(TextNow(formula, name), size, color, !plain);
             }
+            else if (formula != null) batch.SetText(slot, TextNow(formula, name));
             bool hasOffset = offset != null && offset.Length >= 3;
             // (the bubble's bottom at the name_position, from the object's
             // position, turned and scaled with it -- file x mirrored -- else
@@ -367,7 +398,7 @@ namespace VirtueCore.Events
 
             float t = Mathf.Clamp(EventClock.Now, start, end);
             float alpha = colorAt != null ? Mathf.Clamp01(colorAt.At(t).a / peak) : 1f;
-            tag ??= new NameTagLabel(label);
+            tag ??= new NameTagLabel(label, obj);
             tag.Show(b, origin, turn, unity, OffsetAt(obj, t, ref offsetNow), at, alpha);
         }
 
@@ -458,15 +489,18 @@ namespace VirtueCore.Events
         private NameTagBatch batch;
         private int slot = -1;
         private float alpha;        // (shown now, 0..1: fading in tours)
+        private VirtueCore.Shared.TextFormula formula;   // (its text, when it changes with time)
 
         // The file object the tag is for (a field part's member, or the
         // part's own), and, in a tour, whether the scene lists and shows it.
         public VirtueCore.Models.Components Source { get; set; }
         public bool TourOn { get; set; }
+        // A world's scene forces it on ("show": true in its overrides).
+        public bool TourForced { get; set; }
 
         // In a tour a model tag fades in or out over the scene's fade, with
         // its parts and lines (set by ActivateComponents); elsewhere it shows
-        // or hides at once, with the Show Names button.
+        // or hides at once, with the Show Text button.
         public static float TourFadeSeconds { get; set; } = 0.5f;
 
         public void Set(Transform part, string label, Vector3 at, Vector3 end, bool stepped)
@@ -499,7 +533,8 @@ namespace VirtueCore.Events
                 Destroy(gameObject);
                 return;
             }
-            bool on = NameTagLabel.Visible && (!NameTagLabel.InTour || TourOn) &&
+            bool picked = !NameTagLabel.InTour || (NameTagLabel.WorldTour ? NameTagLabel.Shown && TourOn || TourForced : TourOn);
+            bool on = NameTagLabel.Visible && picked &&
                       part.gameObject.activeInHierarchy && (partRenderer == null || partRenderer.enabled);
             float target = on ? 1f : 0f;
             float fade = NameTagLabel.InTour ? TourFadeSeconds : 0f;
@@ -512,8 +547,11 @@ namespace VirtueCore.Events
             if (batch == null)
             {
                 batch = NameTagBatch.Get(false);
-                slot = batch.Add(label);
+                formula = VirtueCore.Shared.TextFormula.FromFlat(Source?.name_parts);
+                string text = NameTagLabel.TextNow(formula, label);
+                slot = Source != null ? batch.Add(text, Source.name_size, Source.name_color, !Source.name_plain) : batch.Add(text);
             }
+            else if (formula != null) batch.SetText(slot, NameTagLabel.TextNow(formula, label));
             batch.Set(slot, part.TransformPoint(at), part.TransformPoint(end), stepped, alpha);
         }
 

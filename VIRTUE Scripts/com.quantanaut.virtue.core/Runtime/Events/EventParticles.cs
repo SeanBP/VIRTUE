@@ -364,7 +364,7 @@ namespace VirtueCore.Events
                     // (while name tags are off, none is made: each is a
                     // text and a line, and an event can have thousands)
                     if (!MakeTags) continue;
-                    g.tag = new NameTagLabel(g.name);
+                    g.tag = new NameTagLabel(g.name, g.particle);
                 }
                 // (a ball: its tag up and to the right of its bounds' corner,
                 // or at its name_position, the line to its surface)
@@ -447,7 +447,7 @@ namespace VirtueCore.Events
                 {
                     if (m.peak < 0f)
                         m.peak = NameTagLabel.PeakAlpha(m.line.colorAt, m.line.color_rgba, m.line.startPath.Start, m.line.startPath.End);
-                    m.tag ??= new NameTagLabel(m.line.name);
+                    m.tag ??= new NameTagLabel(m.line.name, m.line);
                     // (at its middle point along it, s = 0.5 by length)
                     Vector3 mid = m.renderer.transform.TransformPoint(
                         middle != null ? EventNameTag.MiddleAlong(m.points, m.points.Length) : 0.5f * (la + lb));
@@ -815,7 +815,7 @@ namespace VirtueCore.Events
                 {
                     if (lines[j].renderer == null) MakeRenderer(lines[j]);
                     if (MakeTags && lines[j].tag == null && !string.IsNullOrEmpty(lines[j].line.name))
-                        lines[j].tag = new NameTagLabel(lines[j].line.name);
+                        lines[j].tag = new NameTagLabel(lines[j].line.name, lines[j].line);
                     if (clock.Elapsed.TotalMilliseconds > budgetMs)
                     {
                         yield return null;
@@ -826,7 +826,7 @@ namespace VirtueCore.Events
                 if (MakeTags)
                     for (int j = 0; j < tagged.Count; j++)
                     {
-                        tagged[j].tag ??= new NameTagLabel(tagged[j].name);
+                        tagged[j].tag ??= new NameTagLabel(tagged[j].name, tagged[j].particle);
                         if (clock.Elapsed.TotalMilliseconds > budgetMs)
                         {
                             yield return null;

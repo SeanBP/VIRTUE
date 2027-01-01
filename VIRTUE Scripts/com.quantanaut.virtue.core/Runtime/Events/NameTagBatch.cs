@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using VirtueCore.Shared;
 
 namespace VirtueCore.Events
 {
@@ -21,6 +22,11 @@ namespace VirtueCore.Events
         // line's width in text heights.
         public const float Height = 0.024f;
         public const float LineWidth = 0.06f;
+
+        // A label's standard letter height in screen heights (Height at a 60
+        // degree field of view: the screen is 2 tan 30 = 1.1547 distances
+        // high there); a label's "size" scales its tag from this.
+        public const float StandardSize = Height / 1.1547005f;
 
         private const int PerChunk = 256;            // slots per mesh, and per texture row
         private const int RowTexels = 2 * PerChunk;  // two texels a slot
@@ -51,6 +57,9 @@ namespace VirtueCore.Events
         private bool onTop;
         private string[] names = new string[0];
         private float[] shiftOf = new float[0];      // each slot's bubble height (its step up and right)
+        private float[] scaleOf = new float[0];      // each slot's size, from the standard (1)
+        private Color32[] colorOf = new Color32[0];  // each slot's letters' color
+        private bool[] bubbleOf = new bool[0];       // whether each slot's letters have their bubble
         private Vector4[] data = new Vector4[0];
         private readonly Stack<int> free = new Stack<int>();
         private int used;                            // slots ever handed out (the highest + 1)
@@ -61,13 +70,21 @@ namespace VirtueCore.Events
 
         // ---- slots ----
 
-        // A new tag showing `name`, hidden until Set.
-        public int Add(string name)
+        // A new tag showing `name`, hidden until Set: `size` its letters'
+        // height in screen heights (<= 0: StandardSize), `color` theirs
+        // (r, g, b[, a]; null: white); ubble false: the letters alone,
+        // no bubble round them (the line to its object stays).
+        public int Add(string name, float size = -1f, float[] color = null, bool bubble = true)
         {
             int slot = free.Count > 0 ? free.Pop() : used++;
             Grow(slot + 1);
             names[slot] = name ?? "";
-            shiftOf[slot] = NameTagLayout.BubbleHeight(names[slot]);
+            scaleOf[slot] = size > 0f ? size / StandardSize : 1f;
+            colorOf[slot] = color != null && color.Length >= 3
+                ? (Color32)new Color(color[0], color[1], color[2], color.Length >= 4 ? color[3] : 1f)
+                : White;
+            bubbleOf[slot] = bubble;
+            shiftOf[slot] = NameTagLayout.BubbleHeight(names[slot]) * scaleOf[slot];
             data[2 * slot] = Vector4.zero;
             data[2 * slot + 1] = Vector4.zero;
             dataDirty = true;
@@ -84,6 +101,20 @@ namespace VirtueCore.Events
             data[2 * slot] = new Vector4(at.x, at.y, at.z, alpha);
             data[2 * slot + 1] = new Vector4(end.x, end.y, end.z, stepped ? shiftOf[slot] : 0f);
             dataDirty = true;
+        }
+
+        // A tag's new text (a label whose formulas use t): its chunk is laid
+        // out again this frame.
+        public void SetText(int slot, string name)
+        {
+            if (slot < 0 || slot >= used || names[slot] == null) return;
+            name ??= "";
+            if (name == names[slot]) return;
+            names[slot] = name;
+            shiftOf[slot] = NameTagLayout.BubbleHeight(name) * scaleOf[slot];
+            data[2 * slot + 1].w = data[2 * slot + 1].w != 0f ? shiftOf[slot] : 0f;
+            dataDirty = true;
+            Dirty(slot);
         }
 
         public void Hide(int slot)
@@ -117,6 +148,9 @@ namespace VirtueCore.Events
             int keep = chunks.Count;
             System.Array.Resize(ref names, rows * PerChunk);
             System.Array.Resize(ref shiftOf, rows * PerChunk);
+            System.Array.Resize(ref scaleOf, rows * PerChunk);
+            System.Array.Resize(ref colorOf, rows * PerChunk);
+            System.Array.Resize(ref bubbleOf, rows * PerChunk);
             System.Array.Resize(ref data, rows * RowTexels);
             for (int r = keep; r < rows; r++)
             {
@@ -187,7 +221,7 @@ namespace VirtueCore.Events
                 anyDirty = false;
                 // (every new glyph into the font's atlas first: adding some
                 // can remake the atlas, which moves the glyphs already laid out)
-                var chars = new HashSet<char>();
+                var chars = new HashSet<int>();
                 for (int k = 0; k < chunks.Count; k++)
                     if (chunks[k].dirty) CharsOf(k, chars);
                 if (NameTagLayout.Request(chars))
@@ -208,11 +242,11 @@ namespace VirtueCore.Events
             }
         }
 
-        private void CharsOf(int k, HashSet<char> chars)
+        private void CharsOf(int k, HashSet<int> chars)
         {
             int end = Mathf.Min((k + 1) * PerChunk, used);
             for (int s = k * PerChunk; s < end; s++)
-                if (names[s] != null) foreach (char ch in names[s]) chars.Add(ch);
+                if (names[s] != null) NameTagLayout.CharsOf(names[s], chars);
         }
 
         private readonly List<Vector3> pos = new List<Vector3>();
@@ -232,20 +266,25 @@ namespace VirtueCore.Events
                 if (names[s] == null) continue;
                 NameTagLayout.Shape shape = NameTagLayout.Of(names[s]);
                 var su = new Vector2(s - k * PerChunk, k);
-                // the bubble
-                int b0 = pos.Count;
-                for (int i = 0; i < shape.bubble.Length; i++)
+                float sc = scaleOf[s];
+                Color32 tc = colorOf[s];
+                // the bubble (unless the label has none)
+                if (bubbleOf[s])
                 {
-                    pos.Add(shape.bubble[i]); uv.Add(NoTexture); slotUv.Add(su); col.Add(shape.bubbleColors[i]);
+                    int b0 = pos.Count;
+                    for (int i = 0; i < shape.bubble.Length; i++)
+                    {
+                        pos.Add(shape.bubble[i] * sc); uv.Add(NoTexture); slotUv.Add(su); col.Add(shape.bubbleColors[i]);
+                    }
+                    foreach (int t in shape.bubbleTris) bubbleTris.Add(b0 + t);
                 }
-                foreach (int t in shape.bubbleTris) bubbleTris.Add(b0 + t);
                 // the text
                 for (int g = 0; g + 3 < shape.glyphs.Length; g += 4)
                 {
                     int g0 = pos.Count;
                     for (int i = 0; i < 4; i++)
                     {
-                        pos.Add(shape.glyphs[g + i]); uv.Add(shape.glyphUv[g + i]); slotUv.Add(su); col.Add(White);
+                        pos.Add(shape.glyphs[g + i] * sc); uv.Add(shape.glyphUv[g + i]); slotUv.Add(su); col.Add(tc);
                     }
                     textTris.Add(g0); textTris.Add(g0 + 1); textTris.Add(g0 + 2);
                     textTris.Add(g0); textTris.Add(g0 + 2); textTris.Add(g0 + 3);
@@ -320,6 +359,7 @@ namespace VirtueCore.Events
         private static Font font;
         private static float top = 1f, bottom;   // a line's extent above and below its baseline
         private static readonly Dictionary<string, Shape> shapes = new Dictionary<string, Shape>();
+        private const int MaxShapes = 20000;
         private static bool hooked;
 
         // Raised when the font's atlas is remade (every laid-out glyph moved).
@@ -365,14 +405,42 @@ namespace VirtueCore.Events
         // One line's height, in the text's own units.
         public static float LineHeight { get { _ = F; return top - bottom; } }
 
+        // Markdown in labels (TextMarkup): bold and italic glyphs from the
+        // font's own styles; superscripts and subscripts smaller, raised or
+        // lowered. A glyph's key: its char, its FontStyle (<< 16) and the
+        // smaller size (bit 18).
+        private const int ScriptBit = 1 << 18;
+        private const float ScriptScale = 0.7f, SupRaise = 0.35f, SubDrop = 0.15f;   // (of FontSize)
+        private static int ScriptSize => Mathf.Max(1, Mathf.RoundToInt(FontSize * ScriptScale));
+
+        private static FontStyle StyleOf(TextMarkup.Run r) =>
+            r.bold && r.italic ? FontStyle.BoldAndItalic : r.bold ? FontStyle.Bold : r.italic ? FontStyle.Italic : FontStyle.Normal;
+
+        // The glyphs `name` needs (Request), with their styles.
+        public static void CharsOf(string name, HashSet<int> chars)
+        {
+            if (TextMarkup.Plain(name)) { foreach (char ch in name) chars.Add(ch); return; }
+            foreach (TextMarkup.Run r in TextMarkup.Parse(name))
+            {
+                int key = ((int)StyleOf(r) << 16) | (r.script != 0 ? ScriptBit : 0);
+                foreach (char ch in r.text) chars.Add(ch | key);
+            }
+        }
+
         // Puts `chars` into the font's atlas; whether that remade the atlas.
-        public static bool Request(HashSet<char> chars)
+        public static bool Request(HashSet<int> chars)
         {
             if (F == null || chars.Count == 0) return false;
-            var sb = new System.Text.StringBuilder(chars.Count);
-            foreach (char ch in chars) sb.Append(ch);
+            var groups = new Dictionary<int, System.Text.StringBuilder>();
+            foreach (int c in chars)
+            {
+                int key = c & ~0xFFFF;
+                if (!groups.TryGetValue(key, out var sb)) groups[key] = sb = new System.Text.StringBuilder();
+                sb.Append((char)(c & 0xFFFF));
+            }
             rebuiltFlag = false;
-            font.RequestCharactersInTexture(sb.ToString(), FontSize);
+            foreach (var kv in groups)
+                font.RequestCharactersInTexture(kv.Value.ToString(), (kv.Key & ScriptBit) != 0 ? ScriptSize : FontSize, (FontStyle)((kv.Key >> 16) & 3));
             bool r = rebuiltFlag;
             rebuiltFlag = false;
             return r;
@@ -397,6 +465,8 @@ namespace VirtueCore.Events
         public static Shape Of(string name)
         {
             if (shapes.TryGetValue(name, out Shape s)) return s;
+            // (labels whose text changes with time make new texts each frame)
+            if (shapes.Count >= MaxShapes) shapes.Clear();
             s = Make(name);
             shapes[name] = s;
             return s;
@@ -405,29 +475,48 @@ namespace VirtueCore.Events
         private static Shape Make(string name)
         {
             float line = LineHeight;
-            string[] lines = name.Split('\n');
+            // (its runs of one style, split into lines)
+            var lines = new List<List<TextMarkup.Run>> { new List<TextMarkup.Run>() };
+            List<TextMarkup.Run> runs = TextMarkup.Plain(name)
+                ? new List<TextMarkup.Run> { new TextMarkup.Run { text = name } }
+                : TextMarkup.Parse(name);
+            foreach (TextMarkup.Run run in runs)
+            {
+                string[] parts = run.text.Split('\n');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (i > 0) lines.Add(new List<TextMarkup.Run>());
+                    if (parts[i].Length > 0) lines[lines.Count - 1].Add(new TextMarkup.Run { text = parts[i], bold = run.bold, italic = run.italic, script = run.script });
+                }
+            }
             var glyphs = new List<Vector3>();
             var guv = new List<Vector2>();
             float xMin = float.MaxValue, xMax = float.MinValue;
             Font f = F;
-            for (int k = 0; k < lines.Length; k++)
+            for (int k = 0; k < lines.Count; k++)
             {
                 // (the last line at the bottom; each line centred)
-                float baseY = -bottom + (lines.Length - 1 - k) * line;
+                float baseY = -bottom + (lines.Count - 1 - k) * line;
                 int first = glyphs.Count;
                 float x = 0f;
                 if (f != null)
-                    foreach (char ch in lines[k])
+                    foreach (TextMarkup.Run run in lines[k])
                     {
-                        if (!f.GetCharacterInfo(ch, out CharacterInfo ci, FontSize)) continue;
-                        if (ci.maxX > ci.minX && ci.maxY > ci.minY)
+                        FontStyle style = StyleOf(run);
+                        int size = run.script != 0 ? ScriptSize : FontSize;
+                        float y = baseY + (run.script > 0 ? SupRaise * FontSize : run.script < 0 ? -SubDrop * FontSize : 0f);
+                        foreach (char ch in run.text)
                         {
-                            glyphs.Add(new Vector3(x + ci.minX, baseY + ci.minY, 0f)); guv.Add(ci.uvBottomLeft);
-                            glyphs.Add(new Vector3(x + ci.minX, baseY + ci.maxY, 0f)); guv.Add(ci.uvTopLeft);
-                            glyphs.Add(new Vector3(x + ci.maxX, baseY + ci.maxY, 0f)); guv.Add(ci.uvTopRight);
-                            glyphs.Add(new Vector3(x + ci.maxX, baseY + ci.minY, 0f)); guv.Add(ci.uvBottomRight);
+                            if (!f.GetCharacterInfo(ch, out CharacterInfo ci, size, style)) continue;
+                            if (ci.maxX > ci.minX && ci.maxY > ci.minY)
+                            {
+                                glyphs.Add(new Vector3(x + ci.minX, y + ci.minY, 0f)); guv.Add(ci.uvBottomLeft);
+                                glyphs.Add(new Vector3(x + ci.minX, y + ci.maxY, 0f)); guv.Add(ci.uvTopLeft);
+                                glyphs.Add(new Vector3(x + ci.maxX, y + ci.maxY, 0f)); guv.Add(ci.uvTopRight);
+                                glyphs.Add(new Vector3(x + ci.maxX, y + ci.minY, 0f)); guv.Add(ci.uvBottomRight);
+                            }
+                            x += ci.advance;
                         }
-                        x += ci.advance;
                     }
                 float half = 0.5f * x;
                 for (int i = first; i < glyphs.Count; i++)
@@ -440,7 +529,7 @@ namespace VirtueCore.Events
                 }
             }
             if (!(xMax > xMin)) { xMin = -0.5f * line; xMax = 0.5f * line; }
-            float yTop = lines.Length * line;
+            float yTop = lines.Count * line;
 
             float bw = BorderWidth * line;
             float x0 = xMin - PadX * line, x1 = xMax + PadX * line;

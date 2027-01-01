@@ -134,7 +134,7 @@ namespace VirtueCore.Models
                 if (t == null || !t.TryGetComponent(out ModelNameTag tag)) continue;
                 Components s = tag.Source;
                 string[] tagsOf = s?.tags != null && s.tags.Length > 0 ? s.tags : !string.IsNullOrEmpty(s?.group) ? new[] { s.group } : null;
-                tag.TourOn = s != null && EventLabels.TagsPart(s.name, tagsOf, s.event_include, s.referenced, s.ref_tags);
+                tag.TourOn = s != null && EventLabels.TagsPart(s.name, tagsOf, s.event_include, s.referenced, s.ref_tags, s.label_tags);
             }
         }
 

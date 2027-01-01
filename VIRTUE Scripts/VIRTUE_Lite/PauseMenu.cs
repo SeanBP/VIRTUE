@@ -62,6 +62,7 @@ public class PauseMenu : MonoBehaviour
     void Start()
     {
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
+        VirtueCore.Shared.EventHud.UserOff = !HUDActive;
 
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
@@ -157,7 +158,7 @@ public class PauseMenu : MonoBehaviour
     }
 
     private static string NameTagsCaption() =>
-        VirtueCore.Events.NameTagLabel.Shown ? "Hide Names" : "Show Names";
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Text" : "Show Text";
 
     // The button's name tags are off during a tour (its scenes show the
     // tags their objects.name_tags list, NameTagLabel.InTour) and come back
@@ -235,7 +236,7 @@ public class PauseMenu : MonoBehaviour
     // and no gravity button (Lite has no gravity). On the menus' 30-unit rows:
     //   View          | Reset Camera
     //   Circle Camera | Disable HUD
-    //   Recorder      | Show Name Tags
+    //   Recorder      | Show Text
     //   Fullscreen    | Orbit Mode
     private void ArrangeCameraMenu()
     {
@@ -608,6 +609,8 @@ public class PauseMenu : MonoBehaviour
         HUDActive = !HUDActive;
         foreach (var hud in HUDs) hud.SetActive(HUDActive);
         hudText.text = HUDActive ? "Disable HUD" : "Enable HUD";
+        // (the scene's HUD texts too)
+        VirtueCore.Shared.EventHud.UserOff = !HUDActive;
     }
 
     public void ToggleFullscreen()

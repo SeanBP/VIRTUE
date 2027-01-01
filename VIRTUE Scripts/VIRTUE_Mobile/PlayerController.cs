@@ -200,6 +200,31 @@ public class PlayerController : MonoBehaviour
         if (controller != null) controller.enabled = state.controllerEnabled;
     }
 
+    // A world's scene without a camera (VirtueCore.Tours.WorldTour): touch
+    // orbiting again, round the point the camera was looking at, from where
+    // it is (the Front View's orbit).
+    public void FreeHere()
+    {
+        if (moveCoroutine != null) { StopCoroutine(moveCoroutine); moveCoroutine = null; }
+        if (focusCoroutine != null) { StopCoroutine(focusCoroutine); focusCoroutine = null; }
+        playerMoving = false;
+        focusMoving = false;
+        isMoving = false;
+        inTour = false;
+        viewNum = 0;
+        viewFlipped = false;
+        orthoView = false;
+        mainCamera.orthographic = false;
+        Vector3 d = player.transform.position - focusPosition;
+        float r = d.magnitude;
+        if (r < 1e-4f) { d = new Vector3(distance, 0f, 0f); r = distance; }
+        pivot = focusPosition;
+        distance = r;
+        theta = Mathf.Acos(Mathf.Clamp(d.y / r, -1f, 1f));
+        currentAngle = Mathf.Atan2(d.z, d.x);
+        if (currentAngle < 0f) currentAngle += 2f * Mathf.PI;
+    }
+
     public Vector3 FocusPosition => focusPosition;
 
     // isMoving is true while either the position or the focus/rotation is

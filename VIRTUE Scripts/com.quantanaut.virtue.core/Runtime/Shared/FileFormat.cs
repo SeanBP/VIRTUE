@@ -289,6 +289,10 @@ namespace VirtueCore.Shared
                     Reject(evt, where, "event_data");
                     var data = new Dictionary<string, object>();
                     if (evt.TryGetValue("info_text", out object info)) { data["info_text"] = info; evt.Remove("info_text"); }
+                    if (evt.TryGetValue("hud_json", out object hud)) { data["hud_json"] = hud; evt.Remove("hud_json"); }
+                    // (a scene's camera and overrides: SceneFormat.SceneViewStrings)
+                    foreach (string sv in new[] { "camera_json", "transition_json", "override_show", "override_outline_on", "override_outline_off", "override_label_show" })
+                        if (evt.TryGetValue(sv, out object svv)) { data[sv] = svv; evt.Remove(sv); }
                     if (evt.TryGetValue("energy_scale", out object es)) { data["energy_scale"] = es; evt.Remove("energy_scale"); }
                     if (evt.TryGetValue("loop", out object lp))
                     {

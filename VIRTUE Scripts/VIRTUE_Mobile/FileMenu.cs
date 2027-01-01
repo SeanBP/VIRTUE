@@ -10,7 +10,7 @@ using VirtueCore.Shared;
 //
 //            Settings Menu
 //      Volume      ------o------
-//   [ Select Tour ][ Select World ]
+//   [ Select File ][   Controls   ]
 //   [    Reset    ][   Credits    ]
 //
 // Three rows and the title, level with the navigation menu's bottom (no
@@ -63,7 +63,7 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
     protected override bool ClosesUpListRows => false;
 
     // ---- The menu, on the grid ----
-    // Bottom up: Reset and Credits, Select Tour and Select World, the Volume
+    // Bottom up: Reset and Credits, Select File and Controls, the Volume
     // row; the title above them.
     protected override bool LayOutMenu()
     {
@@ -88,16 +88,22 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         MenuGrid.Place(menu, "Credits", MenuGrid.Right, 0);
         var resetRect = (RectTransform)reset.transform;
 
-        // Select Tour and Select World: copies of the tour menu's Start Tour
-        // without its calls (it stays there, hidden, and starts a picked
-        // tour), sized and lettered as the settings buttons.
-        foreach (Button select in SelectButtons(start.gameObject))
+        // Select File: a copy of the tour menu's Start Tour without its calls
+        // (it stays there, hidden, and starts a picked older tour), sized and
+        // lettered as the settings buttons. Controls beside it (the touch
+        // controls window, as Lite's Controls button opens its own).
+        Button select = SelectButton(start.gameObject);
+        select.transform.localScale = reset.transform.localScale;
+        Restyle(select, reset);
+        MenuGrid.Place(menu, SelectCaption, MenuGrid.Left, 1);
+        if (pause.controls != null)
         {
-            select.transform.localScale = reset.transform.localScale;
-            Restyle(select, reset);
+            Button controls = Copy((RectTransform)reset.transform, "Controls", resetRect, resetRect.anchoredPosition.y, null);
+            controls.onClick.AddListener(pause.Controls);
+            controls.gameObject.SetActive(true);
+            Restyle(controls, reset);
+            MenuGrid.Place(menu, "Controls", MenuGrid.Right, 1);
         }
-        MenuGrid.Place(menu, "Select Tour", MenuGrid.Left, 1);
-        MenuGrid.Place(menu, "Select World", MenuGrid.Right, 1);
 
         // Volume: the caption in the left cell, the slider in the right one.
         if (volume != null)

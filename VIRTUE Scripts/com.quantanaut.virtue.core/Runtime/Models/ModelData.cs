@@ -78,6 +78,10 @@ namespace VirtueCore.Models
         public string event_include = "";
         public bool referenced;
         public string[] ref_tags;
+        // Its label's own tags (a scene file's "text": {"tags"}): what a
+        // tour's objects.show picks the label by (SceneFormat.LabelOfObject:
+        // a text object's, picked with the object). Null: none.
+        public string[] label_tags;
         // This entry's position in the file's "components" list, from 0 --
         // what a tour's numbers refer to. Set by ModelFile.FromJson. The
         // members of a collection a component names all share its position.
@@ -114,6 +118,17 @@ namespace VirtueCore.Models
         // its position (a line's middle), in the file's units; null or empty:
         // up and to the right of its corner, as every tag. ModelGeometry.CreateNameTag.
         public float[] name_position;
+        // Its label's style: the height of its letters in screen heights
+        // (<= 0: the standard, NameTagBatch.StandardSize) and their color
+        // (r, g, b, a; null: white). SceneFormat (the label's "size", "color").
+        public float name_size = -1f;
+        public float[] name_color;
+        // Its label's letters with no bubble round them (the label's
+        // "bubble": false; the line to its object stays). SceneFormat.
+        public bool name_plain;
+        // Its label's text when it changes with time (formulas of t:
+        // TextFormula.Flat, worked out each frame; null: "name" as it is).
+        public string[] name_parts;
         // ... and its neighbours' points past its ends (null at the curve's
         // own ends), so the pieces join mitred (LineSpec.PrevA, NextB).
         public float[] prev;
@@ -206,8 +221,80 @@ namespace VirtueCore.Models
                     foreach (string t in c.tags) Label(t, part);
                 else
                     Label(c.group, part);
+                if (!string.IsNullOrEmpty(c.name)) named.Add(part);
+                if (c.label_tags != null)
+                    foreach (string t in c.label_tags)
+                    {
+                        if (t == VirtueCore.Shared.SceneFormat.LabelOfObject) { withObject.Add(part); continue; }
+                        string lt = t == null ? "" : t.Trim();
+                        if (lt.Length == 0) continue;
+                        if (!byLabelTag.TryGetValue(lt, out var lp))
+                            byLabelTag[lt] = lp = new System.Collections.Generic.List<int>();
+                        lp.Add(part);
+                        labeled.Add(part);
+                    }
             }
         }
+
+        // Labels by their own tags (Components.label_tags); text objects,
+        // whose labels go with them; every piece with a tagged label.
+        private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>> byLabelTag =
+            new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<int>>(System.StringComparer.OrdinalIgnoreCase);
+        private readonly System.Collections.Generic.HashSet<int> withObject = new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.HashSet<int> labeled = new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.HashSet<int> named = new System.Collections.Generic.HashSet<int>();   // (every piece with a label)
+
+        // The pieces whose labels references pick (a tour scene's
+        // objects.show): by the labels' own tags; a text object's as the
+        // object itself is picked; "all" and "ALIAS/*" every label of the
+        // objects they pick (Sean 2026-12-31).
+        public static void ResolveLabels(PartLookup lookup, System.Collections.Generic.IEnumerable<string> groups,
+                                         System.Collections.Generic.HashSet<int> into)
+        {
+            if (lookup == null || groups == null) return;
+            System.Collections.Generic.HashSet<int> Atom(string g)
+            {
+                var set = new System.Collections.Generic.HashSet<int>();
+                string label = g == null ? "" : g.Trim();
+                if (label.Length == 0) return set;
+                if (lookup.byLabelTag.TryGetValue(label, out var parts)) set.UnionWith(parts);
+                if (label.StartsWith("**/") && label.Length > 3)
+                {
+                    string rest = label.Substring(3);
+                    foreach (var kv in lookup.byLabelTag)
+                        if (kv.Key.Equals(rest, System.StringComparison.OrdinalIgnoreCase) ||
+                            kv.Key.EndsWith("/" + rest, System.StringComparison.OrdinalIgnoreCase))
+                            set.UnionWith(kv.Value);
+                }
+                bool every = label.Equals("**/*") || label.Equals("all", System.StringComparison.OrdinalIgnoreCase) || (label.EndsWith("/*") && !label.EndsWith("//*"));
+                if (lookup.withObject.Count > 0 || every)
+                {
+                    var objs = new System.Collections.Generic.HashSet<int>();
+                    ResolveInto(lookup, null, new[] { label }, false, objs);
+                    var picked = new System.Collections.Generic.HashSet<int>(lookup.withObject);
+                    if (every) picked.UnionWith(lookup.named);
+                    objs.IntersectWith(picked);
+                    set.UnionWith(objs);
+                }
+                return set;
+            }
+            foreach (string g in groups)
+            {
+                if (VirtueCore.Shared.TagExpression.IsEncoded(g))
+                {
+                    var all = new System.Collections.Generic.HashSet<int>(lookup.named);
+                    all.UnionWith(lookup.withObject);
+                    into.UnionWith(VirtueCore.Shared.TagExpression.Eval(VirtueCore.Shared.TagExpression.Decode(g), Atom,
+                        (a, b) => { a.IntersectWith(b); return a; }, (a, b) => { a.UnionWith(b); return a; },
+                        a => { var n = new System.Collections.Generic.HashSet<int>(all); n.ExceptWith(a); return n; },
+                        new System.Collections.Generic.HashSet<int>()));
+                }
+                else into.UnionWith(Atom(g));
+            }
+        }
+
+        // Whether a label goes by this tag (so a tour naming it isn't wrong).
+        public bool IsLabelTag(string label) => label != null && byLabelTag.ContainsKey(label.Trim());
 
         private void Label(string label, int part)
         {
@@ -262,8 +349,40 @@ namespace VirtueCore.Models
             if (groups == null) return;
             foreach (string g in groups)
             {
+                // A tag expression (TagExpression.Encode): its tags' pieces
+                // combined; "!" takes from every piece.
+                if (VirtueCore.Shared.TagExpression.IsEncoded(g))
+                {
+                    int count = lookup != null ? lookup.partCount : 0;
+                    into.UnionWith(VirtueCore.Shared.TagExpression.Eval(VirtueCore.Shared.TagExpression.Decode(g),
+                        a =>
+                        {
+                            var set = new System.Collections.Generic.HashSet<int>();
+                            ResolveInto(lookup, null, new[] { a }, legacyNumbering, set, unknownGroups);
+                            return set;
+                        },
+                        (a, b) => { a.IntersectWith(b); return a; }, (a, b) => { a.UnionWith(b); return a; },
+                        a => { var n = new System.Collections.Generic.HashSet<int>(); for (int p = 0; p < count; p++) if (!a.Contains(p)) n.Add(p); return n; },
+                        new System.Collections.Generic.HashSet<int>()));
+                    continue;
+                }
                 string label = g == null ? "" : g.Trim();
                 if (label.Length == 0) continue;
+                // "**/X": tag X at any include depth, the file's own too
+                // (Sean 2026-12-31); "**/A/X": in any include named A.
+                if (label.StartsWith("**/") && label.Length > 3)
+                {
+                    if (lookup == null) continue;
+                    string rest = label.Substring(3);
+                    if (rest == "*") { for (int p = 0; p < lookup.partCount; p++) into.Add(p); continue; }
+                    int before = into.Count;
+                    foreach (var kv in lookup.byGroup)
+                        if (kv.Key.Equals(rest, System.StringComparison.OrdinalIgnoreCase) ||
+                            kv.Key.EndsWith("/" + rest, System.StringComparison.OrdinalIgnoreCase))
+                            into.UnionWith(kv.Value);
+                    if (into.Count == before && !lookup.IsLabelTag(label)) unknownGroups?.Add(label);
+                    continue;
+                }
                 if (lookup != null && lookup.byGroup.TryGetValue(label, out var parts))
                     into.UnionWith(parts);
                 else if (lookup != null && lookup.byRef.TryGetValue(label, out var refs))
@@ -280,7 +399,8 @@ namespace VirtueCore.Models
                     int count = lookup != null ? lookup.partCount : 0;
                     for (int p = 0; p < count; p++) into.Add(p);
                 }
-                else
+                // (a label's own tag picks no object, but isn't unknown)
+                else if (lookup == null || !lookup.IsLabelTag(label))
                     unknownGroups?.Add(label);
             }
         }

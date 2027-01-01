@@ -295,6 +295,19 @@ public class PlayerController : MonoBehaviour
         isMoving = false;
     }
 
+    // A world's scene without a camera (VirtueCore.Tours.WorldTour): free
+    // flying from where the camera is, as the Perspective view.
+    public void FreeHere()
+    {
+        if (moveCoroutine != null) { StopCoroutine(moveCoroutine); moveCoroutine = null; }
+        isMoving = false;
+        viewNum = 0;
+        viewFlipped = false;
+        panHorizontal = 0f;
+        panVertical = 0f;
+        controller.enabled = true;
+    }
+
     private IEnumerator MovePlayerToCoroutine(Vector3 targetPosition, float duration)
     {
         isMoving = true;

@@ -24,7 +24,8 @@ namespace VirtueCore.Tours
         // Where saves from the tour at sourcePath go.
         public static string EditedPath(string sourcePath)
         {
-            if (SceneFiles.IsTourPath(sourcePath)) return EditedTourPath(sourcePath);
+            if (SceneFiles.IsTourPath(sourcePath)) return EditedTourPath(sourcePath, SceneFiles.TourExtension);
+            if (SceneFiles.IsWorldPath(sourcePath)) return EditedTourPath(sourcePath, SceneFiles.WorldExtension);
             string name = Path.GetFileNameWithoutExtension(sourcePath);
             string tours = UserDataFolder.Subfolder("Tours");
             if (name.EndsWith(EditedSuffix, StringComparison.Ordinal) &&
@@ -33,10 +34,11 @@ namespace VirtueCore.Tours
             return Path.Combine(tours, name + EditedSuffix + ".json");
         }
 
-        // A 4.0.0 tour (*.vtour.json): "<name> (edited).vtour.json" in the same
-        // subject folder of the data folder, so its include (relative to it)
-        // still finds the files (a data-folder file falls back to the app's).
-        private static string EditedTourPath(string sourcePath)
+        // A 4.0.0 tour (*.vtour.json) or world (*.virtue.json): "<name>
+        // (edited)" with its extension, in the same subject folder of the data
+        // folder, so its include (relative to it) still finds the files (a
+        // data-folder file falls back to the app's).
+        private static string EditedTourPath(string sourcePath, string extension)
         {
             string full = FileListing.Normalize(Path.GetFullPath(sourcePath));
             string user = FileListing.Normalize(Path.GetFullPath(UserDataFolder.Folder)).TrimEnd('/') + "/";
@@ -49,37 +51,48 @@ namespace VirtueCore.Tours
                             : Path.GetFileName(full);
             int slash = relative.LastIndexOf('/');
             string folder = slash >= 0 ? relative.Substring(0, slash) : "";
-            return Path.Combine(UserDataFolder.Folder, folder.Replace('/', Path.DirectorySeparatorChar), name + EditedSuffix + SceneFiles.TourExtension);
+            return Path.Combine(UserDataFolder.Folder, folder.Replace('/', Path.DirectorySeparatorChar), name + EditedSuffix + extension);
         }
 
         // Saves the camera (tour-file coordinates) of scene sceneIndex.
         // Returns the file written. Throws with a readable message if it can't.
-        public static string SaveCamera(string sourcePath, int sceneIndex, Vector3 position, Vector3 focus)
+        // A world file playing as a tour (WorldTour) gives its tour's header
+        // (cameras in the file's length unit after its scale) and scene count:
+        // its scenes list must be the scenes as they play, one for one.
+        public static string SaveCamera(string sourcePath, int sceneIndex, Vector3 position, Vector3 focus,
+                                        TourHeader worldHeader = null, int worldScenes = -1)
         {
             string target = EditedPath(sourcePath);
             UserDataFolder.Ensure();
             Directory.CreateDirectory(Path.GetDirectoryName(target));
             string read = File.Exists(target) ? target : sourcePath;
             string text = File.ReadAllText(read);
+            bool world = SceneFiles.IsWorldPath(sourcePath);
 
             // Positions are in metres; the file may give them in another unit.
-            TourFile before = TourFile.FromJson(text, read);
-            float metres = before?.header != null && before.header.length_scale > 0f ? before.header.length_scale : 1f;
+            TourFile before = world ? null : TourFile.FromJson(text, read);
+            TourHeader h = world ? worldHeader : before?.header;
+            float metres = h != null && h.length_scale > 0f ? h.length_scale : 1f;
             position /= metres;
             focus /= metres;
+            if (world && WorldSceneCount(text) != worldScenes)
+                throw new InvalidOperationException("the file's scenes list isn't the scenes as they play (a reference picks several, or " +
+                                                    "scenes come from elsewhere); edit its cameras by hand");
 
             int sceneStart = FindScene(text, sceneIndex, "scenes");
             if (sceneStart < 0)
                 throw new InvalidOperationException("the tour file has no scene " + sceneIndex);
             int sceneEnd = MatchBrace(text, sceneStart);
-            int key = IndexOfKey(text, "camera", sceneStart + 1);
-            if (key < 0 || key > sceneEnd)
+            // (the scene's own "camera", not one inside its "transition" or
+            // objects)
+            int key = IndexOfOwnKey(text, "camera", sceneStart);
+            if (key < 0)
             {
                 // a scene on the default view: give it a camera of its own
                 string body = text.Substring(sceneStart + 1, sceneEnd - sceneStart - 1);
                 string sep = body.Trim().Length == 0 ? "" : ",";
                 text = text.Substring(0, sceneStart + 1) + " \"camera\": {}" + sep + text.Substring(sceneStart + 1);
-                key = IndexOfKey(text, "camera", sceneStart + 1);
+                key = IndexOfOwnKey(text, "camera", sceneStart);
             }
             int start = text.IndexOf('{', key);
             int end = MatchBrace(text, start);
@@ -90,12 +103,28 @@ namespace VirtueCore.Tours
             string edited = text.Substring(0, start) + block + text.Substring(end + 1);
 
             // Must still read as the same tour.
-            TourFile after = TourFile.FromJson(edited, target);
-            if (after?.scenes == null || before?.scenes == null || after.scenes.Count != before.scenes.Count)
-                throw new InvalidOperationException("the edited tour didn't read back correctly");
+            if (world)
+            {
+                if (WorldSceneCount(edited) != worldScenes)
+                    throw new InvalidOperationException("the edited file didn't read back correctly");
+            }
+            else
+            {
+                TourFile after = TourFile.FromJson(edited, target);
+                if (after?.scenes == null || before?.scenes == null || after.scenes.Count != before.scenes.Count)
+                    throw new InvalidOperationException("the edited tour didn't read back correctly");
+            }
 
             File.WriteAllText(target, edited, new UTF8Encoding(false));
             return target;
+        }
+
+        // The number of entries in a world file's "scenes" list (-1: none).
+        private static int WorldSceneCount(string text)
+        {
+            if (!(MiniJson.Parse(text) is System.Collections.Generic.Dictionary<string, object> root) ||
+                !(root.TryGetValue("scenes", out object v) && v is System.Collections.Generic.List<object> l)) return -1;
+            return l.Count;
         }
 
         // Start (the '{') of scene sceneIndex in the "scenes" list, or -1.
@@ -133,6 +162,38 @@ namespace VirtueCore.Tours
                 if (c == '"')
                 {
                     if (string.CompareOrdinal(text, i, quoted, 0, quoted.Length) == 0)
+                    {
+                        int j = i + quoted.Length;
+                        while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                        if (j < text.Length && text[j] == ':') return i;
+                    }
+                    inString = true;
+                }
+            }
+            return -1;
+        }
+
+        // Index of "key" as a key of the object opening at `open` itself
+        // (not of an object or list inside it), or -1.
+        private static int IndexOfOwnKey(string text, string key, int open)
+        {
+            string quoted = "\"" + key + "\"";
+            int depth = 0;
+            bool inString = false;
+            for (int i = open; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inString)
+                {
+                    if (c == '\\') i++;
+                    else if (c == '"') inString = false;
+                    continue;
+                }
+                if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']') { if (--depth == 0) return -1; }
+                else if (c == '"')
+                {
+                    if (depth == 1 && string.CompareOrdinal(text, i, quoted, 0, quoted.Length) == 0)
                     {
                         int j = i + quoted.Length;
                         while (j < text.Length && char.IsWhiteSpace(text[j])) j++;

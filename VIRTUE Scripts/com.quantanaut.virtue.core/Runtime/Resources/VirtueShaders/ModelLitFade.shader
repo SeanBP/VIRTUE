@@ -1,6 +1,9 @@
 // ModelLit for see-through 3D model materials (a see-through color or
 // texture, or an object's color with an opacity below 1): faded by its
-// alpha, writing no depth. In Resources so builds include it.
+// alpha, writing no depth. Vertex colors tint it but leave its alpha alone
+// (TriLib gives a file's colors without alpha, as a PLY's red, green and
+// blue, an alpha of 0, which hid the whole model). In Resources so builds
+// include it.
 Shader "Hidden/VIRTUE/ModelLitFade"
 {
     Properties
@@ -50,7 +53,7 @@ Shader "Hidden/VIRTUE/ModelLitFade"
             if (_VirtueCutOn > 0.5)
                 clip(dot(IN.worldPos, _VirtueCutPlane.xyz) + _VirtueCutPlane.w);
             fixed4 c = tex2D(_MainTex, IN.uv_MainTex) * _Color;
-            c *= lerp(fixed4(1, 1, 1, 1), IN.color, _VertexColor);
+            c.rgb *= lerp(fixed3(1, 1, 1), IN.color.rgb, _VertexColor);
             o.Albedo = c.rgb;
             o.Emission = c.rgb * _Ambient;
             o.Alpha = c.a;

@@ -61,7 +61,7 @@ namespace VirtueCore.Shared
             public bool seeThrough;      // any pixel not fully opaque
             internal long decodedAt;     // (Stopwatch ticks)
             internal Texture2D texture;
-            internal readonly List<Renderer> users = new List<Renderer>();
+            internal readonly List<UnityEngine.Object> users = new List<UnityEngine.Object>();   // (renderers, HUD images: EventHud)
         }
 
         private static readonly object gate = new object();
@@ -126,8 +126,8 @@ namespace VirtueCore.Shared
         }
 
         // The texture for a picture, made on first use (main thread); user:
-        // the renderer showing it, so the texture is kept while it is.
-        public static Texture2D Texture(string full, Renderer user, out Picture picture)
+        // the renderer (or HUD image) showing it, so the texture is kept while it is.
+        public static Texture2D Texture(string full, UnityEngine.Object user, out Picture picture)
         {
             picture = Load(full);
             lock (gate)

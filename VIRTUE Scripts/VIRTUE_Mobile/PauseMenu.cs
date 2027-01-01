@@ -70,6 +70,7 @@ public class PauseMenu : MonoBehaviour
 
         VirtueCore.Shared.MusicShuffle.Volume = 0.05f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
+        VirtueCore.Shared.EventHud.UserOff = !HUDActive;
 
         InitializeMenuPositions();
         MoveMenusToUnselectedPositions();
@@ -237,7 +238,18 @@ public class PauseMenu : MonoBehaviour
     private void SetUpPortrait()
     {
         logo = navigationMenu.transform.Find("Logo") as RectTransform;
-        if (logo != null) logoHome = logo.anchoredPosition;
+        if (logo != null)
+        {
+            logoHome = logo.anchoredPosition;
+            // (a scene's HUD stays clear of the logo and its "Menu" swiper,
+            // as it does of the other editions' menu buttons)
+            VirtueCore.Shared.EventHud.Avoid(logo);
+            // (the swiper's arrow and words: the swiper itself is a far
+            // larger area for the swipe)
+            if (logo.Find("Swiper") is Transform swiper)
+                foreach (Transform part in swiper)
+                    if (part is RectTransform pr) VirtueCore.Shared.EventHud.Avoid(pr);
+        }
         menuContainer = navigationMenu.transform.Find("MenuContainer");
         if (menuContainer != null) containerIndex = menuContainer.GetSiblingIndex();
         MakeBackButtons();
@@ -720,6 +732,8 @@ public class PauseMenu : MonoBehaviour
         }
         HUDActive = active;
         hudText.text = active ? "Disable HUD" : "Enable HUD";
+        // (the scene's HUD texts too)
+        VirtueCore.Shared.EventHud.UserOff = !HUDActive;
     }
 
     public void ToggleFullscreen()

@@ -107,9 +107,151 @@ public class TourMaker : MonoBehaviour, ITourStage
             SavedSettings.SetString(TourKey, tourDropdown.options[index].text);
     }
 
-    // True while a tour is running. Its Quit button reloads the scene
-    // (PauseMenu.Reset), which then keeps the saved settings.
-    public bool TourActive => currentTour != null;
+    // True while a tour is running (or a world plays as one). A tour's Quit
+    // button reloads the scene (PauseMenu.Reset), which then keeps the saved
+    // settings.
+    public bool TourActive => currentTour != null || worldTour;
+
+    // Whether a scene's own camera holds the view (the camera buttons greyed
+    // out: CameraButtonLock): through a tour, and in a world that plays as
+    // one while a scene with a camera shows (a free scene leaves it to the user).
+    public bool CameraHeld
+    {
+        get
+        {
+            if (!TourActive) return false;
+            if (!worldTour) return true;
+            if (currentTour?.scenes == null || currentSceneIndex < 0 || currentSceneIndex >= currentTour.scenes.Count) return false;
+            TourScene s = currentTour.scenes[currentSceneIndex];
+            return s?.camera_settings != null && !s.camera_settings.free;
+        }
+    }
+
+    void Awake()
+    {
+        // (before any Start: the saved world may load at startup)
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourOpen = StartWorldTour;
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourClose = EndWorldTour;
+        VirtueCore.SceneLoading.EventLoaderBase.SceneStep = WorldTourStep;
+        // (the camera buttons greyed out while a scene's camera holds the view)
+        VirtueCore.Shared.CameraButtonLock.Locked = () => this != null && CameraHeld;
+    }
+
+    void OnDestroy()
+    {
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourOpen = null;
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourClose = null;
+        VirtueCore.SceneLoading.EventLoaderBase.SceneStep = null;
+        VirtueCore.Shared.CameraButtonLock.Locked = null;
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = false;
+    }
+
+    // ---- Worlds that play as tours (VirtueCore.Tours.WorldTour; tours
+    // merged into worlds, Sean 2026-12-31): opened from Select File like
+    // any world, the menus stay, the Scene menu's Next and Previous step
+    // through its scenes (cameras, transitions, overrides) on the tour
+    // player below. No text box: on-screen text is each scene's HUD.
+    private bool worldTour;
+
+    private void StartWorldTour(string file)
+    {
+        if (componentMaker == null) componentMaker = FindAnyObjectByType<ComponentMaker>();
+        if (eventLoader == null) eventLoader = FindAnyObjectByType<EventLoader>();
+        if (componentMaker == null || eventLoader == null) return;
+        if (TourActive) StopRunning();
+        eventLoader.CancelLoadForTour();
+        worldTour = true;
+        defaultHeadHeight = -1f;   // (measured again as the first scene places the user)
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = true;
+        currentTour = null;
+        tourLoadToken++;
+        activeTourLoadCoroutine = StartCoroutine(LoadWorldTourCoroutine(tourLoadToken, file));
+    }
+
+    private IEnumerator LoadWorldTourCoroutine(int token, string file)
+    {
+#if VIRTUE_DEV
+        Debug.Log("[TourLog] world tour start: " + file);
+#endif
+        LoadingBar.ClearRange();
+        LoadingBar bar = LoadingBar.For(eventLoader.errorText);
+        componentMaker.LoadTourFile(file, null);
+        // (labels as in any world: every one built, the button showing them)
+        VirtueCore.Events.NameTagLabel.WorldTour = true;
+        VirtueCore.Events.NameTagLabel.TourTags = true;
+        VirtueCore.Events.NameTagLabel.TourEventTags = true;
+        VirtueCore.Events.NameTagLabel.TourStaticTags = c => c != null && !string.IsNullOrEmpty(c.name);
+        while (componentMaker.loadingModel || componentMaker.PreparingTour)
+        {
+            if (token != tourLoadToken) yield break;
+            if (bar != null) bar.Show("Loading files", 0.3f * componentMaker.TourProgress);
+            yield return null;
+        }
+        if (token != tourLoadToken) yield break;
+        yield return new WaitUntil(() => eventLoader.activeCoroutines == 0);
+        yield return new WaitUntil(() => eventLoader.loadingEvent == false);
+        LoadingBar.Range(0.3f, 1f);
+        eventLoader.LoadTourFile(file);
+        yield return new WaitUntil(() => eventLoader.loadingTour == false);
+        LoadingBar.ClearRange();
+        if (bar != null) bar.Hide();
+        if (token != tourLoadToken) yield break;
+        activeTourLoadCoroutine = null;
+#if VIRTUE_DEV
+        Debug.Log("[TourLog] world tour loaded: " + file + ", scenes " + (eventLoader.LoadedWorld?.events?.Count ?? -1));
+#endif
+        if (eventLoader.LoadedWorld?.events == null || eventLoader.LoadedWorld.events.Count == 0)
+        {
+            ShowError("Error reading world: no scenes");
+            yield break;
+        }
+        try { currentTour = WorldTour.FromWorld(eventLoader.LoadedWorld, file); }
+        catch (System.Exception e)
+        {
+            ShowError("Error reading world: " + e.Message);
+            yield break;
+        }
+        currentSceneIndex = 0;
+        OpenTour();
+    }
+
+    // Another file picked while a world plays as a tour: its player stops,
+    // the loaders leave tour mode (the new file then loads as usual), and
+    // the user stays where they are, free to move.
+    private void EndWorldTour()
+    {
+        if (!worldTour) return;
+#if VIRTUE_DEV
+        Debug.Log("[TourLog] world tour end");
+#endif
+        StopRunning();
+        eventLoader?.RestoreTourReturnState();
+        componentMaker?.RestoreTourReturnState();
+        rigMoving = false;
+        placing = false;
+        ResumeLocomotion();
+    }
+
+    private void StopRunning()
+    {
+        if (activeTourLoadCoroutine != null) { StopCoroutine(activeTourLoadCoroutine); activeTourLoadCoroutine = null; EndLoadingBar(); }
+        tourLoadToken++;
+        if (sceneTransitionCoroutine != null) { StopCoroutine(sceneTransitionCoroutine); sceneTransitionCoroutine = null; }
+        eventLoader?.ReleaseSceneClock();
+        runner = null;
+        worldTour = false;
+        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = false;
+        currentTour = null;
+        currentSceneIndex = 0;
+    }
+
+    private bool WorldTourStep(int dir)
+    {
+        if (!worldTour) return false;
+        if (runner == null) return true;   // (still loading)
+        Run(dir > 0 ? runner.Next() : runner.Back());
+        return true;
+    }
 
     private void LoadTourFilesIntoDropdown()
     {
@@ -166,6 +308,7 @@ public class TourMaker : MonoBehaviour, ITourStage
 
     public void StartTour()
     {
+        EndWorldTour();
         int index = tourDropdown.value;
         if (index < 0 || index >= tourFiles.Count)
             return;
@@ -386,7 +529,7 @@ public class TourMaker : MonoBehaviour, ITourStage
         {
             placing = true;
             rigMoving = false;
-            headOffset = Quaternion.Inverse(yawRotation) * (head.position - rig.position);
+            headOffset = HeadOffset(yawRotation);
             // (the CharacterController off while the rig is placed, or it
             // snaps the rig back)
             locomotion?.SetLocomotionEnabled(false);
@@ -398,11 +541,14 @@ public class TourMaker : MonoBehaviour, ITourStage
         ApplyRigState(rigState);
     }
 
-    float ITourStage.BeginMove(Vector3 worldPosition, Vector3 worldFocus)
+    float ITourStage.BeginMove(Vector3 worldPosition, Vector3 worldFocus) => BeginMoveFor(worldPosition, worldFocus, -1f);
+    float ITourStage.BeginMove(Vector3 worldPosition, Vector3 worldFocus, float seconds) => BeginMoveFor(worldPosition, worldFocus, seconds);
+
+    private float BeginMoveFor(Vector3 worldPosition, Vector3 worldFocus, float seconds)
     {
         if (!ResolveRig()) return 0f;
         placing = false;
-        return BeginRigMove(worldPosition, worldFocus, false);
+        return BeginRigMove(worldPosition, worldFocus, false, seconds);
     }
 
     bool ITourStage.Moving => rigMoving;
@@ -410,11 +556,11 @@ public class TourMaker : MonoBehaviour, ITourStage
     void ITourStage.Arrived(int stop, TourScene scene, Vector3 worldPosition, Vector3 worldFocus)
     {
         currentSceneIndex = stop;
-        if (placing)
-        {
-            placing = false;
-            ResumeLocomotion();
-        }
+        placing = false;
+        // (a world's scene with a camera holds the user there -- they look
+        // and move about in the headset, the joystick off; one without a
+        // camera gives the joystick back)
+        if (!worldTour || scene.camera_settings.free) ResumeLocomotion();
     }
 
     void ITourStage.Leaving() { }
@@ -423,7 +569,7 @@ public class TourMaker : MonoBehaviour, ITourStage
     void ITourStage.StartEvent(EventSettings settings, bool clocked) => eventLoader?.AnimateEvent(settings, clocked);
     void ITourStage.SetEventClock(float seconds) => eventLoader?.SetSceneClock(seconds);
     void ITourStage.ShowText(TourText text) => ShowSceneText(text);
-    void ITourStage.ShowColorBar(TourColorBar bar) => eventLoader?.SetTourColorBar(bar);
+    void ITourStage.ShowView(TourView view) => eventLoader?.SetTourView(view);
 
     // These work mid-move too (TourRunner): Next twice heads straight on to
     // the stop after next; Back mid-move plays back to the stop just left.
@@ -507,14 +653,33 @@ public class TourMaker : MonoBehaviour, ITourStage
         return rig != null && head != null;
     }
 
-    // Returns how long the move takes (0: teleported).
-    private float BeginRigMove(Vector3 headTarget, Vector3 focus, bool teleport)
+    // The point of the rig (in its yaw frame) that a scene's camera places.
+    // A world playing as a tour: where the headset sits by default -- the
+    // rig's middle at the head's height as the tour started -- so the user's
+    // own moves and turns in the headset carry on from the scene's view (the
+    // world is placed around the headset's default spot). An older tour:
+    // where the head is now, as the move starts.
+    private float defaultHeadHeight = -1f;
+
+    private Vector3 HeadOffset(Quaternion yawRotation)
+    {
+        if (!worldTour) return Quaternion.Inverse(yawRotation) * (head.position - rig.position);
+        if (defaultHeadHeight < 0f) defaultHeadHeight = Mathf.Max(0f, head.position.y - rig.position.y);
+        return new Vector3(0f, defaultHeadHeight, 0f);
+    }
+
+    // Returns how long the move takes (0: teleported); seconds > 0: that long.
+    private float BeginRigMove(Vector3 headTarget, Vector3 focus, bool teleport, float seconds = -1f)
     {
         float yaw = rigMoving ? rigState.w : rig.eulerAngles.y;
         Quaternion yawRotation = Quaternion.Euler(0f, yaw, 0f);
-        headOffset = Quaternion.Inverse(yawRotation) * (head.position - rig.position);
+        // (from where the placed point is now: the head itself for an older
+        // tour, the headset's default spot in a world tour)
+        Vector3 from = worldTour && !rigMoving ? rig.position + yawRotation * HeadOffset(yawRotation)
+                     : worldTour ? new Vector3(rigState.x, rigState.y, rigState.z) : head.position;
+        headOffset = HeadOffset(yawRotation);
 
-        Vector4 start = new Vector4(head.position.x, head.position.y, head.position.z, yaw);
+        Vector4 start = new Vector4(from.x, from.y, from.z, yaw);
         Vector4 end = new Vector4(headTarget.x, headTarget.y, headTarget.z,
                                   TargetYaw(headTarget, focus, yawRotation, yaw));
 
@@ -532,9 +697,9 @@ public class TourMaker : MonoBehaviour, ITourStage
             return 0f;
         }
 
-        float distance = Vector3.Distance(head.position, headTarget);
+        float distance = Vector3.Distance(from, headTarget);
         float turn = Mathf.Abs(end.w - yaw);
-        float duration = TourMotion.Duration(distance, turn, minMoveSeconds, maxMoveSeconds, moveDistanceScale);
+        float duration = seconds > 0f ? seconds : TourMotion.Duration(distance, turn, minMoveSeconds, maxMoveSeconds, moveDistanceScale);
 
         // A move already under way carries its motion into the new one.
         Vector4 v0 = rigMoving ? rigVelocity : Vector4.zero;
@@ -563,9 +728,10 @@ public class TourMaker : MonoBehaviour, ITourStage
 
         // Account for which way the user is facing within the rig, so it's
         // their view (not just the rig) that ends up facing the focus.
+        // (a world tour: the rig's own forward, the headset's default, faces it)
         Vector3 headForward = Quaternion.Inverse(yawRotation) * head.forward;
         headForward.y = 0f;
-        float headYaw = headForward.sqrMagnitude > 1e-6f
+        float headYaw = !worldTour && headForward.sqrMagnitude > 1e-6f
             ? Mathf.Atan2(headForward.x, headForward.z) * Mathf.Rad2Deg
             : 0f;
 
@@ -600,7 +766,8 @@ public class TourMaker : MonoBehaviour, ITourStage
             rigMoving = false;
             rigVelocity = Vector4.zero;
             rigAcceleration = Vector4.zero;
-            ResumeLocomotion();
+            // (a world tour's stop decides: Arrived)
+            if (!worldTour) ResumeLocomotion();
         }
     }
 

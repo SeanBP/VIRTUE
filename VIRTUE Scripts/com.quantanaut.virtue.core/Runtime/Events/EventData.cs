@@ -25,6 +25,15 @@ namespace VirtueCore.Events
         public TrackerSettings tracker_settings;
         public string energy_unit = "GeV";
         public string color_bar = "";
+        // The scene's HUD (SceneFormat's "hud_json": the events' defaults'),
+        // shown when the world has no event (EventHud).
+        public string hud_json = "";
+        // Unity units per one of the file's length units after its scale:
+        // what scene cameras (Event_Data.camera_json) are given in.
+        public float camera_scale = 1f;
+        // The header's "camera_editor": true turns on the tour camera editor
+        // while the file's scenes play as a tour (WorldTour).
+        public bool camera_editor;
         public string length_unit = "mm";
         public float scale = 1.0f;
         // Whether the file's header gives a length unit or a scale (set by
@@ -125,6 +134,17 @@ namespace VirtueCore.Events
         // object; numbers, or formulas of t / keys (FormulaFields). Fewer than
         // 3 values: the standard place (EventNameTags).
         public float[] name_position;
+        // Its label's style: the height of its letters in screen heights
+        // (<= 0: the standard, NameTagBatch.StandardSize) and their color
+        // (r, g, b, a; null: white). SceneFormat (the label's "size", "color").
+        public float name_size = -1f;
+        public float[] name_color;
+        // Its label's letters with no bubble round them (the label's
+        // "bubble": false; the line to its object stays). SceneFormat.
+        public bool name_plain;
+        // Its label's text when it changes with time (formulas of t:
+        // TextFormula.Flat, worked out each frame; null: "name" as it is).
+        public string[] name_parts;
         // What a tour stop's objects.show / objects.outline name it by
         // (SceneFormat; see EventLabels): its tags, whether it is one of the
         // top file's top-level objects rather than an event's own, and the
@@ -137,6 +157,10 @@ namespace VirtueCore.Events
         // reference's own tags, which name it from the top file as well.
         public bool referenced;
         public string[] ref_tags;
+        // Its label's own tags (a scene file's "text": {"tags"}): what a
+        // tour's objects.show picks the label by (SceneFormat.LabelOfObject:
+        // a text object's, picked with the object). Null: none.
+        public string[] label_tags;
         // A top-level object's place in its file's "objects", from 0, static
         // and moving objects counted together (a collection instance is one):
         // what a tour's "12" / "ALIAS/12" names. -1 for others.
@@ -169,6 +193,23 @@ namespace VirtueCore.Events
     public class Event_Data
     {
         public string info_text = "";
+        // The event's HUD items (SceneFormat's "hud_json"; EventHud), ""
+        // for none.
+        public string hud_json = "";
+        // The scene's camera (SceneFormat.CompiledCamera, as JSON: fixed
+        // "position"/"focus", or a transition's path; "projection"), "" for
+        // none: the view is free.
+        public string camera_json = "";
+        // How the scene is arrived at (SceneFormat.CompiledTransition): "" switches at
+        // once; {} the tour move; {"seconds"} that move timed; {transition_path} a path.
+        public string transition_json = "";
+        // The scene's overrides folded into tag expressions (encoded,
+        // TagExpression; SceneFormat.SceneViewStrings), "" where none:
+        // what shows, objects forced outlined / not, labels forced on.
+        public string override_show = "";
+        public string override_outline_on = "";
+        public string override_outline_off = "";
+        public string override_label_show = "";
         public float[] energy_scale = null;
         // Optional: the event replays in place at its end while it plays on
         // its own (Animate Event, a tour scene); the event loop plays it once.

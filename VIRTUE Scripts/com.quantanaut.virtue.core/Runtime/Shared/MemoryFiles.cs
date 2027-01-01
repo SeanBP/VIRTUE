@@ -31,8 +31,16 @@ namespace VirtueCore.Shared
         }
 
         // A file's text: from disk if it's there, else from memory if the
-        // path is one of these, else FileNotFoundException.
+        // path is one of these, else FileNotFoundException. A world file
+        // (*.virtue.json) comes with its names as the loaders read them
+        // (SceneFormat.InternalNames: "scenes" as "events" and so on).
         public static string ReadAllText(string path)
+        {
+            string text = ReadRaw(path);
+            return SceneFiles.IsWorldPath(path) ? SceneFormat.InternalNames(text) : text;
+        }
+
+        private static string ReadRaw(string path)
         {
 #if VIRTUE_DEV
             if (DevSceneFiles.TryRedirect(path, out string converted)) return converted;

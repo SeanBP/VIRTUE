@@ -46,6 +46,7 @@ namespace VirtueCore.Shared
             var fit = host.GetComponent<TourTextFit>();
             if (fit == null) fit = host.AddComponent<TourTextFit>();
             fit.panel = panel; fit.title = title; fit.body = body; fit.bodyText = bodyText; fit.titleText = titleText;
+            EventHud.Avoid(panel);   // (the event's HUD stays clear of the tour's text box)
             fit.panelSize = panel.sizeDelta; fit.panelPos = panel.anchoredPosition;
             fit.titlePos = title.anchoredPosition; fit.bodyPos = body.anchoredPosition;
             fit.lastText = null;

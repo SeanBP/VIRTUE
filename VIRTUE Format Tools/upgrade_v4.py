@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rewrites converted 4.0.0 worlds and tours into the format as revised on
-2026-12-28 (see vworld_upgrade.py for the rules). The last step, after
+2026-12-28 and then 2026-12-31 (see vworld_upgrade.py, upgrade_v4_hud.py and
+upgrade_v4_text.py for the rules). The last step, after
 convert_v4, tour_includes, compact_v4 and tags_v4:
 
     python upgrade_v4.py <converted root> [--out <root>]

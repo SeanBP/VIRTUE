@@ -27,7 +27,8 @@ namespace VirtueCore.Events
     //   constants    Math's: E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2
     // VIRTUE's own additions:
     //   names        t (the time) and the object's own "params"
-    //   smoothstep(a, b, x): 0 up to a, 1 from b, easing in and out between
+    // (Nothing else is built in: a file that wants smoothstep defines it among
+    // its library functions.)
     //
     // Compile throws FormatException naming the problem and where it is.
     public static class PathExpression
@@ -408,7 +409,10 @@ namespace VirtueCore.Events
         [ThreadStatic] private static Dictionary<string, Node> templates;
         [ThreadStatic] private static long templateChars;
         [ThreadStatic] private static Dictionary<Node, Node> copied;
-        private const long MaxTemplateChars = 1000000;
+        // (4 M: Gravitational Waves' 5,888 point formulas, 2.1 M characters
+        // with smoothstep written out as a library function, overflowed 1 M
+        // and were read again and again -- a load three times as long)
+        private const long MaxTemplateChars = 4000000;
 
         public static void ForgetTemplates()
         {
@@ -519,7 +523,7 @@ namespace VirtueCore.Events
         // The template with its names given: `variable` (null: t) becomes
         // what the function takes, t (when there's a variable) the number tv,
         // the other names their constants or Math's. A fresh tree, ready to
-        // fold; parts the template shares (smoothstep's) shared alike, and a
+        // fold; parts the template shares shared alike, and a
         // bracketed part's every use its own copy (as the text reads).
         // An unknown name: the whole text read as before, for its message.
         private static Node Bind(Node template, string text, IDictionary<string, double> constants, string variable, double tv)
@@ -1501,18 +1505,6 @@ namespace VirtueCore.Events
                             sum = sum == null ? square : new Bin { Op = '+', A = sum, B = square };
                         }
                         return new Fn1 { Fn = Array.IndexOf(Unary, "sqrt"), A = sum };
-                    }
-                    case "smoothstep":
-                    {
-                        if (args.Count != 3) { pos = nameStart; throw Error(name + " takes 3 arguments (a, b, x)"); }
-                        // s = min(1, max(0, (x - a) / (b - a))); s*s*(3 - 2*s), with
-                        // s one part (worked out once, as any repeated part is)
-                        Node a = args[0], b = args[1], x = args[2];
-                        Node s = new MinMax { Min = true, Args = new Node[] { new Const { Value = 1 },
-                            new MinMax { Min = false, Args = new Node[] { new Const { Value = 0 },
-                                new Bin { Op = '/', A = new Bin { Op = '-', A = x, B = a }, B = new Bin { Op = '-', A = b, B = a } } } } } };
-                        return new Bin { Op = '*', A = new Bin { Op = '*', A = s, B = s },
-                            B = new Bin { Op = '-', A = new Const { Value = 3 }, B = new Bin { Op = '*', A = new Const { Value = 2 }, B = s } } };
                     }
                 }
                 pos = nameStart;

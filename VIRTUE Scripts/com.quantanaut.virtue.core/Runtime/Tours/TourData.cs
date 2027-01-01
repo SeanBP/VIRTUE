@@ -88,6 +88,10 @@ namespace VirtueCore.Tours
         // camera has arrived; anything else (or nothing) is perspective.
         public string projection = "perspective";
 
+        // A world's scene without a "camera" (WorldTour): no camera is
+        // placed or moved there, and the user's camera controls work.
+        [System.NonSerialized] public bool free;
+
         public bool IsOrthographic
         {
             get
@@ -129,6 +133,8 @@ namespace VirtueCore.Tours
         [System.NonSerialized] public List<string> outline = new List<string>();
         // ...and whose name tags show, from its objects.name_tags.
         [System.NonSerialized] public List<string> name_tags = new List<string>();
+        // A world's scene (WorldTour): labels forced on by its overrides.
+        [System.NonSerialized] public List<string> label_show = new List<string>();
     }
 
     [System.Serializable]
@@ -151,6 +157,12 @@ namespace VirtueCore.Tours
         // Tours before 3.3.0: numbers count parts after sorting by render
         // index instead of in file order.
         [System.NonSerialized] public bool legacyNumbering;
+        // A world's scene (WorldTour): lines follow the Toggle Lines button
+        // except where its overrides force them on (line_groups) or off
+        // (line_off_groups); its labels forced on (label_groups).
+        [System.NonSerialized] public bool linesFollowButton;
+        [System.NonSerialized] public List<string> line_off_groups = new List<string>();
+        [System.NonSerialized] public List<string> label_groups = new List<string>();
 
         public bool HasComponents => components.Count > 0 || component_groups.Count > 0;
     }
@@ -180,31 +192,48 @@ namespace VirtueCore.Tours
         [System.NonSerialized] public TourPath path;
         public bool IsTransition => path != null;
 
+        // A world's scene (WorldTour): how it is arrived at, its "transition".
+        [System.NonSerialized] public WorldArrival arrival;
+
         // When the scene's clock (its camera's, if a transition, and its
         // collision's) starts: true, once the fade into the scene is over
         // (a stop: when the camera arrives, as stops always did); false, as
         // the fade begins.
         public bool wait = true;
 
-        // The color bar while the scene shows (stops and transitions alike):
-        // hidden in tours unless the scene's event block asks for it
-        // (SceneFormat moves event.color_bar here).
-        public TourColorBar color_bar = new TourColorBar();
+        // The event's HUD while the scene shows (stops and transitions
+        // alike; SceneFormat moves the scene's event.hud here).
+        public TourView view = new TourView();
     }
 
-    // A tour scene's event.color_bar: {"show": true | false} only; what the
-    // bar shows is always the world file's (Sean 2026-12-27).
+    // A tour scene's HUD switch: shown unless "event": {"hud": false}; a tag
+    // list hides the items with any of those tags (Sean 2026-12-31).
     [System.Serializable]
-    public class TourColorBar
+    public class TourView
     {
-        public bool show;
+        public bool hud = true;
+        public List<string> hide = new List<string>();
     }
 
+    // How a world's scene is arrived at (SceneFormat's "transition"): at once
+    // (no transition), the tour move ({}; seconds > 0: in that time), or a
+    // scripted camera path.
+    public sealed class WorldArrival
+    {
+        public enum Kind { Instant, Move, Path }
+        public Kind kind = Kind.Instant;
+        public float seconds = -1f;
+        public TourPath path;
+    }
     [System.Serializable]
     public class TourFile
     {
         public TourHeader header;
         public List<TourScene> scenes;
+
+        // A world file's scenes (WorldTour): every scene is a stop, arrived at
+        // as its own transition says (TourRunner).
+        [System.NonSerialized] public bool world;
 
         // Reads a tour: JsonUtility for everything it can, then MiniJson for
         // each scene's "components" / "lines_active", whose entries may be
@@ -292,6 +321,7 @@ namespace VirtueCore.Tours
                 {
                     if (s == null) continue;
                     if (s.model_settings != null && (s.model_settings.tags_active.Count > 0 || s.model_settings.tag_groups.Count > 0)) return true;
+                    if (s.model_settings != null && (s.model_settings.components.Count > 0 || s.model_settings.component_groups.Count > 0 || s.model_settings.all_components)) return true;
                     if (s.event_settings != null && s.event_settings.name_tags.Count > 0) return true;
                 }
                 return false;
@@ -305,7 +335,7 @@ namespace VirtueCore.Tours
             {
                 if (scenes == null) return false;
                 foreach (TourScene s in scenes)
-                    if (s?.event_settings != null && s.event_settings.name_tags.Count > 0) return true;
+                    if (s?.event_settings != null && (s.event_settings.name_tags.Count > 0 || s.event_settings.filtered)) return true;
                 return false;
             }
         }
@@ -317,6 +347,11 @@ namespace VirtueCore.Tours
         public System.Func<VirtueCore.Models.Components, bool> StaticTagFilter()
         {
             if (scenes == null) return null;
+            // (a 4.0.0 tour: labels are picked by their own tags, and "*"
+            // picks them all, so every label may show)
+            foreach (TourScene s in scenes)
+                if (s?.model_settings != null && (s.model_settings.components.Count > 0 || s.model_settings.component_groups.Count > 0 || s.model_settings.all_components))
+                    return c => c != null && !string.IsNullOrEmpty(c.name);
             var numbers = new HashSet<int>();
             var groups = new List<string>();
             bool legacy = false;
@@ -390,7 +425,8 @@ namespace VirtueCore.Tours
                 // An events file made of one include (its model) and events:
                 // that include is the model. Otherwise the file is its own
                 // model, its includes inside it.
-                bool ownModel = keys.Contains("objects") || VirtueCore.Shared.SceneFormat.HeaderIncludeCount(text) > 1;
+                bool ownModel = keys.Contains("objects") || VirtueCore.Shared.SceneFormat.HeaderIncludeCount(text) > 1 ||
+                                VirtueCore.Shared.SceneFormat.HasDefaultsObjects(text);
                 if (modelFile != null && !ownModel) files["model_file"] = VirtueCore.Shared.SceneFiles.Resolve(included, modelFile);
                 else if (ownModel)
                 {

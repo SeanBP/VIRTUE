@@ -593,6 +593,13 @@ namespace VirtueCore.SceneLoading
             if (FileSelection.FindExact(fileNames, resolved) < 0 && FileSelection.FindExact(hiddenFileNames, resolved) < 0)
                 return false;
 
+            // (a world that plays as a tour: the edition's tour player opens it)
+            if (WorldTourOpen != null && PlaysAsTour(FullPath(resolved)))
+            {
+                WorldTourOpen(resolved);
+                return true;
+            }
+
             filename = resolved;
             lastFilename = resolved;
             ShowCurrentSelection();
@@ -697,7 +704,49 @@ namespace VirtueCore.SceneLoading
             LoadEventFile(newFilename);
         }
 
-        private string ShownInfo(int i) => Quiet && !quietShowing ? "" : infoTexts[i];
+        private string ShownInfo(int i) => Quiet && !quietShowing || infoTexts == null || i < 0 || i >= infoTexts.Length ? "" : infoTexts[i];
+
+        // The shown event's HUD (its "hud_json": the events' defaults' and
+        // its own; EventHud), or the scene's when the world has no event.
+        // In a tour, hidden for a scene with "event": {"hud": false}, its items
+        // with any of the listed tags for {"hud": [tags]}; for
+        // the platformer's quiet file, none.
+        private string headerHud;
+        private VirtueCore.Tours.TourView tourView;
+        private bool hudReady;
+
+        public void SetTourView(VirtueCore.Tours.TourView view)
+        {
+            tourView = view;
+        }
+
+        private void ShowHud()
+        {
+            if (!hudReady)
+            {
+                hudReady = true;
+                if (EventInfo != null) VirtueCore.Shared.EventHud.Font = EventInfo.font;
+                if (timeText != null) VirtueCore.Shared.EventHud.Avoid(timeText.rectTransform);
+                // (the nav buttons: Settings, Scene, Model and Camera menus, Quit)
+                // (each button by itself, found by its words: the editions name
+                // the objects differently, and the container is wider than they are)
+                var navWords = new HashSet<string> { "Settings Menu", "Main Menu", "Scene Menu", "Model Menu", "Camera Menu", "Quit" };
+                foreach (UnityEngine.UI.Button navButton in FindObjectsByType<UnityEngine.UI.Button>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    string words = navButton.GetComponentInChildren<Text>(true)?.text;
+                    if (words == null) words = navButton.GetComponentInChildren<TMPro.TMP_Text>(true)?.text;
+                    if (words != null && navWords.Contains(words.Trim()) && navButton.transform is RectTransform nr)
+                        VirtueCore.Shared.EventHud.Avoid(nr);
+                }
+            }
+            string json = null;
+            if (!loadingEvent && !Quiet && !(inTour && (tourView == null || !tourView.hud)))
+            {
+                Event_Data d = eventPlayback != null && iEvt >= 0 && iEvt < eventPlayback.Length ? eventPlayback[iEvt] : null;
+                json = hasEventContent ? d?.hud_json : headerHud;
+            }
+            VirtueCore.Shared.EventHud.Show(json, inTour ? tourView?.hide : null);
+        }
 
         // For the platformer: plays event `index` of `file` once, if that file is
         // the one loaded (and isn't still loading). False otherwise.
@@ -758,7 +807,7 @@ namespace VirtueCore.SceneLoading
         {
             if (settings == null && !EventLabels.Filtering) return;
             if (settings == null) EventLabels.SetStop(null, null, false);
-            else EventLabels.SetStop(settings.show, settings.outline, true, settings.name_tags);
+            else EventLabels.SetStop(settings.show, settings.outline, true, settings.name_tags, settings.label_show);
             particles.StopChanged();
             VirtueCore.Models.EventModel.StopChanged();
             // (outlines on the objects the stop names, off on the last stop's)
@@ -820,7 +869,7 @@ namespace VirtueCore.SceneLoading
         {
             // (a tour started again before its file loaded: only the last one)
             if (tourLoadCoroutine != null) StopCoroutine(tourLoadCoroutine);
-            tourBar = null;   // (each scene sets its own)
+            tourView = null;   // (each scene sets its own)
             VirtueCore.Events.NameTagLabel.InTour = true;   // (so its events are built without tags)
             tourLoadCoroutine = StartCoroutine(LoadTourFileCoroutine(newFilename));
         }
@@ -863,13 +912,13 @@ namespace VirtueCore.SceneLoading
             // text): the event side's line stays empty.
             Experiment.text = "";
             ShowInfo(ShownInfo(iEvt));
-            if (color_bar.Contains("log"))
+            if ((color_bar ?? "").Contains("log"))
             {
                 LogColorbar.SetActive(true);
                 LinColorbar.SetActive(false);
                 colorOn = true;
             }
-            else if (color_bar.Contains("lin"))
+            else if ((color_bar ?? "").Contains("lin"))
             {
                 LogColorbar.SetActive(false);
                 LinColorbar.SetActive(true);
@@ -887,7 +936,6 @@ namespace VirtueCore.SceneLoading
             {
                 EventInfo.text = "";
                 Experiment.text = "";
-                TourColorBar();
             }
         }
 
@@ -965,6 +1013,20 @@ namespace VirtueCore.SceneLoading
             // objects it chases, even when that file is already loaded.
             bool reload = reloadModelToo;
             reloadModelToo = false;
+            // (a world that plays as a tour: the edition's tour player loads
+            // it; picking another file ends the one playing)
+            if (!loadingTour && WorldTourOpen != null && !String.Equals(filename, lastFilename))
+            {
+                if (WorldTourPlaying) WorldTourClose?.Invoke();
+                if (PlaysAsTour(FullPath(filename)))
+                {
+                    // (filename back to the file loaded: LoadTourFile loads the pick)
+                    string picked = filename;
+                    filename = lastFilename;
+                    WorldTourOpen(picked);
+                    return;
+                }
+            }
             if (!String.Equals(filename, lastFilename))
             {
                 lastFilename = filename;
@@ -1065,7 +1127,9 @@ namespace VirtueCore.SceneLoading
             timeText.text = "";
             headerExperiment = "";
             color_bar = "";
+            headerHud = null;
             SetHUD(true);
+            VirtueCore.Shared.EventHud.Show(null);
 
             if (errorText.text.StartsWith("Loading files"))
                 errorText.text = "";
@@ -1107,7 +1171,9 @@ namespace VirtueCore.SceneLoading
                 // From disk (or the app's own files, AppFiles), or from memory for
                 // a locked file that's open but not written out (MemoryFiles, the
                 // platformer's level).
-                string text = fileText ?? MemoryFiles.ReadAllText(filePath);
+                string text = fileText != null
+                    ? (VirtueCore.Shared.SceneFiles.IsWorldPath(filePath) ? VirtueCore.Shared.SceneFormat.InternalNames(fileText) : fileText)
+                    : MemoryFiles.ReadAllText(filePath);
                 return (text, EventFile.FromJson(text, filePath));
             }));
             while (!reading.IsCompleted)
@@ -1316,6 +1382,20 @@ namespace VirtueCore.SceneLoading
             showTime = eventDataWrapper.header.show_time;
             nsPerTimeUnit = EventHeaderMath.NsPerTimeUnit(eventDataWrapper.header);
             color_bar = eventDataWrapper.header.color_bar.ToLowerInvariant();
+            headerHud = eventDataWrapper.header.hud_json;
+            loadedWorld = eventDataWrapper;
+#if VIRTUE_DEV
+            // (probes: each scene's camera and overrides, as read)
+            if (eventDataWrapper.events != null)
+                for (int si = 0; si < eventDataWrapper.events.Count; si++)
+                {
+                    Event_Data sd = eventDataWrapper.events[si]?.event_data;
+                    if (sd != null && (sd.camera_json.Length > 0 || sd.transition_json.Length > 0 || sd.override_show.Length > 0 || sd.override_outline_on.Length > 0 || sd.override_label_show.Length > 0))
+                        Debug.Log("[SceneView] scene " + si + " camera " + sd.camera_json + " transition " + sd.transition_json + " show " + sd.override_show.Replace('\u0003', '^').Replace('\u0004', ' ') +
+                                  " on " + sd.override_outline_on.Replace('\u0003', '^').Replace('\u0004', ' ') + " off " + sd.override_outline_off.Replace('\u0003', '^').Replace('\u0004', ' ') +
+                                  " labels " + sd.override_label_show.Replace('\u0003', '^').Replace('\u0004', ' ') + " scale " + eventDataWrapper.header.camera_scale);
+                }
+#endif
             scale = eventDataWrapper.header.scale;
             string unit = eventDataWrapper.header.length_unit;
             units = EventHeaderMath.LengthUnitToScale(unit);
@@ -1343,7 +1423,7 @@ namespace VirtueCore.SceneLoading
                 }
                 // A scene is one file: its static objects (and its includes')
                 // are the Model menu's side of the same file.
-                else if (componentMaker != null && filename.EndsWith(".vworld.json", StringComparison.OrdinalIgnoreCase))
+                else if (componentMaker != null && VirtueCore.Shared.SceneFiles.IsScenePath(filename))
                 {
                     if (reloadingModel) componentMaker.ReloadModelFile(filename);
                     else componentMaker.LoadModelFile(filename);
@@ -1555,16 +1635,17 @@ namespace VirtueCore.SceneLoading
         {
             // The selected event's still objects (model parts) shown.
             VirtueCore.Models.EventModel.Select(iEvt);
+            // (nothing loaded yet: a world that plays as a tour is still
+            // on its way, WorldTourOpen)
+            if (WorldTourPlaying && eventPlayback == null) return;
             if (loadingEvent == false)
             {
                 // Its units (an event of its own units) on the clock and grid.
                 ApplyEventUnits(iEvt);
                 // Another file loaded since the platformer's: no longer quiet.
                 if (quietFile != null && !Quiet) quietFile = null;
-                if (!inTour)
-                {
-                    ShowInfo(ShownInfo(iEvt));
-                }
+                if (!inTour) ShowInfo(ShownInfo(iEvt));
+                ShowHud();
 
                 if (colorOn)
                 {
@@ -1673,50 +1754,40 @@ namespace VirtueCore.SceneLoading
             {
                 EventInfo.text = "";
                 Experiment.text = "";
+                // (the clock is a HUD text: EventHud)
                 timeText.text = "";
-                TourColorBar();
             }
         }
 
-        // A tour scene's color bar (its event block's "color_bar": {"show"}):
-        // in a tour the bar shows only for a scene that asks for it; what it
-        // shows (scale, range, labels) is always the world file's (Sean
-        // 2026-12-27).
-        private VirtueCore.Tours.TourColorBar tourBar;
+        // ---- worlds that play as tours (VirtueCore.Tours.WorldTour): the
+        // edition's tour player takes them (Sean 2026-12-31, tours merged
+        // into worlds). Set by the edition; null where it has none.
+        //   WorldTourOpen(file): a world with scene cameras or overrides was
+        //     picked; the edition loads and plays it (LoadTourFile).
+        //   WorldTourClose(): another file was picked while one plays.
+        //   SceneStep(dir): Next (1) / Previous (-1) while one plays; true
+        //     if it took the step.
+        public static System.Action<string> WorldTourOpen;
+        public static System.Action WorldTourClose;
+        public static System.Func<int, bool> SceneStep;
+        public static bool WorldTourPlaying;
 
-        public void SetTourColorBar(VirtueCore.Tours.TourColorBar bar)
-        {
-            tourBar = bar != null && bar.show ? bar : null;
-        }
+        // The world as loaded (for WorldTour.FromWorld).
+        public EventDataWrapper LoadedWorld => loadedWorld;
+        private EventDataWrapper loadedWorld;
 
-        private void TourColorBar()
+        // Whether a file plays as a tour (its scenes give cameras or
+        // overrides), read without parsing it. False if it can't be read.
+        public static bool PlaysAsTour(string fullPath)
         {
-            // (none in the world file: none in the tour either)
-            bool log = color_bar != null && color_bar.Contains("log");
-            if (tourBar == null || !log && !(color_bar != null && color_bar.Contains("lin")))
-            {
-                MaxText.text = "";
-                MinText.text = "";
-                LogColorbar.SetActive(false);
-                LinColorbar.SetActive(false);
-                return;
-            }
-            LogColorbar.SetActive(log);
-            LinColorbar.SetActive(!log);
-            if (maxTexts != null && iEvt >= 0 && iEvt < maxTexts.Length && maxTexts[iEvt] != null && minTexts[iEvt] != null)
-            {
-                MaxText.text = maxLabels.Get(maxTexts, iEvt, energy_unit);
-                MinText.text = minLabels.Get(minTexts, iEvt, energy_unit);
-            }
-            else
-            {
-                MaxText.text = "";
-                MinText.text = "";
-            }
+            if (string.IsNullOrEmpty(fullPath) || !VirtueCore.Shared.SceneFiles.IsScenePath(fullPath)) return false;
+            try { return VirtueCore.Shared.SceneFormat.HasSceneView(MemoryFiles.ReadAllText(fullPath)); }
+            catch (Exception) { return false; }
         }
 
         public void NextEvent()
         {
+            if (WorldTourPlaying && SceneStep != null && SceneStep(1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
                 StartCoroutine(ClearHitsCoroutine(iEvt));
@@ -1739,6 +1810,7 @@ namespace VirtueCore.SceneLoading
 
         public void PreviousEvent()
         {
+            if (WorldTourPlaying && SceneStep != null && SceneStep(-1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
                 StartCoroutine(ClearHitsCoroutine(iEvt));

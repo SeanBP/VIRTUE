@@ -29,6 +29,7 @@ and C#'s "R" formatting where numbers are written into formula text.
 CLI:  python vformat.py model|events|tour FILE OUT.json
 """
 
+import decimal
 import json
 import math
 import os
@@ -766,13 +767,7 @@ class _Parser:
                 sq = ("bin", "*", a, a)
                 s = sq if s is None else ("bin", "+", s, sq)
             return ("f1", _UNARY.index("sqrt"), s)
-        if name == "smoothstep":
-            if len(args) != 3:
-                self.pos = name_start
-                raise self.error(name + " takes 3 arguments (a, b, x)")
-            a, b, x = args
-            s = ("mm", True, [("c", 1.0), ("mm", False, [("c", 0.0), ("bin", "/", ("bin", "-", x, a), ("bin", "-", b, a))])])
-            return ("bin", "*", ("bin", "*", s, s), ("bin", "-", ("c", 3.0), ("bin", "*", ("c", 2.0), s)))
+        # (smoothstep isn't built in, 2026-12-31: a file defines it in its library)
         self.pos = name_start
         raise self.error("unknown function '" + written + "'" + _LANGUAGE)
 
@@ -1461,17 +1456,25 @@ class _Functions:
         self.changing = None
         self.timedText = None
         self.calling = []
+        # Keyframe functions without arguments, by name: a field that is
+        # just the name (or a list of such and numbers) reads the keys as
+        # keyframes (key_ref), as fields once took them.
+        self.keyed = {}
         if under is not None:
             self.args.update(under.args)
             self.bodies.update(under.bodies)
             self.defaults.update(under.defaults)
+            self.keyed.update(under.keyed)
         if defs is None:
             return
         for key, body in defs.items():
             sig = key.strip()
             op = sig.find("(")
-            if op <= 0 or not sig.endswith(")") or not isinstance(body, str):
-                raise FormatError(label + ": \"" + key + "\" must be name(args): \"formula\"")
+            keys = body if isinstance(body, dict) else None
+            if op <= 0 or not sig.endswith(")") or not (isinstance(body, str) or keys is not None):
+                raise FormatError(label + ": \"" + key + "\" must be name(args): \"formula\" or keyframes {\"keys\": ...}")
+            if keys is not None:
+                body = None
             name = sig[:op].strip()
             inner = sig[op + 1:len(sig) - 1].strip()
             names = [] if len(inner) == 0 else [s.strip() for s in _top_level_split(inner)]
@@ -1494,7 +1497,31 @@ class _Functions:
                 self.defaults[name] = given
             else:
                 self.defaults.pop(name, None)
+            self.keyed.pop(name, None)
+            if keys is not None:
+                # Keyframes: a value of t (no arguments), or a table
+                # over its one argument
+                if len(names) > 1:
+                    raise FormatError(label + ": \"" + key + "\": keyframes make a function of t or of one argument, not of " + str(len(names)))
+                body = _key_function_text(keys, names[0] if len(names) == 1 else None, label + ": \"" + key + "\"")
+                if len(names) == 0:
+                    self.keyed[name] = keys
             self.bodies[name] = body
+
+    @property
+    def any_keyed(self):
+        return len(self.keyed) > 0
+
+    def key_ref(self, v):
+        """A field's value with key functions' names given as their keys
+        (a copy); the value itself when none is."""
+        if len(self.keyed) == 0:
+            return v
+        if isinstance(v, str) and v.strip() in self.keyed:
+            return _deep_copy(self.keyed[v.strip()])
+        if isinstance(v, list) and any(isinstance(x, str) and x.strip() in self.keyed for x in v):
+            return [_deep_copy(self.keyed[x.strip()]) if isinstance(x, str) and x.strip() in self.keyed else x for x in v]
+        return v
 
     @property
     def any(self):
@@ -1557,6 +1584,9 @@ class _Functions:
                         loop = self.calling[at:] + [name]
                         self.calling.clear()
                         raise FormatError(self.label + ": functions call each other in a loop (" + " -> ".join(loop) + "): a function can't call itself")
+                    if self.bodies[name] == _NOT_FORMULA:
+                        raise FormatError(self.label + ": \"" + name + "\" is keyframes that aren't a formula (keys of formulas, or a camera's " +
+                                          "key forms): use it by its name alone in a field, e.g. \"position\": \"" + name + "\"")
                     self.calling.append(name)
                     try:
                         body = self._expand(self.bodies[name], depth + 1, want)
@@ -1694,6 +1724,23 @@ class _S:
 # the group, on its first member: _Resolver._walk).
 GROUP_TAG = "\u0001group_tag"
 
+# A label's own tags (the file's "text": {"tags"}), kept apart until written
+# as the reader's "label_tags" (_label_fields). A text object's are
+# LABEL_OF_OBJECT: its label goes with the object itself.
+LABEL_TAGS_KEY = "\u0001label_tags"
+LABEL_OF_OBJECT = "\u0001object"
+
+# A label's own style (the file's "text": {"size", "color"}), kept apart from
+# the object's fields until _Resolver._label_style writes the reader's
+# "name_size" and "name_color" (a defaults entry's label style is those
+# fields already, so the objects it matches take it).
+LABEL_STYLE_KEY = "\u0001label_style"
+
+# A tagged events entry's objects and HUD items, added to each event with one
+# of its tags (_move_events_defaults).
+EVENT_DEFAULTS_KEY = "\u0001defaults"
+EVENT_HUD_DEFAULTS_KEY = "\u0001hud"
+
 _NOT_FIELDS = ("collection", "position", "rotation", "params", "functions", "type", "tags", "info", GROUP_TAG)
 _NOT_FIELDS_SET = set(_NOT_FIELDS)
 
@@ -1713,6 +1760,11 @@ def _tag_list(given, where):
         if len(t) > 0 and t not in tags:
             tags.append(t)
     return tags if tags else None
+
+
+def _event_tag_list(given, where):
+    """Resolver.EventTagList (null as an empty list: the C# would stop on it)."""
+    return _tag_list(given, where) or []
 
 
 class _Resolver:
@@ -1784,10 +1836,32 @@ class _Resolver:
         self.swapped = False
 
     def _pos(self, n, where):
-        return self.cx.array(n["position"], 3, "position", where) if "position" in n else None
+        return self.cx.array(self._keyed(n["position"], "position", where), 3, "position", where) if "position" in n else None
 
     def _rot(self, n, where):
-        return _neg_z(self.cx.array(n["rotation"], 3, "rotation", where)) if "rotation" in n else None
+        return _neg_z(self.cx.array(self._keyed(n["rotation"], "rotation", where), 3, "rotation", where)) if "rotation" in n else None
+
+    # A field's value as read: keyframes written in it are refused (they go
+    # in a function), and key functions named by it are their keys
+    # (_Functions.key_ref).
+    def _keyed(self, v, field, where):
+        if _has_keys(v):
+            raise FormatError(where + ": " + _keys_in_field(field))
+        return self.cx.fn.key_ref(v)
+
+    # Every field of a leaf read so (a copy of the fields when any changes).
+    def _keyed_fields(self, leaf, where):
+        copy = None
+        for k, v in leaf.fields.items():
+            if k == GROUP_TAG or k == LABEL_TAGS_KEY or k == LABEL_STYLE_KEY:
+                continue
+            nv = self._keyed(v, k, where)
+            if nv is not v:
+                if copy is None:
+                    copy = dict(leaf.fields)
+                copy[k] = nv
+        if copy is not None:
+            leaf.fields = copy
 
     def leaves(self, obj, top, where, take, missing=None):
         self.chain.clear()
@@ -1802,6 +1876,10 @@ class _Resolver:
             return
         tag, at = self.pendingTags.pop(0)
         leaf.fields["name"] = tag["text"]
+        if tag.get("tags") is not None:
+            leaf.fields[LABEL_TAGS_KEY] = tag["tags"]
+        if tag.get("style") is not None:
+            leaf.fields[LABEL_STYLE_KEY] = tag["style"]
         p = tag.get("position")
         if p is not None:
             leaf.fields["name_position"] = self._group_tag_place(p, at, leaf, where)
@@ -1914,6 +1992,84 @@ class _Resolver:
             return [(_fixed_keys(x, cx, leaf.parameters, where) if isinstance(x, dict) and "keys" in x else x) for x in v]
         return v
 
+    # A label's style as the reader's "name_size" (letter height in screen
+    # heights) and "name_color" ([r, g, b, a]), fixed at load: a text
+    # object's own "size" and "color" (with the defaults entries for its type
+    # and tags, already in its fields); else the label's own, then the
+    # defaults entries a text object with the label's tags would take (type
+    # "text" and those tags), then a defaults entry's "text" style for the
+    # object (its fields "name_size", "name_color"). Neither: the standard,
+    # white.
+    def _label_style(self, leaf, is_text, text_size, text_color, where):
+        cx = self.cx
+        size = color = None
+        f = leaf.fields
+        if is_text:
+            size, color = text_size, text_color
+        elif "name" in f:
+            sd = f.get(LABEL_STYLE_KEY)
+            if isinstance(sd, dict):
+                size = sd.get("size")
+                color = sd.get("color")
+            if size is None or color is None:
+                tags = []
+                ltl = f.get(LABEL_TAGS_KEY)
+                if isinstance(ltl, list):
+                    for x in ltl:
+                        if isinstance(x, str) and x != LABEL_OF_OBJECT and x not in tags:
+                            tags.append(x)
+                # (an untagged label: the entries for type "text" alone)
+                es = self.lib.matching_("text", tags)
+                tied = self.lib.ties.get(es)
+                if tied is not None:
+                    for field, a, b in tied:
+                        if (field == "size" and size is None) or (field == "color" and color is None):
+                            raise FormatError(where + ": library.defaults entries " + _describe(a) + " and " + _describe(b) +
+                                              " both decide the label's \"" + field + "\" with different values (give it in the label, or make them agree)")
+                for e in es:
+                    if size is None:
+                        size = e.get("size")
+                    if color is None:
+                        color = e.get("color")
+            if size is None:
+                size = f.get("name_size")
+            if color is None:
+                color = f.get("name_color")
+        f.pop(LABEL_STYLE_KEY, None)
+        f.pop("name_size", None)
+        f.pop("name_color", None)
+        if size is not None:
+            v = _fixed(self._label_value(size, "size", where), cx, leaf.parameters, "size", where)
+            if not (v > 0) or math.isinf(v):
+                raise FormatError(where + ": a label's \"size\" (the height of its letters in screen heights) must be more than 0")
+            f["name_size"] = v
+        if color is not None:
+            f["name_color"] = self._label_color(color, leaf, where)
+
+    # A label's size or color as written: keys (or a key function's name)
+    # are refused, as labels don't change with time yet.
+    def _label_value(self, v, field, where):
+        k = self.cx.fn.key_ref(v)
+        if _has_keys(k) or isinstance(k, dict):
+            raise FormatError(where + ": a label's \"" + field + "\" can't change with time (not read yet): give a number")
+        return k
+
+    def _label_color(self, cv, leaf, where):
+        bad = ": a label's \"color\" must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b] / [r, g, b, a]"
+        if isinstance(cv, str) and cv.strip().startswith("#"):
+            hv = _hex_color(cv)
+            if hv is None:
+                raise FormatError(where + bad)
+            return hv
+        a = self.cx.array(self._label_value(cv, "color", where), 4, "color", where)
+        if not isinstance(a, list) or len(a) not in (3, 4):
+            raise FormatError(where + bad)
+        rgba = [1.0, 1.0, 1.0, 1.0]
+        for i in range(len(a)):
+            x = self._label_value(a[i], "color", where)
+            rgba[i] = _fixed(x, self.cx, leaf.parameters, "color", where)
+        return rgba
+
     def _make(self, top, where):
         cx = self.cx
         leaf = self._make_core(top, where)
@@ -1921,15 +2077,22 @@ class _Resolver:
             for k in _NOT_FIELDS:
                 leaf.fields.pop(k, None)
         self._give_group_tag(leaf, where)
-        # A label alone ("type": "name_tag"): a point with its name tag on it,
-        # no line (a spheroid too small to see, the tag at its middle); it
+        # A text object ("type": "text"): a point with its text on it, no
+        # line (a spheroid too small to see, the text at its middle); it
         # faces the camera, so its rotation turns nothing of its own.
-        if leaf.type is not None and leaf.type.strip().lower() == "name_tag":
+        is_text = leaf.type is not None and leaf.type.strip().lower() == "text"
+        text_size = text_color = None
+        if is_text:
+            # (its size and color are its letters': _label_style)
+            text_size = leaf.fields.get("size")
+            text_color = leaf.fields.get("color")
+            leaf.fields.pop("color", None)
             leaf.type = "spheroid"
             leaf.fields["size"] = 1e-6
             leaf.fields.pop("glow", None)
             leaf.fields["name_position"] = [0.0, 0.0, 0.0]
             leaf.rotation = None
+        self._label_style(leaf, is_text, text_size, text_color, where)
         f = leaf.fields
         if "time" in f and _any_string(f["time"]):
             tv = f["time"]
@@ -1984,7 +2147,7 @@ class _Resolver:
             if (not isinstance(glow, bool) and not isinstance(glow, str) and not (isinstance(glow, float) and 0.0 <= glow <= 1.0) and
                     not (isinstance(glow, dict) and "keys" in glow)):
                 raise FormatError(where + ": \"glow\" must be true, false, a number from 0 to 1, a formula or keyframes (one value)")
-        # "accept_light": true lights an opaque spheroid, hexahedron, triangle or tube by the scene's lights
+        # "accept_light": true lights an opaque spheroid, hexahedron, triangle, tube or 3D model by the scene's lights
         if "accept_light" in f:
             lit = f["accept_light"]
             if not isinstance(lit, bool):
@@ -1992,11 +2155,9 @@ class _Resolver:
             if lit:
                 t = leaf.type.strip().lower()
                 if getattr(leaf, "image", None) is not None:
-                    raise FormatError(where + ": an image shows its picture as it is: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
-                if t == "model":
-                    raise FormatError(where + ": 3D models are always lit by the scene's lights: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
+                    raise FormatError(where + ": an image shows its picture as it is: \"accept_light\" is for spheroids, hexahedrons, triangles, tubes and 3D models")
                 if t == "curve":
-                    raise FormatError(where + ": curves aren't lit: \"accept_light\" is for spheroids, hexahedrons, triangles and tubes")
+                    raise FormatError(where + ": curves aren't lit: \"accept_light\" is for spheroids, hexahedrons, triangles, tubes and 3D models")
                 if "glow" in f and f["glow"] is not False:
                     raise FormatError(where + ": a glowing object gives off its own light: \"accept_light\" is for objects without \"glow\"")
         return leaf
@@ -2048,7 +2209,25 @@ class _Resolver:
             raise FormatError(where + ": image \"" + file + "\": isn't a picture VIRTUE can read")
         size = cx.array(f["size"], 0, "size", where) if "size" in f else 1.0
         tall = repr(ph / pw)
-        msg = ": an image's \"size\" must be its width (a number or a formula) or [width, height]"
+        msg = ": an image's \"size\" must be its width (a number, a formula or keyframes) or [width, height]"
+
+        # keyframes: the formula of t they are (_keys_as_text), so the corners scale with them;
+        # [t, s] keys the width (height in proportion), [t, width, height] both, or keys for either
+        def unkeyed(v, values):
+            if not (isinstance(v, dict) and "keys" in v):
+                return v
+            rows = v["keys"]
+            if not isinstance(rows, list) or not rows or not all(isinstance(r, list) and len(r) >= 2 for r in rows):
+                raise FormatError(where + ", size: \"keys\" must be a list of [t, values...]")
+            width = len(rows[0]) - 1
+            if any(len(r) - 1 != width for r in rows) or (values and width != values) or width > 2:
+                raise FormatError(where + msg)
+            for r in rows:
+                for x in r[1:]:
+                    if not (isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 and not math.isinf(x)):
+                        raise FormatError(where + ": an image's size must be above 0")
+            return _keys_as_text(v)
+        size = [unkeyed(x, 1) for x in size] if isinstance(size, list) else unkeyed(size, 0)
         if isinstance(size, list):
             if len(size) != 2:
                 raise FormatError(where + msg)
@@ -2061,8 +2240,6 @@ class _Resolver:
             if isinstance(x, (int, float)) and not isinstance(x, bool):
                 if not (x > 0) or math.isinf(x):
                     raise FormatError(where + ": an image's size must be above 0")
-            elif isinstance(x, dict):
-                raise FormatError(where + ": an image's size can't be keyframes (a formula of t can change it)")
             elif not isinstance(x, str):
                 raise FormatError(where + msg)
 
@@ -2159,6 +2336,7 @@ class _Resolver:
                 if k2 not in _NOT_FIELDS_SET and k2 not in fields:
                     fields[k2] = v
         leaf.fields = fields
+        self._keyed_fields(leaf, where)
 
         ps = self.lib.base_params(es)
         if self.eventParams is not None:
@@ -2869,9 +3047,6 @@ def _fix_file_numbers_once(root, header):
     def event(e, p, where):
         for k in ("scale", "time_before", "time_after", "speed"):
             one(e, k, p, where)
-        cb = e.get("color_bar")
-        if isinstance(cb, dict):
-            one(cb, "range", p, where + ", color_bar")
 
     one(header, "scale", P, "header")
     incs = header.get("include")
@@ -2923,7 +3098,7 @@ _tour_time_units = _IdCache()
 _DEFAULT_UNITS = ("length", "m", "time", "s", "energy", "GeV", "angle", "deg")
 
 _RESERVED_NAMES = {
-    "t", "s", "time", "position", "focus", "smoothstep", "info", "Math",
+    "t", "s", "time", "position", "focus", "info", "Math",
     "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "cos", "cosh", "exp", "expm1",
     "floor", "fround", "hypot", "log", "log10", "log1p", "log2", "max", "min", "pow", "round", "sign", "sin", "sinh",
     "sqrt", "tan", "tanh", "trunc",
@@ -2941,6 +3116,853 @@ def _upgrade(root):
     else:
         _upgrade_world(root)
     _upgraded.set(root, root)
+
+
+# Objects live in events, and in library.defaults entries with "type":
+# "events" (any number): an entry without "tags" puts its objects in every
+# event, one with "tags" in each event with one of them. The settings for
+# every event (units, scale, playback, hud) come from entries without tags
+# only (MoveEventsDefaults):
+#  - the untagged entries' objects (in file order) as the file's own objects;
+#  - their settings as one entry (two giving one differently: an error);
+#  - a tagged entry's objects added to each event of its tags, after the
+#    event's own, under EVENT_DEFAULTS_KEY (read with their own tags);
+#  - a tagged entry's "hud" items likewise, under EVENT_HUD_DEFAULTS_KEY.
+# There are no top-level objects, event names or header title as written.
+def _move_events_defaults(root, header, lib):
+    if "objects" in root:
+        raise FormatError("\"objects\" at the top of the file: objects go in an event, or in the \"objects\" of a library.defaults " +
+                          "entry with \"type\": \"events\" (in every event; with \"tags\", in the events with one of those tags)")
+    if "title" in header:
+        raise FormatError("header: \"title\" is the events' title: give it as {\"type\": \"events\", \"text\": {\"title\": ...}} " +
+                          "in library.defaults (every event's), or in an event's own \"text\"")
+    ev = root.get("events")
+    events = ev if isinstance(ev, list) else None
+    if events is not None:
+        for i in range(len(events)):
+            e = events[i]
+            if isinstance(e, dict):
+                if "name" in e:
+                    raise FormatError(_event_place(e, i) + ": an event's \"name\" isn't shown: give on-screen text as \"hud\" name tags, " +
+                                      "notes in \"info\", and \"tags\" to pick it by")
+                _no_old_hud(e, _event_place(e, i))
+    if lib is None:
+        return
+    defs = lib.get("defaults")
+    if not isinstance(defs, list):
+        return
+    merged = None
+    shared = []
+    i = 0
+    while i < len(defs):
+        e = defs[i]
+        if not isinstance(e, dict) or not (isinstance(e.get("type"), str) and e["type"] == "events"):
+            i += 1
+            continue
+        where = "library.defaults " + str(i)
+        objs = None
+        if "objects" in e:
+            objs = e["objects"]
+            if not isinstance(objs, list):
+                raise FormatError(where + ": \"objects\" must be a list of objects")
+        tg = e.get("tags")
+        if tg is not None:
+            _no_old_hud(e, where)
+            for k in e:
+                if k != "type" and k != "tags" and k != "objects" and k != "hud":
+                    raise FormatError(where + ": an events entry with \"tags\" gives only \"objects\" and \"hud\" (\"" + k +
+                                      "\" comes from the events entry without tags, for every event)")
+            hud_items = None
+            if "hud" in e:
+                hud_items = e["hud"]
+                if not isinstance(hud_items, list):
+                    raise FormatError(where + ": \"hud\" must be a list of HUD items")
+            tags = _event_tag_list(tg, where)
+            if (objs is not None or hud_items is not None) and events is not None:
+                for x in events:
+                    if not isinstance(x, dict) or "event" in x:
+                        continue
+                    own = _event_tag_list(x["tags"], "an event") if "tags" in x else None
+                    if own is None or not any(_has_tag(own, g) for g in tags):
+                        continue
+                    if objs is not None:
+                        hl = x.get(EVENT_DEFAULTS_KEY)
+                        if not isinstance(hl, list):
+                            hl = []
+                            x[EVENT_DEFAULTS_KEY] = hl
+                        for o in objs:
+                            hl.append(_deep_copy(o))
+                    if hud_items is not None:
+                        hhl = x.get(EVENT_HUD_DEFAULTS_KEY)
+                        if not isinstance(hhl, list):
+                            hhl = []
+                            x[EVENT_HUD_DEFAULTS_KEY] = hhl
+                        for o in hud_items:
+                            hhl.append(_deep_copy(o))
+            del defs[i]
+            continue
+        if objs is not None:
+            shared.extend(objs)
+        e.pop("objects", None)
+        _no_old_hud(e, where)
+        if merged is None:
+            merged = e
+            i += 1
+            continue
+        for k, v in e.items():
+            if k == "type":
+                continue
+            if k in merged and not _same_value(merged[k], v):
+                raise FormatError(where + ": two events entries without tags give \"" + k + "\" differently")
+            merged[k] = v
+        del defs[i]
+    if len(shared) > 0:
+        if merged is not None and ("units" in merged or "scale" in merged):
+            raise FormatError("library.defaults (events): objects in the events' own \"units\" or \"scale\" aren't read yet " +
+                              "(give the file's units and scale in the entry with neither \"type\" nor \"tags\")")
+        root["objects"] = shared
+
+
+def _no_old_hud(e, where):
+    """The on-screen text and color bar before the HUD: HUD items now."""
+    if "text" in e:
+        raise FormatError(where + ": \"text\" is shown as \"hud\" texts now, e.g. \"hud\": [{\"type\": \"text\", " +
+                          "\"text\": \"...\", \"anchor\": \"top_left\"}]")
+    if "color_bar" in e:
+        raise FormatError(where + ": \"color_bar\" is a \"hud\" image now (\"/Images/Color bar (log).png\" or " +
+                          "\"/Images/Color bar (linear).png\") with texts for its ends")
+
+
+def _event_place(e, i):
+    """An event's place and its tags, for messages: event 3 (Z, Decay)."""
+    place = "event " + str(i)
+    if "tags" in e:
+        tv = e["tags"]
+        tags = [tv] if isinstance(tv, str) else (tv if isinstance(tv, list) else None)
+        if tags is not None and len(tags) > 0:
+            place += " (" + ", ".join(cs_str(x) for x in tags) + ")"
+    return place
+
+
+# ---------------------------------------------------------------- HUD
+#
+# "hud": a list of items drawn over the view (EventHud), read into plain
+# items: type, anchor, x, y, w (None: from the picture), h (an image's), size
+# (a text's), text or text_parts, width, color ([r, g, b, a]), file (the
+# picture's full path), items. Numbers of t are kept as formulas with the
+# params written in.
+HUD_TAG_SIZE = 0.036
+HUD_IMAGE_SIZE = 0.1
+_HUD_ANCHORS = {"top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"}
+_HUD_TAG_FIELDS = {"type", "tags", "text", "anchor", "position", "size", "color", "width"}
+_HUD_IMAGE_FIELDS = {"type", "tags", "file", "anchor", "position", "size", "color", "items"}
+
+
+def _hud_items(v, cx, ps, where):
+    if v is None:
+        return None
+    if not isinstance(v, list):
+        raise FormatError(where + ": \"hud\" must be a list of HUD items")
+    kk = [None, None]   # (k, ks)
+
+    def num(x, field, at, positive):
+        if isinstance(x, float):
+            if positive and not (x > 0):
+                raise FormatError(at + ": \"" + field + "\" must be above 0")
+            return x
+        if not isinstance(x, str):
+            raise FormatError(at + ": \"" + field + "\" must be a number or a formula")
+        if kk[0] is None:
+            kk[0] = cx.constants(cx.params(ps, where), where)
+            kk[1] = {key: "(" + fmt_r(val) + ")" for key, val in kk[0].items()}
+        text = cx.fn.inline(x)
+        if "time[" in text:
+            raise FormatError(at + ": \"" + field + "\": a HUD item has no time[0] or time[1] (" + x + ")")
+        if not _uses(text, "t"):
+            value = _evaluate(text, kk[0], at + ", " + field)
+            if positive and not (value > 0):
+                raise FormatError(at + ": \"" + field + "\" must be above 0 (" + x + ")")
+            return value
+        with_params = _replace(text, kk[1])
+        try:
+            compile_formula(with_params, {})
+        except FormatError as e:
+            raise FormatError(at + ", " + field + ": " + str(e)) from e
+        return with_params
+
+    def text_of(s, at):
+        parts = text_formula_split(s, at)
+        pieces = []
+        sb = []
+        timed = False
+        for p in parts:
+            if isinstance(p, str):
+                sb.append(p)
+                continue
+            val = num(p[0], "text", at, False)
+            if isinstance(val, float):
+                sb.append(text_formula_format(val, p[1]))
+                continue
+            timed = True
+            pieces.append("".join(sb))
+            sb = []
+            pieces.append([val, p[1]])
+        if not timed:
+            return "".join(sb)
+        pieces.append("".join(sb))
+        return pieces
+
+    def items_of(items, owner):
+        read = []
+        for i in range(len(items)):
+            at = owner + " " + str(i)
+            it = items[i]
+            if not isinstance(it, dict):
+                raise FormatError(at + ": a HUD item must be an object")
+            tv = it.get("type")
+            typ = tv if isinstance(tv, str) else None
+            if typ == "name_tag":
+                raise FormatError(at + ": a HUD item's \"name_tag\" type is \"text\" now")
+            if typ != "text" and typ != "image":
+                raise FormatError(at + ": a HUD item's \"type\" is \"text\" or \"image\"")
+            known = _HUD_IMAGE_FIELDS if typ == "image" else _HUD_TAG_FIELDS
+            for key in it:
+                if key not in known:
+                    raise FormatError(at + ": \"" + key + "\" isn't a field of HUD " + ("images" if typ == "image" else "text"))
+            o = {"type": typ}
+            if "tags" in it:
+                o["tags"] = list(_event_tag_list(it["tags"], at))
+            anchor = "center"
+            if "anchor" in it:
+                av = it["anchor"]
+                anchor = av if isinstance(av, str) else None
+                if anchor is None or anchor not in _HUD_ANCHORS:
+                    raise FormatError(at + ": \"anchor\" is one of top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right")
+            o["anchor"] = anchor
+            x = 0.0
+            y = 0.0
+            if "position" in it:
+                pv = cx.array(it["position"], 2, "position", at)
+                if not isinstance(pv, list) or len(pv) != 2:
+                    raise FormatError(at + ": \"position\" must be [x, y] (screen heights)")
+                x = num(pv[0], "position", at, False)
+                y = num(pv[1], "position", at, False)
+            o["x"] = x
+            o["y"] = y
+            color = [1.0, 1.0, 1.0, 1.0]
+            if "color" in it:
+                cv = it["color"]
+                if isinstance(cv, str) and cv.strip().startswith("#"):
+                    hv = _hex_color(cv)
+                    if hv is None:
+                        raise FormatError(at + ": \"color\" must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a]")
+                    color = hv
+                else:
+                    cv = cx.array(cv, 4, "color", at)
+                    if not isinstance(cv, list) or (len(cv) != 3 and len(cv) != 4):
+                        raise FormatError(at + ": \"color\" must be \"#rrggbb\", \"#rrggbbaa\" or [r, g, b, a]")
+                    for c in range(len(cv)):
+                        color[c] = num(cv[c], "color", at, False)
+            o["color"] = color
+            if typ == "text":
+                text = it["text"] if "text" in it else ""
+                if not isinstance(text, str):
+                    raise FormatError(at + ": a HUD text's \"text\" must be text")
+                worked = text_of(text, at + ", text")
+                if isinstance(worked, str):
+                    o["text"] = worked
+                else:
+                    o["text_parts"] = worked
+                o["size"] = num(it["size"], "size", at, True) if "size" in it else HUD_TAG_SIZE
+                if "width" in it:
+                    o["width"] = num(it["width"], "width", at, True)
+            else:
+                file = it.get("file")
+                if not isinstance(file, str) or len(file.strip()) == 0:
+                    raise FormatError(at + ": a HUD image needs a \"file\" (its picture)")
+                try:
+                    full = resolve_image(cx.file, file)
+                    image_size(full)
+                    o["file"] = full
+                except FormatError as e:
+                    raise FormatError(at + ": " + str(e)) from e
+                w = None
+                h = HUD_IMAGE_SIZE
+                if "size" in it:
+                    sv = cx.array(it["size"], 0, "size", at)
+                    if isinstance(sv, list):
+                        if len(sv) != 2:
+                            raise FormatError(at + ": an image's \"size\" is [width, height] or its height (screen heights)")
+                        w = num(sv[0], "size", at, True)
+                        h = num(sv[1], "size", at, True)
+                    else:
+                        h = num(sv, "size", at, True)
+                o["w"] = w
+                o["h"] = h
+                if "items" in it:
+                    iv = it["items"]
+                    if not isinstance(iv, list):
+                        raise FormatError(at + ": an image's \"items\" must be a list of HUD items")
+                    o["items"] = items_of(iv, at + ", item")
+            read.append(o)
+        return read
+
+    return items_of(v, where + " item")
+
+
+_CLOCK_MESSAGE = ("\"show_time\" isn't read: the clock is a HUD text, e.g. \"hud\": [{\"type\": \"text\", \"tags\": \"Clock\", " +
+                  "\"text\": \"{t:0} ns\", \"anchor\": \"top_right\"}] (\"hud_defaults\": [\"Clock\"] leaves it out)")
+
+
+def _no_energy_unit(units, where):
+    """No energy unit is written: on-screen labels are plain text."""
+    if "energy" in units:
+        raise FormatError(where + ": there is no energy unit (labels are plain text, in \"hud\" texts)")
+
+
+# An event's HUD (_hud_items' items, in drawing order), as "hud_json" for
+# the loader: the events' untagged defaults', then a tagged entry's, then its
+# own; an item sharing a tag with one before it replaces that one where it
+# stands. Its own are kept apart (OWN_HUD) for a reference to it from
+# another file, which takes that file's defaults instead.
+OWN_HUD = "\u0001ownhud"
+
+
+def _set_hud(oe, defaults, tagged, own, more=None):
+    all_ = []
+    if defaults is not None:
+        all_.extend(defaults)
+    _hud_over(all_, tagged)
+    _hud_over(all_, own)
+    _hud_over(all_, more)
+    if len(all_) > 0:
+        oe["hud_json"] = mini_json(all_)
+    else:
+        oe.pop("hud_json", None)
+
+
+def _hud_tags(item):
+    if isinstance(item, dict) and isinstance(item.get("tags"), list):
+        return [x if isinstance(x, str) else None for x in item["tags"]]
+    return None
+
+
+def _hud_over(all_, items):
+    if items is None or len(items) == 0:
+        return
+    tags = [_hud_tags(x) for x in items]
+    placed = [False] * len(items)
+    result = []
+    for before in all_:
+        have = _hud_tags(before)
+        replaced = False
+        if have is not None and len(have) > 0:
+            for j in range(len(items)):
+                if tags[j] is None or not any(_has_tag(have, g) for g in tags[j]):
+                    continue
+                replaced = True
+                if not placed[j]:
+                    placed[j] = True
+                    result.append(items[j])
+        if not replaced:
+            result.append(before)
+    for j in range(len(items)):
+        if not placed[j]:
+            result.append(items[j])
+    all_[:] = result
+
+
+def _hud_kept(defaults, e, where):
+    """The events' defaults' items an event keeps: "hud_defaults": false
+    leaves all out, a tag or list of tags those with one of them."""
+    if defaults is None or "hud_defaults" not in e:
+        return defaults
+    v = e["hud_defaults"]
+    if v is True:
+        return defaults
+    if isinstance(v, bool):
+        return None
+    drop = _event_tag_list(v, where + ", hud_defaults")
+    out = []
+    for x in defaults:
+        have = _hud_tags(x)
+        if have is None or not any(_has_tag(have, g) for g in drop):
+            out.append(x)
+    return out
+
+
+# ------------------------------------------------------------- MiniJson
+
+
+_POW10 = [10.0 ** k for k in range(23)]
+
+
+def _mini_number(d):
+    if d == 0:
+        return "0"
+    a = abs(d)
+    if a < 1e15 and a >= 1e-9:
+        for k in range(10):
+            m = float(round(a * _POW10[k]))
+            if m >= 1e15:
+                break
+            if m / _POW10[k] != a:
+                continue
+            sign = "-" if d < 0 else ""
+            digits = int(m)
+            if k == 0:
+                return sign + str(digits)
+            div = int(_POW10[k])
+            s = sign + str(digits // div) + "."
+            frac = digits % div
+            z = div // 10
+            while z > frac and z > 0:
+                s += "0"
+                z //= 10
+            if frac > 0:
+                s += str(frac)
+            return s
+    return fmt_r(d)
+
+
+def _mini_string(s):
+    out = ['"']
+    for c in s:
+        if c == '"':
+            out.append("\\\"")
+        elif c == "\\":
+            out.append("\\\\")
+        elif c == "\n":
+            out.append("\\n")
+        elif c == "\r":
+            out.append("\\r")
+        elif c == "\t":
+            out.append("\\t")
+        elif c == "\b":
+            out.append("\\b")
+        elif c == "\f":
+            out.append("\\f")
+        elif ord(c) < 0x20:
+            out.append("\\u%04x" % ord(c))
+        else:
+            out.append(c)
+    out.append('"')
+    return "".join(out)
+
+
+def mini_json(v):
+    """MiniJson.Serialize: compact, its own number form."""
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return _mini_number(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        return _mini_string(v)
+    if isinstance(v, dict):
+        return "{" + ",".join(_mini_string(k) + ":" + mini_json(x) for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ",".join(mini_json(x) for x in v) + "]"
+    return _mini_string(str(v))
+
+
+# ------------------------------------------------------------ TextFormula
+#
+# "{formula}" in text replaced by its value: {formula} a short general form
+# (6 significant digits, trailing zeros dropped, 1.2E-5 below 1e-4 or from
+# 1e6 up); {formula:N} N decimals; {formula:eN} scientific with N decimals;
+# {{ and }} literal braces.
+
+
+def text_formula_split(text, where):
+    """TextFormula.Split: literal strings and [formula, format] pairs."""
+    parts = []
+    sb = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "{" and i + 1 < n and text[i + 1] == "{":
+            sb.append("{")
+            i += 2
+            continue
+        if c == "}" and i + 1 < n and text[i + 1] == "}":
+            sb.append("}")
+            i += 2
+            continue
+        if c == "}":
+            raise FormatError(where + ": a \"}\" without its \"{\" (write }} for a brace)")
+        if c != "{":
+            sb.append(c)
+            i += 1
+            continue
+        depth = 0
+        end = -1
+        for j in range(i + 1, n):
+            if text[j] == "(" or text[j] == "[":
+                depth += 1
+            elif text[j] == ")" or text[j] == "]":
+                depth -= 1
+            elif text[j] == "}" and depth <= 0:
+                end = j
+                break
+        if end < 0:
+            raise FormatError(where + ": a \"{\" without its \"}\" (write {{ for a brace)")
+        inner = text[i + 1:end]
+        fmt = ""
+        colon = inner.rfind(":")
+        if colon >= 0 and _valid_text_format(inner[colon + 1:].strip()):
+            fmt = inner[colon + 1:].strip()
+            inner = inner[:colon]
+        if len(inner.strip()) == 0:
+            raise FormatError(where + ": \"{}\" holds no formula")
+        parts.append("".join(sb))
+        sb = []
+        parts.append([inner.strip(), fmt])
+        i = end + 1
+    parts.append("".join(sb))
+    return parts
+
+
+def _valid_text_format(f):
+    if len(f) == 0:
+        return False
+    frm = 1 if f[0] == "e" or f[0] == "E" else 0
+    if frm == len(f):
+        return False
+    for ch in f[frm:]:
+        if not ch.isdigit():
+            return False
+    return int(f[frm:]) <= 15
+
+
+def text_formula_flat(parts):
+    """TextFormula.Flat: literal, then formula, format, literal for each formula."""
+    flat = []
+    for p in parts:
+        if isinstance(p, str):
+            if len(flat) % 3 == 1:
+                flat[-1] += p
+            else:
+                flat.append(p)
+            continue
+        if isinstance(p, list) and len(p) == 2:
+            formula = p[0] if isinstance(p[0], str) else None
+            fmt = p[1] if isinstance(p[1], str) else ""
+        else:
+            continue
+        if len(flat) % 3 != 1:
+            flat.append("")
+        flat.append(formula if formula is not None else "0")
+        flat.append(fmt)
+    if len(flat) % 3 != 1:
+        flat.append("")
+    return flat
+
+
+def text_formula_at(parts, t):
+    """TextFormula.FromParts(parts).At(t)."""
+    literal = []
+    formulas = []
+    formats = []
+    for p in parts:
+        if isinstance(p, str):
+            literal.append(p)
+            continue
+        if isinstance(p, list) and len(p) == 2:
+            formula = p[0] if isinstance(p[0], str) else None
+            fmt = p[1] if isinstance(p[1], str) else ""
+        else:
+            continue
+        if len(literal) == len(formulas):
+            literal.append("")
+        formulas.append(compile_formula(formula if formula is not None else "0", {}))
+        formats.append(fmt)
+    if len(literal) == len(formulas):
+        literal.append("")
+    if len(formulas) == 0:
+        return literal[0] if len(literal) > 0 else ""
+    out = []
+    for i in range(len(formulas)):
+        out.append(literal[i])
+        out.append(text_formula_format(formulas[i](t), formats[i]))
+    out.append(literal[len(formulas)])
+    return "".join(out)
+
+
+_DCX = decimal.Context(prec=2000, rounding=decimal.ROUND_HALF_UP, Emax=999999, Emin=-999999)
+
+
+def _sig_digits(a, sig):
+    """a (a positive Decimal) rounded half away from zero to sig significant
+    digits: (the digits, e) for d.ddd x 10^e."""
+    e = a.adjusted()
+    q = _DCX.quantize(_DCX.scaleb(a, -e), decimal.Decimal(1).scaleb(-(sig - 1)))
+    if q >= 10:
+        e += 1
+        q = _DCX.quantize(_DCX.scaleb(a, -e), decimal.Decimal(1).scaleb(-(sig - 1)))
+    return str(q).replace(".", ""), e
+
+
+def _custom_e(v, decimals, drop_zeros):
+    """v.ToString("0.000E0") (drop_zeros False) or "0.#####E0" (True), as .NET
+    writes custom formats: 15 significant digits first, then rounded."""
+    if v == 0:
+        digits, e = "0" * (decimals + 1), 0
+    else:
+        d15, e15 = _sig_digits(decimal.Decimal(abs(v)), 15)
+        digits, e = _sig_digits(decimal.Decimal(d15[0] + "." + d15[1:]).scaleb(e15), decimals + 1)
+    frac = digits[1:]
+    if drop_zeros:
+        frac = frac.rstrip("0")
+    s = digits[0] + ("." + frac if len(frac) > 0 else "") + "E" + ("-" if e < 0 else "") + str(abs(e))
+    return ("-" if v < 0 else "") + s
+
+
+def text_formula_format(v, fmt):
+    """TextFormula.Format."""
+    if v != v:
+        return "NaN"
+    if math.isinf(v):
+        return "\u221e" if v > 0 else "-\u221e"
+    if len(fmt) > 0 and (fmt[0] == "e" or fmt[0] == "E"):
+        return _custom_e(v, int(fmt[1:]), False)
+    if len(fmt) > 0:
+        n = int(fmt)
+        q = _DCX.quantize(decimal.Decimal(v), decimal.Decimal(1).scaleb(-n))
+        s = format(q, "f")
+        if s.startswith("-") and q == 0:
+            s = s[1:]
+        return s
+    a = abs(v)
+    if a == 0:
+        return "0"
+    if a < 1e-4 or a >= 1e6:
+        return _custom_e(v, 5, True)
+    digits, e = _sig_digits(decimal.Decimal(a), 6)
+    s = format(_DCX.scaleb(decimal.Decimal(digits), e - 5), "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return ("-" if v < 0 else "") + s
+
+
+def _label_fields(c, cx, ps, where):
+    """A label's text with its formulas worked out: at load, or, for formulas
+    of t, each frame from "name_parts" ("name" then the text at t = 0). Its
+    tags as the reader's "label_tags"."""
+    text = c.get("name")
+    if isinstance(text, str) and ("{" in text or "}" in text):
+        sb = []
+        pieces = []
+        timed = False
+        ks = None
+        for p in text_formula_split(text, where + ", text"):
+            if isinstance(p, str):
+                sb.append(p)
+                continue
+            ut = [False]
+            x = _inline(p[0], cx, ut)
+            if isinstance(x, str) and (ut[0] or _uses(x, "t")):
+                if "time[" in x:
+                    raise FormatError(where + ": a label's formulas have no time[0] or time[1]: {" + p[0] + "}")
+                if ks is None:
+                    ks = {key: "(" + fmt_r(val) + ")" for key, val in cx.constants(ps, where).items()}
+                with_params = _replace(x, ks)
+                try:
+                    compile_formula(with_params, {})
+                except FormatError as e:
+                    raise FormatError(where + ", text {" + p[0] + "}: " + str(e)) from e
+                timed = True
+                pieces.append("".join(sb))
+                sb = []
+                pieces.append([with_params, p[1]])
+                continue
+            sb.append(text_formula_format(_fixed(p[0], cx, ps, "text", where), p[1]))
+        if timed:
+            pieces.append("".join(sb))
+            c["name_parts"] = text_formula_flat(pieces)
+            c["name"] = text_formula_at(pieces, 0.0)
+        else:
+            c["name"] = "".join(sb)
+    if LABEL_TAGS_KEY in c:
+        lt = c.pop(LABEL_TAGS_KEY)
+        c["label_tags"] = lt
+
+
+# ---------------------------------------------------------- TagExpression
+#
+# Tags (include paths too, "Beam/Magnet") joined by && (and), || (or), !
+# (not) and parentheses; "*" is everything. //&, //|, //!, //( and //) write
+# those characters in a tag. Read into postfix: atoms ("a" + reference) and
+# operators "&", "|", "!"; tag_expr_encode keeps it as one string.
+TAG_EXPR_MARKER = "\u0003"
+_TAG_EXPR_SEP = "\u0004"
+
+
+def tag_expr_parse(text, where):
+    output = []
+    ops = []
+    depth = 0
+    expect_operand = True
+    i = 0
+    s = text if text is not None else ""
+
+    def prec(op):
+        return 3 if op == "!" else 2 if op == "&" else 1 if op == "|" else 0
+
+    def pop(op):
+        while len(ops) > 0 and ops[-1] != "(" and (op != "!" and prec(ops[-1]) >= prec(op)):
+            output.append(ops.pop())
+
+    while i < len(s):
+        c = s[i]
+        if c.isspace():
+            i += 1
+            continue
+        if expect_operand:
+            if c == "!":
+                ops.append("!")
+                i += 1
+                continue
+            if c == "(":
+                ops.append("(")
+                depth += 1
+                i += 1
+                continue
+            sb = []
+            while i < len(s):
+                d = s[i]
+                if d == "/" and i + 2 < len(s) and s[i + 1] == "/" and s[i + 2] in "&|!()":
+                    sb.append(s[i + 2])
+                    i += 3
+                    continue
+                if d == "/" and i + 1 < len(s) and s[i + 1] == "/":
+                    sb.append("//")
+                    i += 2
+                    continue
+                if (d == "&" or d == "|") and i + 1 < len(s) and s[i + 1] == d:
+                    break
+                if d == ")" and depth > 0:
+                    break
+                sb.append(d)
+                i += 1
+            tag = "".join(sb).strip()
+            if len(tag) == 0:
+                raise FormatError(where + ": \"" + s + "\": a tag is missing" +
+                                  (" before \"" + s[i:i + 2] + "\"" if i < len(s) else " at the end"))
+            output.append("a" + tag)
+            expect_operand = False
+            continue
+        if c == ")":
+            while len(ops) > 0 and ops[-1] != "(":
+                output.append(ops.pop())
+            if len(ops) == 0:
+                raise FormatError(where + ": \"" + s + "\": a \")\" without its \"(\"")
+            ops.pop()
+            depth -= 1
+            i += 1
+            continue
+        if (c == "&" or c == "|") and i + 1 < len(s) and s[i + 1] == c:
+            op = "&" if c == "&" else "|"
+            pop(op)
+            ops.append(op)
+            i += 2
+            expect_operand = True
+            continue
+        raise FormatError(where + ": \"" + s + "\": && or || is missing before \"" + s[i:] + "\"")
+    if expect_operand:
+        raise FormatError(where + ": \"" + s + "\": " + ("empty" if len(output) == 0 and len(ops) == 0 else "a tag is missing at the end"))
+    while len(ops) > 0:
+        op = ops.pop()
+        if op == "(":
+            raise FormatError(where + ": \"" + s + "\": a \"(\" without its \")\"")
+        output.append(op)
+    return output
+
+
+def tag_expr_atoms(postfix):
+    return [p[1:] for p in postfix if p[0] == "a"]
+
+
+def tag_expr_positive_atoms(postfix):
+    """Atoms not under a "!" (those that pick things)."""
+    st = []
+    for p in postfix:
+        if p[0] == "a":
+            st.append([(p[1:], False)])
+        elif p == "n":
+            st.append([])
+        elif p == "!":
+            st.append([(a, not neg) for a, neg in st.pop()])
+        else:
+            b = st.pop()
+            a = st.pop()
+            a.extend(b)
+            st.append(a)
+    o = []
+    if len(st) == 1:
+        for a, neg in st.pop():
+            if not neg:
+                o.append(a)
+    return o
+
+
+def tag_expr_is_plain_or(postfix):
+    for p in postfix:
+        if p == "&" or p == "!":
+            return False
+    return True
+
+
+def tag_expr_encode(postfix, fmap):
+    sb = [TAG_EXPR_MARKER]
+    n = 1
+    for p in postfix:
+        if n > 1:
+            sb.append(_TAG_EXPR_SEP)
+            n += 1
+        if p[0] == "a":
+            m = fmap(p[1:])
+            piece = "n" if m is None else "a" + m
+        else:
+            piece = p
+        sb.append(piece)
+        n += len(piece)
+    return "".join(sb)
+
+
+def tag_expr_is_encoded(r):
+    return isinstance(r, str) and len(r) > 0 and r[0] == TAG_EXPR_MARKER
+
+
+def tag_expr_decode(r):
+    return r[1:].split(_TAG_EXPR_SEP)
+
+
+def tag_expr_eval(postfix, atom, and_, or_, not_, none):
+    st = []
+    for p in postfix:
+        if len(p) == 0:
+            continue
+        c = p[0]
+        if c == "a":
+            st.append(atom(p[1:]))
+        elif c == "n":
+            st.append(none)
+        elif c == "!":
+            st.append(not_(st.pop()))
+        elif c == "&":
+            b = st.pop()
+            a = st.pop()
+            st.append(and_(a, b))
+        elif c == "|":
+            b = st.pop()
+            a = st.pop()
+            st.append(or_(a, b))
+    return st.pop() if len(st) == 1 else none
 
 
 def _strip_info(v):
@@ -2983,6 +4005,7 @@ def _upgrade_world(root):
         ud = file_wide["units"]
         if not isinstance(ud, dict):
             raise FormatError("library.defaults: \"units\" must be an object, e.g. {\"length\": \"km\"}")
+        _no_energy_unit(ud, "library.defaults")
         for k, v in ud.items():
             units[k] = v
     for i in range(0, len(_DEFAULT_UNITS), 2):
@@ -3052,58 +4075,98 @@ def _upgrade_world(root):
                     objects(e["objects"], "event " + str(i))
     _split_functions(maps)
     _name_tags(root, lib)
+    # (last: the entries' objects read as above, as the defaults')
+    _move_events_defaults(root, header, lib)
 
 
 def _name_tags(root, lib):
-    """Name tags as the reader has them: an object's "name_tag" {"text",
-    "position"} its "name" and "name_position"; a defaults entry's (a
-    position only) its entries' "name_position"; a collection object's its
-    GROUP_TAG; an object of type "name_tag" ("text") a named label."""
+    """Labels as the reader has them: an object's "text" (a string, or
+    {"text", "tags", "position", "size", "color"}) its "name",
+    "name_position", label tags (LABEL_TAGS_KEY) and style
+    (LABEL_STYLE_KEY); a defaults entry's (position, size, color) its
+    entries' "name_position", "name_size", "name_color"; a collection
+    object's its GROUP_TAG; an object of type "text" a named point."""
 
     def one(o, where, entry):
-        for k in ("name", "name_position"):
+        for k in ("name", "name_position", "label_tags", "name_size", "name_color"):
             if k in o:
-                raise FormatError(where + ": objects have no \"" + k + "\": \"name_tag\": {\"text\": ..., \"position\": ...} shows text beside " +
-                                  "an object, and \"tags\" are how defaults and tours find it")
+                raise FormatError(where + ": objects have no \"" + k + "\": \"text\": \"...\" or {\"text\": ..., \"tags\": [...], \"position\": ...} " +
+                                  "labels an object, and \"tags\" are how defaults and tours find it")
+        if "name_tag" in o:
+            raise FormatError(where + ": \"name_tag\" is \"text\" now: a label is the object's \"text\", a string or {\"text\": ..., " +
+                              "\"tags\": [...], \"position\": [x, y, z]}")
         tv = o.get("type")
-        label = isinstance(tv, str) and tv.strip().lower() == "name_tag"
-        if label and not entry:
-            if "name_tag" in o:
-                raise FormatError(where + ": a \"name_tag\" object is a label itself (its \"text\"), without a \"name_tag\"")
+        type_ = tv.strip().lower() if isinstance(tv, str) else None
+        if type_ == "name_tag":
+            raise FormatError(where + ": type \"name_tag\" is \"text\" now")
+        if type_ == "text" and not entry:
+            # A text object: a point with its text on it (its own tags
+            # pick it, the text and all: LABEL_OF_OBJECT).
             if "collection" in o:
-                raise FormatError(where + ": a \"name_tag\" object can't be a collection's")
+                raise FormatError(where + ": a \"text\" object can't be a collection's")
             lt = o.get("text")
             if not (isinstance(lt, str) and len(lt.strip()) > 0):
-                raise FormatError(where + ": a \"name_tag\" object needs \"text\"")
+                raise FormatError(where + ": a \"text\" object needs \"text\" (a string)")
             del o["text"]
             o["name"] = lt.strip()
+            o[LABEL_TAGS_KEY] = [LABEL_OF_OBJECT]
             return
-        if "name_tag" not in o:
+        if "text" not in o:
             return
-        nt = o["name_tag"]
-        if not isinstance(nt, dict):
-            raise FormatError(where + ": \"name_tag\" must be {\"text\": ..., \"position\": [x, y, z]}")
+        nv = o.pop("text")
+        if isinstance(nv, str):
+            nt = {"text": nv}
+        elif isinstance(nv, dict):
+            nt = nv
+        else:
+            raise FormatError(where + ": \"text\" (a label) must be a string or {\"text\": ..., \"tags\": [...], \"position\": [x, y, z]}")
         for k in nt:
-            if k != "text" and k != "position":
-                raise FormatError(where + ": \"name_tag\" has \"text\" and \"position\" (not \"" + k + "\")")
-        del o["name_tag"]
+            if k not in ("text", "position", "tags", "size", "color"):
+                raise FormatError(where + ": a label (\"text\") has \"text\", \"tags\", \"position\", \"size\" and \"color\" (not \"" + k + "\")")
         text = nt.get("text")
         pos = nt.get("position")
+        lsize = nt.get("size")
+        lcolor = nt.get("color")
+        style = None
+        if lsize is not None or lcolor is not None:
+            style = {}
+            if lsize is not None:
+                style["size"] = lsize
+            if lcolor is not None:
+                style["color"] = lcolor
+        tags = None
+        if "tags" in nt:
+            tags = list(_event_tag_list(nt["tags"], where + ", text.tags"))
         if entry:
-            if text is not None:
-                raise FormatError(where + ": a defaults entry's \"name_tag\" gives only a \"position\" (each object gives its own \"text\")")
+            if text is not None or tags is not None:
+                raise FormatError(where + ": a defaults entry's label (\"text\") gives only \"position\", \"size\" and \"color\" (each object gives its own text and tags)")
             if pos is not None:
                 o["name_position"] = pos
+            # (the labels of the objects it matches: _Resolver._label_style)
+            if lsize is not None:
+                o["name_size"] = lsize
+            if lcolor is not None:
+                o["name_color"] = lcolor
             return
         if not isinstance(text, str) or len(text.strip()) == 0:
-            raise FormatError(where + ": \"name_tag\" needs \"text\"")
+            raise FormatError(where + ": a label (\"text\") needs its text")
         if "collection" in o:
-            o[GROUP_TAG] = nt
-            nt["text"] = text.strip()
+            g = {"text": text.strip()}
+            if pos is not None:
+                g["position"] = pos
+            if tags is not None:
+                g["tags"] = tags
+            if style is not None:
+                g["style"] = style
+            o[GROUP_TAG] = g
             return
         o["name"] = text.strip()
         if pos is not None:
             o["name_position"] = pos
+        if tags is not None:
+            o[LABEL_TAGS_KEY] = tags
+        if style is not None:
+            o[LABEL_STYLE_KEY] = style
 
     def objects(lst, where):
         if isinstance(lst, dict):
@@ -3174,8 +4237,11 @@ def _split_functions(maps):
                 named.setdefault(name, []).append(v)
                 if _uses(v, "t") or _uses(v, "s") or "time[" in v:
                     changing.add(name)
+            # (keyframes: a value of t, read as a function: _Functions)
+            elif isinstance(v, dict) and "keys" in v:
+                changing.add(name)
             elif not isinstance(v, float):
-                raise FormatError(where + ": \"" + name + "\" must be a number or a formula")
+                raise FormatError(where + ": \"" + name + "\" must be a number, a formula or keyframes {\"keys\": ...}")
     more = True
     while more:
         more = False
@@ -3226,6 +4292,9 @@ def _upgrade_tour(root):
         return
     if "units" in header:
         raise FormatError("header: \"units\" goes in library.defaults, in the entry without \"tags\"")
+    if "title" in header:
+        raise FormatError("header: a tour has no \"title\": a library.defaults entry's \"text\": {\"title\": ...} titles every scene " +
+                          "that doesn't give its own")
     lib = root.get("library")
     if not isinstance(lib, dict):
         return
@@ -3270,11 +4339,13 @@ _ROOT_FIELDS = {"header", "library", "objects", "events"}
 _HEADER_FIELDS = {"version", "title", "units", "scale", "include", "hidden", "finish_text", "info"}
 _INCLUDE_FIELDS = {"file", "as", "position", "rotation", "scale"}
 _LIBRARY_FIELDS = {"params", "functions", "collections", "defaults"}
-_EVENT_FIELDS = {"name", "tags", "objects", "units", "scale", "params", "functions", "text", "speed",
-                 "time_before", "time_after", "show_time", "color_bar", "event", "info"}
+# (as _move_events_defaults leaves it: the top-level "objects" and the
+# header's "title" are the events' defaults' there, never written)
+_EVENT_FIELDS = {"tags", "objects", "units", "scale", "params", "functions", "hud", "hud_defaults", "speed",
+                 "time_before", "time_after", "event", "info", EVENT_DEFAULTS_KEY, EVENT_HUD_DEFAULTS_KEY}
 _OBJECT_FIELDS = {"type", "name", "tags", "collection", "position", "rotation", "params", "functions", "time", "size", "color", "glow",
                   "draw_order", "vertices", "profile", "arc", "sides", "segment", "thickness", "info", "file", "accept_light",
-                  "name_position", GROUP_TAG}   # (GROUP_TAG: the file's "name_tag", as _name_tags reads it)
+                  "name_position", "name_size", "name_color", GROUP_TAG, LABEL_TAGS_KEY, LABEL_STYLE_KEY}   # (the file's "text", as _name_tags reads it)
 
 
 def _check_fields(root):
@@ -3318,6 +4389,8 @@ def _check_fields(root):
                 _check(e, _EVENT_FIELDS, "event " + str(i))
                 if isinstance(e.get("objects"), list):
                     _objects(e["objects"], "event " + str(i))
+                if isinstance(e.get(EVENT_DEFAULTS_KEY), list):
+                    _objects(e[EVENT_DEFAULTS_KEY], "event " + str(i) + " (events' defaults)")
 
 
 def _objects(objs, where):
@@ -3459,6 +4532,11 @@ def _to_old_model(root, path, read, chain_of_files, top_scale):
             tl = c.get("tags")
             if isinstance(tl, list):
                 c["tags"] = [(esc + "/" + cs_str(t) if own is not None else esc + "/" + escape_ref(_as_str(t))) for t in tl]
+            # (its label's tags too; a text object's mark kept as is)
+            ltl = c.get("label_tags")
+            if isinstance(ltl, list):
+                c["label_tags"] = [(t if isinstance(t, str) and t == LABEL_OF_OBJECT
+                                    else esc + "/" + cs_str(t) if own is not None else esc + "/" + escape_ref(_as_str(t))) for t in ltl]
             c["include_ref"] = esc + "/" + own if own is not None else esc + "/" + str(cs_int(top))
             c["list_position"] = -1.0
             components.append(c)
@@ -3636,6 +4714,7 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
                 return
             tl = _Library(root)
             tcx = _Context(tl, tl.functions, 1.0, 0.0)
+            lib_state["tl"] = tl
             lib_state["cx"] = tcx
             lib_state["ps"] = tcx.params(tl.parameters, "library.params")
 
@@ -3659,6 +4738,16 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
             path = None
             cd = s.get("camera")
             if isinstance(cd, dict):
+                # (keyframes only in the library's functions, used by name:
+                # their keys read as the camera's, key forms and all)
+                for k in ("position", "focus"):
+                    if k in cd:
+                        kv0 = cd[k]
+                        if _has_keys(kv0):
+                            raise FormatError("scene " + str(i) + ": camera " + _keys_in_field(k) + " (in the tour's library)")
+                        if isinstance(kv0, str) or isinstance(kv0, list):
+                            use_library()
+                            cd[k] = lib_state["tl"].functions.key_ref(kv0)
                 formulas = "time" in cd
                 for k in ("position", "focus"):
                     if k in cd:
@@ -3704,17 +4793,6 @@ def to_old_tour_scanned(root, files, names, model_alias, event_labels):
         if len(stops) > 0 and stop_count == 0:
             raise FormatError("\"scenes\": a tour needs at least one stop (a scene whose camera is fixed); every scene here is a transition")
     return {"header": oh, "scenes": scenes}
-
-
-def _tour_color_bar(v, where):
-    if not isinstance(v, dict) or not isinstance(v.get("show"), bool):
-        raise FormatError(where + " must be {\"show\": true} or {\"show\": false}")
-    for k in v:
-        if k == "range" or k == "scale":
-            raise FormatError(where + ": \"" + k + "\" can't be set in a tour; the color bar's scale and range come from the world file")
-        elif k != "show":
-            raise FormatError(where + ": unknown setting \"" + k + "\"")
-    return {"show": v["show"]}
 
 
 def _is_keyframes(v):
@@ -3961,7 +5039,7 @@ def _is_name_tag_field(k):
 
 
 def _name_tag_hint(k):
-    return " (a tour scene lists the objects whose name tags it shows in \"objects\": {\"name_tags\": [...]})" if _is_name_tag_field(k) else ""
+    return " (a tour scene's objects.show picks labels by their own tags)" if _is_name_tag_field(k) else ""
 
 
 def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=None, event_alias=None):
@@ -3972,18 +5050,22 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
     for k, v in s.items():
         if k == "objects":
             if not isinstance(v, dict):
-                raise FormatError(where + ": \"objects\" must be {\"show\": [...], \"outline\": [...], \"name_tags\": [...]}")
+                raise FormatError(where + ": \"objects\" must be {\"show\": \"...\", \"outline\": \"...\"} (tag expressions)")
+            if "name_tags" in v:
+                raise FormatError(where + ": objects.name_tags isn't read: a label shows when objects.show picks it by its own tags " +
+                                  "(its \"text\": {\"tags\"}) and shows its object")
             for ok in v:
-                if ok not in ("show", "outline", "name_tags"):
-                    raise FormatError(where + ": unknown field \"objects." + ok + "\" (\"objects\" holds show, outline and name_tags)")
+                if ok != "show" and ok != "outline":
+                    raise FormatError(where + ": unknown field \"objects." + ok + "\" (\"objects\" holds show and outline)")
             model = {}
             own_model = event_alias is not None and alias == event_alias
+
+            def model_refs(x, own_model=own_model):
+                return _old_refs(x, alias, tour_alias, where, has_event, own_model)
             if "show" in v:
-                model["components"] = _old_refs(v["show"], alias, tour_alias, where, has_event, own_model)
+                model["components"] = _expr_refs(v["show"], model_refs, where + ", objects.show")
             if "outline" in v:
-                model["lines_active"] = _old_refs(v["outline"], alias, tour_alias, where, has_event, own_model)
-            if "name_tags" in v:
-                model[MODEL_NAME_TAGS] = _old_refs(v["name_tags"], alias, tour_alias, where, has_event, own_model)
+                model["lines_active"] = _expr_refs(v["outline"], model_refs, where + ", objects.outline")
             o["model"] = model
         elif k == "event":
             if not isinstance(v, dict):
@@ -4002,13 +5084,36 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
                 if _is_name_tag_field(ek):
                     raise FormatError(where + ": unknown event setting \"" + ek + "\"" + _name_tag_hint(ek))
                 if ek == "color_bar":
-                    o["color_bar"] = _tour_color_bar(evv, where + ", event.color_bar")
+                    raise FormatError(where + ": event.color_bar isn't read: the event's HUD shows in tours (\"event\": {\"hud\": false} " +
+                                      "hides it)")
+                if ek == "show_time":
+                    raise FormatError(where + ": event.show_time isn't read: the clock is a HUD text (tagged \"Clock\" by the converter), " +
+                                      "shown with the HUD; \"event\": {\"hud\": [\"Clock\"]} hides it")
+                if ek == "hud":
+                    # (the scene's HUD switch; TourScene.view): false hides it
+                    # all, a tag list the items with any of those tags
+                    view = o.get("view")
+                    if not isinstance(view, dict):
+                        view = {}
+                        o["view"] = view
+                    if isinstance(evv, bool):
+                        view["hud"] = evv
+                        view["hide"] = []
+                    elif isinstance(evv, list):
+                        hide = []
+                        for h in evv:
+                            if not isinstance(h, str) or len(h) == 0:
+                                raise FormatError(where + ": event.hud's list holds tags (non-empty strings)")
+                            hide.append(h)
+                        view["hud"] = True
+                        view["hide"] = hide
+                    else:
+                        raise FormatError(where + ": event.hud must be true, false or a list of tags to hide")
                     continue
                 settings[ek] = evv
             o["event"] = None
         elif k == "color_bar":
-            raise FormatError(where + ": \"color_bar\" isn't a scene field: a tour only shows or hides the bar, " +
-                              "with \"event\": {\"color_bar\": {\"show\": true}}")
+            raise FormatError(where + ": \"color_bar\" isn't read: the event's HUD shows in tours (\"event\": {\"hud\": false} hides it)")
         elif k == "file":
             raise FormatError(where + ": stops showing another include (\"file\") aren't read yet")
         elif k == "tags":
@@ -4022,37 +5127,36 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
             o["event"] = settings
         return o
     so = _as_dict(s.get("objects")) if "objects" in s else None
-    show_refs = outline_refs = tag_refs = None
-    for key in ("show", "outline", "name_tags"):
+    show_refs = outline_refs = None
+    ev_alias = event_alias if event_alias is not None else tour_alias
+    for key in ("show", "outline"):
         if so is not None and key in so:
             refs = so[key]
         elif def_objects is not None and key in def_objects:
             refs = def_objects[key]
         else:
             refs = None
-        r = _event_refs(refs, event_alias if event_alias is not None else tour_alias)
+        r = _expr_refs(refs, lambda x: _event_refs(x, ev_alias, where), where + ", objects." + key)
         if key == "show":
             show_refs = r
-        elif key == "outline":
-            outline_refs = r
         else:
-            tag_refs = r
+            outline_refs = r
     picked = []
     if event_labels is not None:
         for k in range(len(event_labels)):
-            if _selects(event_labels[k], show_refs) or _selects(event_labels[k], outline_refs) or _selects(event_labels[k], tag_refs):
+            if _selects(event_labels[k], show_refs) or _selects(event_labels[k], outline_refs):
                 picked.append(k)
         # ("*" shows every object, but never chooses among events: the other
         # references do, and with none it plays the only event)
-        if not picked and len(event_labels) == 1 and (_has_wildcard(show_refs) or _has_wildcard(outline_refs) or _has_wildcard(tag_refs)):
+        if not picked and len(event_labels) == 1 and (_has_wildcard(show_refs) or _has_wildcard(outline_refs)):
             picked.append(0)
     if len(picked) > 1:
         which = [("\"" + names[k] + "\"" if k < len(names) and names[k] is not None else "event " + str(k + 1)) for k in picked]
-        raise FormatError(where + ": objects.show / objects.outline / objects.name_tags select objects of " + str(len(picked)) + " events (" +
+        raise FormatError(where + ": objects.show / objects.outline select objects of " + str(len(picked)) + " events (" +
                           ", ".join(which) + "); a stop plays one")
     if len(picked) == 0:
         if settings is not None and len(settings) > 0:
-            raise FormatError(where + ": event settings, but objects.show / objects.outline / objects.name_tags select no event's objects")
+            raise FormatError(where + ": event settings, but objects.show / objects.outline select no event's objects")
         o.pop("event", None)
         return o
     oe = {}
@@ -4062,8 +5166,6 @@ def _old_scene(s, names, alias, tour_alias, where, def_objects, event_labels=Non
     oe["index"] = float(picked[0])
     oe[EVENT_SHOW] = show_refs
     oe[EVENT_OUTLINE] = outline_refs
-    if len(tag_refs) > 0:
-        oe[EVENT_NAME_TAGS] = tag_refs
     o["event"] = oe
     return o
 
@@ -4072,13 +5174,42 @@ def _selects(labels, refs):
     if len(labels) == 0 or refs is None:
         return False
     for x in refs:
-        if isinstance(x, str) and x != "*" and _selects_one(labels, x):
-            return True
+        if isinstance(x, str) and x != "*":
+            # (an expression: by the tags that pick, those not under "!")
+            if tag_expr_is_encoded(x):
+                for a in tag_expr_positive_atoms(tag_expr_decode(x)):
+                    if a != "*" and _selects_one(labels, a):
+                        return True
+            elif _selects_one(labels, x):
+                return True
     return False
 
 
 def _has_wildcard(refs):
-    return refs is not None and any(isinstance(x, str) and x == "*" for x in refs)
+    return refs is not None and any(isinstance(x, str) and
+                                    (x == "*" or tag_expr_is_encoded(x) and "*" in tag_expr_positive_atoms(tag_expr_decode(x)))
+                                    for x in refs)
+
+
+def _expr_refs(v, refs, where):
+    """A tag expression (objects.show / objects.outline) as the old reference
+    list: tags joined only by || as the list of them, else one encoded
+    expression, its tags each made a reference by refs (one that names
+    nothing here picks nothing)."""
+    if v is None:
+        return refs(None)
+    if isinstance(v, list):
+        raise FormatError(where + " is one tag expression now, a string: tags joined by || (or), && (and), ! (not) and parentheses")
+    if not isinstance(v, str):
+        raise FormatError(where + " must be a tag expression (a string)")
+    post = tag_expr_parse(v, where)
+    if tag_expr_is_plain_or(post):
+        return refs(tag_expr_atoms(post))
+
+    def one(a):
+        got = refs(a)
+        return got[0] if len(got) > 0 and isinstance(got[0], str) else None
+    return [tag_expr_encode(post, one)]
 
 
 def _selects_one(labels, r):
@@ -4106,9 +5237,7 @@ def _old_refs(v, alias, tour_alias, where, with_event, own_model=False):
     lst = v if isinstance(v, list) else [v]
     o = []
     for x in lst:
-        if isinstance(x, float):
-            o.append(x)
-            continue
+        _no_number_ref(x, where)
         if not isinstance(x, str) or len(x.strip()) == 0:
             continue
         r = x
@@ -4137,12 +5266,7 @@ def _old_refs(v, alias, tour_alias, where, with_event, own_model=False):
             continue
         if len(segs) == 1:
             g = segs[0]
-            if g == "*":
-                o.append("all")
-            elif 0 < len(g) < 9 and _is_digits(g):
-                o.append(float(g))
-            else:
-                o.append(g)
+            o.append("all" if g == "*" else g)
         else:
             parts = []
             for i in range(len(segs)):
@@ -4151,16 +5275,26 @@ def _old_refs(v, alias, tour_alias, where, with_event, own_model=False):
     return o
 
 
-def _event_refs(v, tour_alias):
+def _no_number_ref(x, where):
+    """Tours pick objects by tag: a number, bare ("12", 12) or after an
+    include's alias ("Beam/12"), is refused."""
+    r = fmt_r(x) if isinstance(x, float) else (x.strip() if isinstance(x, str) else None)
+    if r is None or len(r) == 0:
+        return
+    segs = split_ref(r)
+    last = segs[-1] if len(segs) > 0 else r
+    if isinstance(x, float) or (len(last) > 0 and _is_digits(last)):
+        raise FormatError(where + ": \"" + r + "\": objects are picked by their tags (a number no longer picks one by its place): " +
+                          "give the object a tag and use it")
+
+
+def _event_refs(v, tour_alias, where):
     o = []
     if v is None:
         return o
     lst = v if isinstance(v, list) else [v]
     for x in lst:
-        if isinstance(x, float):
-            if x >= 0 and x == math.floor(x) and x < 1e9:
-                o.append(str(int(x)))
-            continue
+        _no_number_ref(x, where)
         if not isinstance(x, str) or len(x.strip()) == 0:
             continue
         segs = split_ref(x.strip())
@@ -4206,6 +5340,21 @@ def scan_event_names(root):
     return names, alias, model_file
 
 
+def has_defaults_objects(root):
+    """HasDefaultsObjects (of the parsed file): whether library.defaults has
+    an events entry with objects (the file's own objects), so the file is
+    its own model."""
+    lib = root.get("library") if isinstance(root, dict) else None
+    defs = lib.get("defaults") if isinstance(lib, dict) else None
+    if not isinstance(defs, list):
+        return False
+    for e in defs:
+        if (isinstance(e, dict) and isinstance(e.get("type"), str) and e["type"] == "events" and "objects" in e and
+                (isinstance(e["objects"], dict) or (isinstance(e["objects"], list) and len(e["objects"]) > 0))):
+            return True
+    return False
+
+
 def _add_tags(v, into):
     if isinstance(v, str):
         if len(v.strip()) > 0:
@@ -4239,6 +5388,7 @@ def scan_event_labels(root, own=None):
         raise FormatError("not a world file (no JSON object)")
     library = _as_dict(root.get("library"))
     per_event = []
+    own_tags = []
     evs = root.get("events")
     if isinstance(evs, list):
         for e in evs:
@@ -4253,23 +5403,34 @@ def scan_event_labels(root, own=None):
                         anyo = len(v) > 0
                         _labels_of(v, labels, cols)
             per_event.append((labels, cols, anyo))
+            own_tags.append(own_set)
             if own is not None:
                 own.append(own_set)
+    # The library: collections' members, and the objects of events entries
+    # with tags (in each event with one of them). An untagged entry's objects
+    # are the file's own, not any event's, so they pick no event.
     collections = _as_dict(library.get("collections")) if library is not None else None
-    common, common_cols, common_any = _CiSet(), set(), False
+    tagged = []
     if library is not None and isinstance(library.get("defaults"), list):
         for d in library["defaults"]:
-            if (isinstance(d, dict) and _as_str(d.get("type")) == "events" and isinstance(d.get("objects"), list)
-                    and len(d["objects"]) > 0):
-                common_any = True
-                _labels_of(d["objects"], common, common_cols)
+            if (isinstance(d, dict) and _as_str(d.get("type")) == "events" and d.get("tags") is not None
+                    and isinstance(d.get("objects"), list) and len(d["objects"]) > 0):
+                entry_tags = _CiSet()
+                _add_tags(d["tags"], entry_tags)
+                l, c = _CiSet(), set()
+                _labels_of(d["objects"], l, c)
+                tagged.append((list(entry_tags), l, c))
     result = []
-    for labels, cols, anyo in per_event:
-        if not anyo and not common_any:
+    for k in range(len(per_event)):
+        labels, cols, anyo = per_event[k]
+        for tags, l, c in tagged:
+            if any(g in own_tags[k] for g in tags):
+                anyo = True
+                labels.update(l)
+                cols |= c
+        if not anyo:
             result.append(_CiSet())
             continue
-        labels.update(common)
-        cols |= common_cols
         done = set()
         todo = list(cols)
         while todo:
@@ -4402,7 +5563,7 @@ def to_old_tour(root, path, read_include_fn=read_include):
         # includes inside it.
         hdr = _as_dict(inc_root.get("header"))
         incs = hdr.get("include") if hdr is not None else None
-        own_model = "objects" in keys or (isinstance(incs, list) and len(incs) > 1)
+        own_model = "objects" in keys or (isinstance(incs, list) and len(incs) > 1) or has_defaults_objects(inc_root)
         if model_file is not None and not own_model:
             files["model_file"] = resolve_include(included, model_file) if read_include_fn is read_include else \
                 os.path.abspath(os.path.join(os.path.dirname(included), model_file.lstrip("/")))
@@ -4652,6 +5813,7 @@ def _model_leaf(leaf, cx, where):
     if isinstance(c.get("glow"), str):
         c["glow"] = _max(0.0, _min(1.0, _point([c["glow"]], cx, leaf.parameters, where)[0]))
     t = leaf.type.strip().lower()
+    _label_fields(c, cx, leaf.parameters, where)
     if "name_position" in c:
         np_ = cx.array(c["name_position"], 3, "name_position", where)
         if not isinstance(np_, list) or len(np_) != 3:
@@ -5012,6 +6174,11 @@ def to_old_events(root, path=None, read_include_fn=None):
     old = _to_old_events(root, path, read_include_fn, [], 0.0)
     old.pop(EVENT_NAMES_KEY, None)
     old.pop(EVENT_TAGS_KEY, None)
+    evs = old.get("events")
+    if isinstance(evs, list):
+        for x in evs:
+            if isinstance(x, dict):
+                x.pop(OWN_HUD, None)
     return old
 
 
@@ -5040,7 +6207,7 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
     ev = lib.eventsEntry
     event_units = None
     event_scale = None
-    events_objects = None
+    events_hud = None   # (every event's HUD items, before its own: _hud_items)
     events_playback = None
     if ev is not None:
         playback = {}
@@ -5055,33 +6222,22 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
                 event_scale = v
             elif k == "loop":
                 raise FormatError("library.defaults (events): \"loop\" isn't a file setting: the event menu's Loop button sets looping")
-            elif k in ("time_before", "time_after", "speed", "show_time"):
+            elif k in ("time_before", "time_after", "speed"):
                 playback[k] = v
-            elif k == "color_bar":
-                if isinstance(v, dict) and v.get("show") is True:
-                    sc = v.get("scale")
-                    old_header["color_bar"] = sc if isinstance(sc, str) else "lin"
-            elif k == "objects":
-                if isinstance(v, list):
-                    events_objects = v
+            elif k == "show_time":
+                raise FormatError("library.defaults (events): " + _CLOCK_MESSAGE)
+            elif k == "hud":
+                events_hud = _hud_items(v, cx, lib.parameters, "library.defaults (events), hud")
             else:
                 raise FormatError("library.defaults (events): unknown setting \"" + k + "\"")
         events_playback = playback
-    per_event_objects = False
-    evl = root.get("events")
-    if events_objects is not None and isinstance(evl, list):
-        for i in range(len(evl)):
-            if per_event_objects:
-                break
-            e = evl[i]
-            if isinstance(e, dict) and ("event" in e or
-                                        _event_units_header(header, event_units, event_scale, e, "event " + str(i)) is not None or
-                                        "tags" in e):
-                per_event_objects = True
-    if events_objects is not None and not per_event_objects:
-        _kinds(events_objects, resolver, cx, "header", old_header)
-    if events_playback is not None and len(events_playback) > 0:
-        old_header["playback"] = events_playback
+    # (the events' defaults objects: the file's own objects, or a tagged
+    # entry's in its events, _move_events_defaults; the reader's own clock
+    # off: a HUD text is the clock)
+    if events_playback is None:
+        events_playback = {}
+    events_playback["show_time"] = False
+    old_header["playback"] = events_playback
     any_events = isinstance(root.get("events"), list) and len(root["events"]) > 0
     tops = root.get("objects")
     if isinstance(tops, list):
@@ -5103,9 +6259,10 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
             if not isinstance(e, dict):
                 continue
             if "event" in e:
-                _referenced(e, e["event"], "event " + str(i), header, refs, events, names, own_tags)
+                _referenced(e, e["event"], _event_place(e, i), refs, events, names, own_tags, events_hud,
+                            lambda v, w: _hud_items(v, cx, lib.parameters, w))
                 continue
-            names.append(_as_str(e.get("name")))
+            names.append(None)   # (events have no names: places and tags name them)
             own_tags.append(_tag_list(e["tags"], "event " + str(i)) if "tags" in e else [])
             before = cx.fn
             efd = e.get("functions")
@@ -5133,28 +6290,48 @@ def _to_old_events(root, path, read, chain_of_files, top_scale):
             event_tags = _tag_list(e["tags"], "event " + str(i)) if "tags" in e else None
             if event_params is not None or event_tags is not None:
                 eres = _Resolver(ecx, event_params, event_tags)
+            # Its HUD: the events' defaults' (untagged, then tagged entries'),
+            # unless "hud_defaults": false, then its own.
+            hud_params = lib.parameters
+            if event_params is not None:
+                hud_params = dict(lib.parameters) if lib.parameters is not None else {}
+                for pk, pv in event_params.items():
+                    hud_params[pk] = pv
+            place = _event_place(e, i)
+            own_hud = _hud_items(e["hud"], cx, hud_params, place + ", hud") if "hud" in e else None
+            tagged_hud = (_hud_items(e[EVENT_HUD_DEFAULTS_KEY], cx, lib.parameters, place + ", hud (events' defaults)")
+                          if EVENT_HUD_DEFAULTS_KEY in e else None)
+            _set_hud(oe, _hud_kept(events_hud, e, place), _hud_kept(tagged_hud, e, place), own_hud)
+            oe[OWN_HUD] = own_hud if own_hud is not None else []
             for k, v in e.items():
-                if k == "text":
-                    if isinstance(v, dict) and "body" in v:
-                        oe["info_text"] = v["body"]
-                elif k == "color_bar":
-                    if isinstance(v, dict) and "range" in v:
-                        oe["energy_scale"] = v["range"]
-                elif k in ("time_before", "time_after", "speed", "show_time"):
+                if k in ("time_before", "time_after", "speed"):
                     playback[k] = v
+                elif k == "show_time":
+                    raise FormatError(place + ": " + _CLOCK_MESSAGE)
                 elif k == "objects":
                     if isinstance(v, list):
                         _kinds(v, eres, ecx, "event " + str(i), oe)
-            if per_event_objects:
-                _kinds([dict(x) if isinstance(x, dict) else x for x in events_objects],
-                       eres, ecx, "event " + str(i) + " (events' defaults)", oe)
+            # A tagged events entry's objects (_move_events_defaults): with
+            # their own tags and params only, in the events' units and scale.
+            dov = e.get(EVENT_DEFAULTS_KEY)
+            if isinstance(dov, list):
+                if "units" in e or "scale" in e:
+                    raise FormatError(place + ": an events entry's objects in an event of its own \"units\" or \"scale\" aren't read yet")
+                _kinds(dov, _Resolver(ecx), ecx, place + " (events' defaults)", oe)
             if ecx is not cx:
                 _S.paths = _S.changing = _S.timedText = None
             if len(playback) > 0:
                 oe["playback"] = playback
             events.append(oe)
+    # A scene without events: one event without objects of its own, to play
+    # its moving defaults objects (its HUD the events').
     if not any_events and len(events) == 0 and _has_event_kinds(old_header):
-        events.append({})
+        only = {}
+        _set_hud(only, events_hud, None, None)
+        events.append(only)   # (not in names: no event to reference)
+    # (and the scene's, shown when it has no event)
+    if events_hud is not None and len(events_hud) > 0:
+        old_header["hud_json"] = mini_json(events_hud)
     _S.paths = _S.changing = _S.timedText = None
     return {"header": old_header, "events": events, TRANSLATED: True, EVENT_NAMES_KEY: names, EVENT_TAGS_KEY: own_tags}
 
@@ -5179,39 +6356,45 @@ def _has_tag(tags, tag):
     return False
 
 
-def _referenced(e, target, where, header, refs, events, names, own_tags):
+def _referenced(e, target, where, refs, events, names, own_tags, events_hud, hud_of):
     if not isinstance(target, str) or len(target.strip()) == 0:
         raise FormatError(where + ": \"event\" must pick an included file's events by tag, e.g. \"ALIAS/tag\" or \"ALIAS/*\"")
     for k in e:
-        if k in ("event", "tags", "text", "speed", "time_before", "time_after", "show_time", "color_bar", "info"):
+        if k in ("event", "tags", "hud", "hud_defaults", "speed", "time_before", "time_after", "info"):
             continue
-        if k == "loop":
-            raise FormatError(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping")
         if k in ("units", "scale"):
             raise FormatError(where + ": a referenced event is in its own file's units and scale (\"" + k + "\" can't be given on a reference)")
-        if k == "name":
-            raise FormatError(where + ": a referenced event keeps the name it has in its file (\"name\" can't be given on a reference)")
         if k == "objects":
-            raise FormatError(where + ": a referenced event has no objects of its own (add them in its file, or to the scene's \"objects\")")
-        raise FormatError(where + ": \"" + k + "\" can't be given on a reference (only text, speed, time_before, " +
-                          "time_after, loop, show_time, color_bar, tags and info)")
+            raise FormatError(where + ": a referenced event has no objects of its own (add them in its file, or to this file's events' defaults)")
+        if k == "loop":
+            raise FormatError(where + ": \"loop\" isn't a file setting: the event menu's Loop button sets looping")
+        raise FormatError(where + ": \"" + k + "\" can't be given on a reference (only hud, hud_defaults, speed, " +
+                          "time_before, time_after, tags and info)")
     t = target
-    segs = split_ref(t.strip())
-    if len(segs) != 2 or len(segs[0]) == 0 or len(segs[1]) == 0:
-        raise FormatError(where + ": \"" + t + "\": a reference is \"ALIAS/tag\" or \"ALIAS/*\" (an include's include's events " +
-                          "are referenced through its own events list)")
+    # (a tag expression: each tag "ALIAS/tag" or "ALIAS/*", all of one include)
+    post = tag_expr_parse(t, where + ", event")
+    segs = None
+    for atom in tag_expr_atoms(post):
+        sg = split_ref(atom)
+        if len(sg) != 2 or len(sg[0]) == 0 or len(sg[1]) == 0:
+            raise FormatError(where + ": \"" + atom + "\": a reference's tags are \"ALIAS/tag\" or \"ALIAS/*\" (an include's include's events " +
+                              "are referenced through its own events list)")
+        if segs is not None and sg[0] != segs[0]:
+            raise FormatError(where + ": \"" + t + "\": a reference picks events of one include (\"" + segs[0] + "\" and \"" + sg[0] + "\")")
+        segs = sg
     inc = refs.get(segs[0])
     if inc is None:
         raise FormatError(where + ": no include is named \"" + segs[0] + "\"")
-    if inc.energy != _energy_unit(header):
-        raise FormatError(where + ": \"" + segs[0] + "\" is in another energy unit (" + (inc.energy if len(inc.energy) > 0 else "none given") +
-                          "); references to its events aren't read yet")
+    ref_hud = hud_of(e["hud"], where + ", hud") if "hud" in e else None
+    kept_hud = _hud_kept(events_hud, e, where)
     picked = []
     for k in range(len(inc.events)):
-        if segs[1] == "*" or _has_tag(inc.tags[k] if k < len(inc.tags) and isinstance(inc.tags[k], list) else None, segs[1]):
+        ev_tags = inc.tags[k] if k < len(inc.tags) and isinstance(inc.tags[k], list) else None
+        if tag_expr_eval(post, lambda a: (lambda tg: tg == "*" or _has_tag(ev_tags, tg))(split_ref(a)[1]),
+                         lambda x, y: x and y, lambda x, y: x or y, lambda x: not x, False):
             picked.append(k)
     if not picked:
-        raise FormatError(where + ": \"" + segs[0] + "\" has " + ("no events" if segs[1] == "*" else "no event tagged \"" + segs[1] + "\""))
+        raise FormatError(where + ": \"" + t + "\" picks no event of \"" + segs[0] + "\"")
     tags =_tag_list(e["tags"], where) if "tags" in e else None
     ref_tags = list(tags) if tags is not None else []
     for k in picked:
@@ -5268,14 +6451,19 @@ def _referenced(e, target, where, header, refs, events, names, own_tags):
             for pk in ("time_before", "time_after", "speed"):
                 if isinstance(playback.get(pk), float):
                     playback[pk] = playback[pk] * inc.per
+        # Its HUD: this file's events' defaults' (unless the reference's
+        # "hud_defaults": false; never its own file's), then its own in its
+        # file, then the reference's.
+        sov = src.get(OWN_HUD)
+        src_own = sov if isinstance(sov, list) else None
+        _set_hud(oe, kept_hud, None, src_own, ref_hud)
+        mine = []
+        if src_own is not None:
+            mine.extend(src_own)
+        _hud_over(mine, ref_hud)
+        oe[OWN_HUD] = mine
         for key, v in e.items():
-            if key == "text":
-                if isinstance(v, dict) and "body" in v:
-                    oe["info_text"] = v["body"]
-            elif key == "color_bar":
-                if isinstance(v, dict) and "range" in v:
-                    oe["energy_scale"] = v["range"]
-            elif key in ("time_before", "time_after", "speed", "show_time"):
+            if key in ("time_before", "time_after", "speed"):
                 playback[key] = v
         if len(playback) > 0:
             oe["playback"] = playback
@@ -5399,6 +6587,10 @@ def _event_units_header(header, default_units, default_scale, e, where):
     scale_value = e["scale"] if "scale" in e else default_scale
     if own is None and default_units is None and scale_value is None:
         return None
+    if own is not None:
+        _no_energy_unit(own, where)
+    if default_units is not None:
+        _no_energy_unit(default_units, "library.defaults (events)")
     file_units = _as_dict(header.get("units"))
     units = {}
     if file_units is not None:
@@ -5677,6 +6869,7 @@ def _event_leaf(leaf, cx, where):
             o["color"] = _inline(col, cx, ut)
     if isinstance(o.get("glow"), str):
         o["glow"] = _inline(o["glow"], cx, ut)
+    _label_fields(o, cx, leaf.parameters, where)
     if "name_position" in o:
         np_ = cx.array(o["name_position"], 3, "name_position", where)
         if not (isinstance(np_, list) and len(np_) == 3) and not (isinstance(np_, dict) and "keys" in np_):
@@ -5721,6 +6914,76 @@ def _has_keys(v):
             if _has_keys(x):
                 return True
     return False
+
+
+def _hex_color(text):
+    """"#rrggbb" / "#rrggbbaa" as [r, g, b, a] (C#'s uint.TryParse of the hex
+    digits, each channel / 255.0); None when it isn't one."""
+    hx = text.strip()[1:]
+    if len(hx) not in (6, 8) or not all(c in "0123456789abcdefABCDEF" for c in hx):
+        return None
+    hv = int(hx, 16)
+    if len(hx) == 6:
+        hv = (hv << 8) | 0xFF
+    return [((hv >> 24) & 0xFF) / 255.0, ((hv >> 16) & 0xFF) / 255.0, ((hv >> 8) & 0xFF) / 255.0, (hv & 0xFF) / 255.0]
+
+
+# (a key function's body that can't be written as a formula: a camera's key
+# forms, or keys of formulas; used by name in a field only)
+_NOT_FORMULA = "\u0001keys"
+
+
+def _key_function_text(d, arg, where):
+    for k in d:
+        if k != "keys" and k != "interp":
+            raise FormatError(where + ": keyframes have \"keys\" and \"interp\" (not \"" + k + "\")")
+    if "interp" in d and not (isinstance(d["interp"], str) and d["interp"] in ("spline", "linear")):
+        raise FormatError(where + ": \"interp\" is \"spline\" or \"linear\"")
+    rows = d.get("keys")
+    if not isinstance(rows, list) or len(rows) == 0:
+        raise FormatError(where + ": \"keys\" must be a list of [" + (arg or "t") + ", values...]")
+    last = float("-inf")
+    width = -1
+    numbers = True
+    for i, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) == 0 or not isinstance(row[0], float):
+            raise FormatError(where + ": key " + str(i) + " must be [" + (arg or "t") + ", values...], its " + (arg or "time") + " a number")
+        t0 = row[0]
+        if not (t0 > last):
+            raise FormatError(where + ": key " + ("arguments" if arg is not None else "times") + " must increase (key " + str(i) + ")")
+        last = t0
+        # (a camera's last key may be a time alone: TransitionPath)
+        if len(row) == 1 and arg is None and i == len(rows) - 1 and i > 0:
+            numbers = False
+            continue
+        if width < 0:
+            width = len(row)
+        elif len(row) != width:
+            raise FormatError(where + ": every key needs the same number of values (key " + str(i) + ")")
+        if len(row) < 2:
+            raise FormatError(where + ": key " + str(i) + " has no value")
+        for c in range(1, len(row)):
+            if not isinstance(row[c], float):
+                if arg is not None:
+                    raise FormatError(where + ": a table's values must be numbers")
+                numbers = False
+    if not numbers:
+        return _NOT_FORMULA
+    text = _keys_as_text(d)
+
+    def Arg(s):
+        return s if arg is None else s.replace("(t-", "(" + arg + "-")
+    if isinstance(text, str):
+        return Arg(text)
+    if isinstance(text, list):
+        return "[" + ", ".join(Arg(x) for x in text) + "]"
+    return _NOT_FORMULA
+
+
+def _keys_in_field(field):
+    """Keyframes written in a field: refused (Sean 2026-12-31)."""
+    return ("\"" + field + "\" can't hold keyframes: they go in a function, e.g. \"functions\": {\"" + field + "_keys\": {\"keys\": [...]}} " +
+            "and \"" + field + "\": \"" + field + "_keys\" (per axis, a list formula such as \"[px, 0, 0]\")")
 
 
 def _keys_as_text(v):

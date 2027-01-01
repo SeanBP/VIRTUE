@@ -525,10 +525,16 @@ namespace VirtueCore.SceneLoading
                 PartLookup.ResolveInto(partLookup, modelSettings.components, modelSettings.component_groups,
                                        modelSettings.legacyNumbering, selected, unknownGroups);
             }
-            // (objects.name_tags: labels nothing static has may be the event's)
+            // (the labels objects.show picks by their own tags, of objects shown)
             HashSet<int> tagSet = new HashSet<int>();
-            PartLookup.ResolveInto(partLookup, modelSettings.tags_active, modelSettings.tag_groups,
-                                   modelSettings.legacyNumbering, tagSet);
+            PartLookup.ResolveLabels(partLookup, modelSettings.component_groups, tagSet);
+            // (a world's scene: labels forced on, and lines forced off, by its overrides)
+            HashSet<int> forcedSet = new HashSet<int>();
+            if (modelSettings.label_groups.Count > 0) PartLookup.ResolveLabels(partLookup, modelSettings.label_groups, forcedSet);
+            HashSet<int> lineOffSet = new HashSet<int>();
+            if (modelSettings.line_off_groups.Count > 0)
+                PartLookup.ResolveInto(partLookup, null, modelSettings.line_off_groups, false, lineOffSet, unknownGroups);
+            bool linesByButton = modelSettings.linesFollowButton && wireOn;
             if (unknownGroups.Count > 0)
                 UnityEngine.Debug.LogWarning("Tour scene names groups the model doesn't have: " + string.Join(", ", unknownGroups));
 
@@ -540,6 +546,7 @@ namespace VirtueCore.SceneLoading
             var partLines = new bool[count];
             Dictionary<int, float[]> pieceTargets = null;
             var tagged = new HashSet<Components>();   // (the objects whose tags show: listed and shown)
+            var forcedTags = new HashSet<Components>();
             if (partLookup != null)
             {
                 var slots = new Dictionary<int, int>();   // field part: how many pieces its mesh holds
@@ -552,8 +559,9 @@ namespace VirtueCore.SceneLoading
                     if (part < 0 || part >= count) continue;
                     bool on = activateAll || (selected != null && selected.Contains(p));
                     if (on) partSelected[part] = true;
-                    if (on && lineActiveSet.Contains(p)) partLines[part] = true;
+                    if (on && (lineActiveSet.Contains(p) || linesByButton && !lineOffSet.Contains(p))) partLines[part] = true;
                     if (on && tagSet.Contains(p) && partLookup.PieceSources[p] != null) tagged.Add(partLookup.PieceSources[p]);
+                    if (on && forcedSet.Contains(p) && partLookup.PieceSources[p] != null) forcedTags.Add(partLookup.PieceSources[p]);
                     if (slot < 0) continue;
                     pieceTargets ??= new Dictionary<int, float[]>();
                     if (!pieceTargets.TryGetValue(part, out float[] targets))
@@ -565,7 +573,7 @@ namespace VirtueCore.SceneLoading
                 for (int i = 0; i < count; i++)
                 {
                     partSelected[i] = activateAll || (selected != null && selected.Contains(i));
-                    partLines[i] = partSelected[i] && lineActiveSet.Contains(i);
+                    partLines[i] = partSelected[i] && (lineActiveSet.Contains(i) || linesByButton && !lineOffSet.Contains(i));
                 }
 
             // Where each part (and its lines) should end up.
@@ -587,7 +595,10 @@ namespace VirtueCore.SceneLoading
             VirtueCore.Events.ModelNameTag.TourFadeSeconds = seconds;
             for (int i = 0; i < nameTagObjects.Count; i++)
                 if (nameTagObjects[i] != null && nameTagObjects[i].TryGetComponent(out VirtueCore.Events.ModelNameTag tag))
+                {
                     tag.TourOn = tag.Source != null && tagged.Contains(tag.Source);
+                    tag.TourForced = tag.Source != null && forcedTags.Contains(tag.Source);
+                }
 
             // (3D model objects have no renderer of their own to fade: shown
             // or hidden whole)
@@ -914,7 +925,7 @@ namespace VirtueCore.SceneLoading
             {
                 nameTagObjects[i].SetActive(false);
             }
-            nameText.text = "Show Names";
+            nameText.text = "Show Text";
             tagsActive = false;
             collidersOn = false;
             modelText.text = "Hide Model";
@@ -1377,7 +1388,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(false);
                 }
-                nameText.text = "Show Names";
+                nameText.text = "Show Text";
             }
             else
             {
@@ -1385,7 +1396,7 @@ namespace VirtueCore.SceneLoading
                 {
                     nameTagObjects[i].SetActive(true);
                 }
-                nameText.text = "Hide Names";
+                nameText.text = "Hide Text";
             }
             tagsActive = !tagsActive;
         }

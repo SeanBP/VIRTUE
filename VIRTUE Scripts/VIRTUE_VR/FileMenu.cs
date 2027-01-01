@@ -9,11 +9,11 @@ using VirtueCore.Shared;
 // rows 3 apart):
 //
 //              Settings Menu
-//   [   Reset    ][   Select Tour   ]
-//   [  Credits   ][  Select World   ]
+//   [          Select File           ]
+//   [   Reset    ][     Credits     ]
 //   [  Controls  ] Volume ----o----
 //
-// Select Tour and Select World (new) in the right column; the rows start
+// Select File (new) across both columns; the rows start
 // in the version line's row (the version line moved into the credits' top
 // bar), and the panel is a row shorter. Laid out a frame after the scene's
 // Start. Added in code, so the scene isn't edited. (The name tags' switch
@@ -102,25 +102,29 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
         // right column is the volume slider's cell in the scene (its x and
         // width, in menu units).
         float row1 = reset.anchoredPosition.y + Row, row2 = row1 - Row, row3 = row2 - Row;
-        float rightX = volume.anchoredPosition.x, rightWidth = volume.sizeDelta.x * volume.localScale.x;
-        reset.anchoredPosition = new Vector2(reset.anchoredPosition.x, row1);
-        credits.anchoredPosition = new Vector2(reset.anchoredPosition.x, row2);
-        controls.anchoredPosition = new Vector2(reset.anchoredPosition.x, row3);
-        PauseMenu.PlaceSliderInCell(volume, row3, 55f);
+        float rightWidth = volume.sizeDelta.x * volume.localScale.x;
+        float rightLeft = volume.anchoredPosition.x - volume.pivot.x * rightWidth;   // (the right cell's left edge)
+        float leftWidth = reset.sizeDelta.x * reset.localScale.x;
+        float leftLeft = reset.anchoredPosition.x - reset.pivot.x * leftWidth;      // (the left cell's left edge)
+        float leftX = reset.anchoredPosition.x;
 
-        // Select Tour and Select World (copies of Reset without its call) in
-        // the right column, as Reset's buttons. The tour menu's Start Tour
-        // stays there, hidden, and starts a picked tour.
-        Button[] select = SelectButtons(reset.gameObject);
-        float[] rows = { row2, row1 };   // (select[0] is Select World)
-        for (int k = 0; k < 2; k++)
-        {
-            var rt = (RectTransform)select[k].transform;
-            rt.sizeDelta = new Vector2(rightWidth / rt.localScale.x, rt.sizeDelta.y);
-            rt.anchoredPosition = new Vector2(rightX, rows[k]);
-            Text t = select[k].GetComponentInChildren<Text>(true);
-            if (t != null) t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        }
+        // Select File (a copy of Reset without its call) across both columns,
+        // as the other editions have it at the top. The tour menu's Start
+        // Tour stays there, hidden, and starts a picked older tour.
+        Button select = SelectButton(reset.gameObject);
+        var rt = (RectTransform)select.transform;
+        float both = rightLeft + rightWidth - leftLeft;
+        rt.sizeDelta = new Vector2(both / rt.localScale.x, rt.sizeDelta.y);
+        rt.anchoredPosition = new Vector2(leftLeft + rt.pivot.x * both, row1);
+        Text t = select.GetComponentInChildren<Text>(true);
+        if (t != null) t.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+        // Reset and Credits under it, Controls and the volume slider below.
+        reset.anchoredPosition = new Vector2(leftX, row2);
+        credits.sizeDelta = new Vector2(rightWidth / credits.localScale.x, credits.sizeDelta.y);
+        credits.anchoredPosition = new Vector2(rightLeft + credits.pivot.x * rightWidth, row2);
+        controls.anchoredPosition = new Vector2(leftX, row3);
+        PauseMenu.PlaceSliderInCell(volume, row3, 55f);
         // The row left empty at the bottom goes.
         Grow(panel, -Row);
 
@@ -176,7 +180,7 @@ public class FileMenu : VirtueCore.SceneLoading.FileMenuBase
     }
 
 #if VIRTUE_DEV
-    // For checks: the Select World button pressed (DevMenuShots).
-    public void DevOpenBrowser() => OpenWorlds();
+    // For checks: the Select File button pressed (DevMenuShots).
+    public void DevOpenBrowser() => OpenFiles();
 #endif
 }

@@ -32,6 +32,7 @@ namespace VirtueCore.Events
             public int number;       // a top-level object's place in its file (-1: none)
             public bool referenced;  // an event's the file references from an include
             public string[] refTags; // (its reference's tags)
+            public string[] labelTags; // (its label's own: EventObject.label_tags)
         }
 
         private static readonly List<Entry> entries = new List<Entry> { new Entry { include = "", name = "" } };
@@ -54,8 +55,8 @@ namespace VirtueCore.Events
             index.Clear();
             objects.Clear();
             filtering = false;
-            show = outline = named = null;
-            shown = outlined = tagged = null;
+            show = outline = named = labelShow = null;
+            shown = outlined = tagged = forced = null;
             anyOutline = anyTags = false;
         }
 
@@ -69,17 +70,19 @@ namespace VirtueCore.Events
             string inc = o.include ?? "", name = "";
             bool noTags = o.tags == null || o.tags.Length == 0;
             int number = o.top ? o.list_position : -1;
-            if (!o.top && inc.Length == 0 && noTags) return 0;
             bool noRefTags = o.ref_tags == null || o.ref_tags.Length == 0;
+            bool noLabelTags = o.label_tags == null || o.label_tags.Length == 0;
+            if (!o.top && inc.Length == 0 && noTags && noLabelTags) return 0;
             string key = (o.top ? "1" : "0") + number + "\u0001" + inc + "\u0001" + (noTags ? "" : string.Join("\u0002", o.tags)) +
-                         (o.referenced ? "\u0001r" + (noRefTags ? "" : string.Join("\u0002", o.ref_tags)) : "");
+                         (o.referenced ? "\u0001r" + (noRefTags ? "" : string.Join("\u0002", o.ref_tags)) : "") +
+                         (noLabelTags ? "" : "\u0001l" + string.Join("\u0002", o.label_tags));
             // (files may be read off the main thread)
             lock (entries)
             {
                 if (index.TryGetValue(key, out int id)) return id;
                 id = entries.Count;
                 entries.Add(new Entry { top = o.top, include = inc, name = name, tags = noTags ? null : o.tags, number = number,
-                                        referenced = o.referenced, refTags = noRefTags ? null : o.ref_tags });
+                                        referenced = o.referenced, refTags = noRefTags ? null : o.ref_tags, labelTags = noLabelTags ? null : o.label_tags });
                 index[key] = id;
                 return id;
             }
@@ -110,17 +113,28 @@ namespace VirtueCore.Events
         // A tour stop's lists (from its objects.show / objects.outline /
         // objects.name_tags, the tour's own name for its file taken off), or
         // null outside a stop.
-        public static void SetStop(List<string> showRefs, List<string> outlineRefs, bool filter, List<string> tagRefs = null)
+        public static void SetStop(List<string> showRefs, List<string> outlineRefs, bool filter, List<string> tagRefs = null,
+                                   List<string> labelShowRefs = null)
         {
             filtering = filter;
             show = Split(showRefs);
             outline = Split(outlineRefs);
-            named = Split(tagRefs);
+            labelShow = labelShowRefs != null && labelShowRefs.Count > 0 ? Split(labelShowRefs) : null;
             anyOutline = outline != null && outline.Count > 0;
-            anyTags = named != null && named.Count > 0;
-            shown = outlined = tagged = null;
+            NameTagLabel.ForcedAny = labelShow != null;
+            shown = outlined = tagged = forced = null;
             Work();
         }
+
+        // A world's scene (VirtueCore.Tours.WorldTour): the labels its
+        // overrides show whatever the Show Text button says ("show": true),
+        // of objects it shows.
+        private static List<string[]> labelShow;
+        private static bool[] forced;
+
+        // (an expression, TagExpression.Encode: its postfix after a marker
+        // element; its tags split when worked out)
+        private static readonly string ExprMark = VirtueCore.Shared.TagExpression.Marker.ToString();
 
         private static List<string[]> Split(List<string> refs)
         {
@@ -129,9 +143,64 @@ namespace VirtueCore.Events
             foreach (string r in refs)
             {
                 if (string.IsNullOrWhiteSpace(r)) continue;
+                if (VirtueCore.Shared.TagExpression.IsEncoded(r))
+                {
+                    var parts = new List<string> { ExprMark };
+                    parts.AddRange(VirtueCore.Shared.TagExpression.Decode(r));
+                    o.Add(parts.ToArray());
+                    continue;
+                }
                 o.Add(VirtueCore.Shared.SceneFormat.SplitRef(r.Trim()).ToArray());
             }
             return o;
+        }
+
+        private static bool Expr(string[] r, System.Func<string[], bool> atom)
+        {
+            var post = new string[r.Length - 1];
+            System.Array.Copy(r, 1, post, 0, post.Length);
+            return VirtueCore.Shared.TagExpression.Eval(post, a => atom(VirtueCore.Shared.SceneFormat.SplitRef(a).ToArray()),
+                                                        (x, y) => x && y, (x, y) => x || y, x => !x, false);
+        }
+
+        // Whether the stop's objects.show picks an object's label (by the
+        // label's own tags; a text object's by the object's). "*" picks
+        // labels too, as it picks their objects (Sean 2026-12-31).
+        private static bool LabelPicked(Entry e, List<string[]> refs)
+        {
+            if (refs == null) return false;
+            foreach (string[] r in refs)
+                if (r.Length > 0 && (r[0] == ExprMark ? Expr(r, a => LabelAtom(e, a)) : LabelAtom(e, r))) return true;
+            return false;
+        }
+
+        private static bool LabelAtom(Entry e, string[] r)
+        {
+            if (r.Length == 0) return false;
+            if (e.labelTags != null && System.Array.IndexOf(e.labelTags, VirtueCore.Shared.SceneFormat.LabelOfObject) >= 0) return Matches(e, r);
+            string last = r[r.Length - 1];
+            // ("*" and "ALIAS/*" pick labels too, as they pick their objects)
+            if (last == "*") return Matches(e, r);
+            if (r[0] == "**" && r.Length > 1)
+            {
+                if (!AnyDepth(e, r) || e.labelTags == null) return false;
+                foreach (string t in e.labelTags) if (Same(t, last)) return true;
+                return false;
+            }
+            string path = "";
+            if (r.Length > 1)
+            {
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < r.Length - 1; i++)
+                {
+                    if (i > 0) sb.Append('/');
+                    sb.Append(VirtueCore.Shared.SceneFormat.EscapeRef(r[i]));
+                }
+                path = sb.ToString();
+            }
+            if (e.include != path || e.labelTags == null) return false;
+            foreach (string t in e.labelTags) if (Same(t, last)) return true;
+            return false;
         }
 
         private static void Work()
@@ -142,36 +211,46 @@ namespace VirtueCore.Events
                 var s = new bool[n];
                 var o = new bool[n];
                 var g = new bool[n];
+                var fo = new bool[n];
                 for (int i = 0; i < n; i++)
                 {
                     s[i] = Matches(entries[i], show);
                     o[i] = s[i] && Matches(entries[i], outline);
-                    g[i] = s[i] && Matches(entries[i], named);
+                    g[i] = s[i] && LabelPicked(entries[i], show);
+                    fo[i] = s[i] && labelShow != null && LabelPicked(entries[i], labelShow);
                 }
                 shown = s;
                 outlined = o;
                 tagged = g;
+                forced = fo;
             }
         }
 
-        // Whether an object's name tag may show (with the tag switch,
-        // NameTagLabel.Visible): outside tours, any; in a tour, only those of
-        // the objects the stop shows and lists in its objects.name_tags.
+        // Whether an object's label may show (with the Show Text switch,
+        // NameTagLabel.Visible): outside tours, any; in a tour, only those
+        // the stop's objects.show picks by their own tags, of objects it shows.
         public static bool TagsShown(int label)
         {
             if (!NameTagLabel.InTour) return true;
-            if (!filtering || !anyTags) return false;
+            if (!filtering) return false;
             if (tagged == null || label >= tagged.Length) Work();
-            return label >= 0 && label < tagged.Length && tagged[label];
+            if (label < 0 || label >= tagged.Length) return false;
+            // (a world's scene: the button's labels, less those hidden, and
+            // those forced on)
+            if (NameTagLabel.WorldTour) return NameTagLabel.Shown && tagged[label] || forced[label];
+            return tagged[label];
         }
 
         // The same for an event's still part (EventModel).
-        public static bool TagsPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null)
+        public static bool TagsPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null, string[] labelTags = null)
         {
             if (!NameTagLabel.InTour) return true;
-            if (!filtering || !anyTags) return false;
+            if (!filtering) return false;
             Entry e = Part(name, tags, include, referenced, refTags);
-            return Matches(e, show) && Matches(e, named);
+            e.labelTags = labelTags != null && labelTags.Length > 0 ? labelTags : null;
+            if (NameTagLabel.WorldTour)
+                return Matches(e, show) && (NameTagLabel.Shown && LabelPicked(e, show) || labelShow != null && LabelPicked(e, labelShow));
+            return Matches(e, show) && LabelPicked(e, show);
         }
 
         public static bool Shows(int label)
@@ -214,7 +293,15 @@ namespace VirtueCore.Events
         private static bool Matches(Entry e, string[] r)
         {
             if (r.Length == 0) return false;
+            if (r[0] == ExprMark) return Expr(r, a => Matches(e, a));
             string last = r[r.Length - 1];
+            if (AnyDepth(e, r))
+            {
+                if (last == "*" || Named(e, last)) return true;
+                if (e.refTags != null) foreach (string t in e.refTags) if (Same(t, last)) return true;
+                return false;
+            }
+            if (r.Length > 1 && r[0] == "**") return false;
             if (r.Length == 1)
             {
                 // ("*": the top file's, as the model side's "all"; an event
@@ -235,6 +322,23 @@ namespace VirtueCore.Events
             string path = sb.ToString();
             if (last == "*") return e.include == path || e.include.StartsWith(path + "/", System.StringComparison.Ordinal);
             return e.include == path && (Named(e, last) || Numbered(e, last));
+        }
+
+        // "**/X" (Sean 2026-12-31): tag X at any include depth, the file's
+        // own objects too; "**/A/X": X in any include named A, at any depth.
+        // Whether r is one and e's include fits its path.
+        private static bool AnyDepth(Entry e, string[] r)
+        {
+            if (r.Length < 2 || r[0] != "**") return false;
+            if (r.Length == 2) return true;
+            var sb = new System.Text.StringBuilder();
+            for (int i = 1; i < r.Length - 1; i++)
+            {
+                if (i > 1) sb.Append('/');
+                sb.Append(VirtueCore.Shared.SceneFormat.EscapeRef(r[i]));
+            }
+            string p = sb.ToString();
+            return e.include == p || e.include.EndsWith("/" + p, System.StringComparison.Ordinal);
         }
 
         // "12": a top-level object at that place in its file's objects.

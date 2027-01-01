@@ -15,6 +15,9 @@ namespace VirtueCore.Tours
         // The edition's own eased move there (today's move between stops);
         // returns how long it takes.
         float BeginMove(Vector3 worldPosition, Vector3 worldFocus);
+        // The same move in `seconds` (a world scene's "transition": {"seconds"});
+        // an edition without it moves in its own time.
+        float BeginMove(Vector3 worldPosition, Vector3 worldFocus, float seconds) => BeginMove(worldPosition, worldFocus);
         bool Moving { get; }
         // The camera has arrived at a stop: its projection (orthographic if it
         // asks), and whatever counts from arrival (autoplay).
@@ -27,8 +30,8 @@ namespace VirtueCore.Tours
         void StartEvent(EventSettings settings, bool clocked);
         void SetEventClock(float seconds);
         void ShowText(TourText text);
-        // The scene's color bar (hidden unless it asks: TourColorBar.show).
-        void ShowColorBar(TourColorBar bar);
+        // The scene's clock and the event's HUD (TourView).
+        void ShowView(TourView view);
     }
 
     // A tour's scenes as they play (S9): stops, where the camera rests, and
@@ -90,6 +93,8 @@ namespace VirtueCore.Tours
         }
 
         private bool IsTransition(int i) => scenes[i] != null && scenes[i].IsTransition;
+        // A stop without a camera (a world's scene with none): the view is free.
+        private bool IsFree(int i) => scenes[i]?.camera_settings != null && scenes[i].camera_settings.free;
         private int Wrap(int i) => ((i % scenes.Count) + scenes.Count) % scenes.Count;
 
         // The stop after (dir 1) or before (-1) scene i, and the transitions
@@ -166,13 +171,99 @@ namespace VirtueCore.Tours
             stage.Fade(s.model_settings, fadeSeconds);
             ShowScene(s);
             stage.ClearEvent();
-            stage.PlaceCamera(StopPosition(first), StopFocus(first));
+            if (!IsFree(first)) stage.PlaceCamera(StopPosition(first), StopFocus(first));
             yield return null;
             Arrive(first, s, true);
         }
 
-        public IEnumerator Next() => Go(1);
-        public IEnumerator Back() => Go(-1);
+        public IEnumerator Next() => tour.world ? WorldGo(1) : Go(1);
+        public IEnumerator Back() => tour.world ? WorldGo(-1) : Go(-1);
+
+        // ---- a world file's scenes (WorldTour): every scene a stop, the one
+        // arrived at saying how (its WorldArrival, Sean 2026-12-31):
+        //   - none: its parts and event switch at once, the camera jumps to
+        //     its camera (none: stays);
+        //   - Move: the parts fade and the camera makes the edition's move
+        //     (in "seconds" if given); a scene without a camera fades only;
+        //   - Path: the parts fade and the camera follows the path from
+        //     wherever it is to the scene's camera.
+        // Its event starts on arrival. Pressed mid-move: on from the scene
+        // being approached.
+        private IEnumerator WorldGo(int dir)
+        {
+            if (Stop < 0) yield break;
+            int from = Moving ? target : Stop;
+            target = Wrap(from + dir);
+            if (!Moving) stage.Leaving();
+            Moving = true;
+            Stop = from;
+            TourScene s = scenes[target];
+            WorldArrival a = s.arrival ?? new WorldArrival();
+            bool free = IsFree(target);
+#if VIRTUE_DEV
+            if (Log) Debug.Log("[TourLog] world scene " + target + " arrival " + a.kind + (a.seconds > 0f ? " " + a.seconds + " s" : "") + " frame " + Time.frameCount);
+#endif
+            stage.ClearEvent();
+            ShowScene(s);
+            if (a.kind == WorldArrival.Kind.Instant)
+            {
+                stage.Fade(s.model_settings, 0f);
+                if (!free) stage.PlaceCamera(StopPosition(target), StopFocus(target));
+                yield return null;
+            }
+            else if (a.kind == WorldArrival.Kind.Move)
+            {
+                float fade = a.seconds > 0f ? Mathf.Min(fadeSeconds, a.seconds) : fadeSeconds;
+                stage.Fade(s.model_settings, fade);
+                if (!free)
+                {
+                    if (a.seconds > 0f) stage.BeginMove(StopPosition(target), StopFocus(target), a.seconds);
+                    else stage.BeginMove(StopPosition(target), StopFocus(target));
+                    yield return null;
+                    while (stage.Moving) yield return null;
+                }
+                else
+                    for (float h = 0f; h < fade; h += Time.deltaTime) yield return null;
+            }
+            else
+            {
+                // (the path from the camera as it is, toward the scene's camera
+                // -- none: back where it started)
+                CurrentFileCamera(out double[] p0, out double[] f0);
+                double[] p1 = free ? p0 : scenes[target].camera_settings.FilePosition(tour.header);
+                double[] f1 = free ? f0 : scenes[target].camera_settings.FileFocus(tour.header);
+                TourPath.Bound b = a.path.Bind(p0, f0, p1, f1, !free, "scene " + target);
+                stage.Fade(s.model_settings, FadeFor(b.End));
+                var pos = new double[3];
+                var foc = new double[3];
+                for (double t = 0.0; ; t += Time.deltaTime)
+                {
+                    if (t > b.End) t = b.End;
+                    b.At(t, pos, foc);
+                    stage.PlaceCamera(CameraSettings.ToWorld(pos[0], pos[1], pos[2], tour.header),
+                                      CameraSettings.ToWorld(foc[0], foc[1], foc[2], tour.header));
+                    if (t >= b.End) break;
+                    yield return null;
+                }
+            }
+            Stop = target;
+            Moving = false;
+            Arrive(target, s, true);
+        }
+
+        // The camera now, in file coordinates: Camera.main, its focus straight
+        // ahead (as far as the camera is from the scene's own focus, else 10).
+        private void CurrentFileCamera(out double[] position, out double[] focus)
+        {
+            Camera cam = Camera.main;
+            Vector3 p = cam != null ? VirtueCore.Shared.WorldOrigin.ToWorld(cam.transform.position) : Vector3.zero;
+            Vector3 fwd = cam != null ? cam.transform.forward : Vector3.forward;
+            float d = 10f;
+            if (Stop >= 0 && !IsFree(Stop))
+                d = Mathf.Max(0.01f, Vector3.Distance(p, StopFocus(Stop)));
+            position = CameraSettings.ToFile(p, tour.header);
+            focus = CameraSettings.ToFile(p + fwd * d, tour.header);
+        }
 
         // Restart Tour: the edition's move to the first stop (no transitions).
         public IEnumerator Restart()
@@ -270,11 +361,11 @@ namespace VirtueCore.Tours
         public static bool Log = true;
 #endif
 
-        // A scene's text box and color bar.
+        // A scene's text box, clock and HUD.
         private void ShowScene(TourScene scene)
         {
             stage.ShowText(scene.text);
-            stage.ShowColorBar(scene.color_bar);
+            stage.ShowView(scene.view);
         }
 
         private void Arrive(int s, TourScene scene, bool startEvent)
@@ -304,7 +395,8 @@ namespace VirtueCore.Tours
             TourScene s = scenes[target];
             FadeInto(target, fadeSeconds);
             ShowScene(s);
-            float seconds = stage.BeginMove(StopPosition(target), StopFocus(target));
+            // (a scene without a camera: the view stays where the user has it)
+            float seconds = IsFree(target) ? 0f : stage.BeginMove(StopPosition(target), StopFocus(target));
 #if VIRTUE_DEV
             if (Log) Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "[TourLog] move to stop {0} ({1:F2} s) frame {2}", target, seconds, Time.frameCount));
 #endif

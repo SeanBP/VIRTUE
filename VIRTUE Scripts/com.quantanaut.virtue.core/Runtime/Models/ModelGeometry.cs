@@ -350,11 +350,12 @@ namespace VirtueCore.Models
         // placed as a hexahedron is (position, eulerAngle), holding the model
         // in a child scaled by size times the file's unit (the model file's
         // numbers count as the world's length unit). TriLib loads it in the
-        // background (ModelFiles.LoadInto); when it arrives it is lit, tinted
+        // background (ModelFiles.LoadInto); when it arrives it is lit by the
+        // scene's lights or not (lit: its "accept_light"), tinted
         // by rgba, made solid (SolidModel), and its outline -- the 12 edges of
         // the box around it -- is put in place. Built empty until then.
         public static PieceResult MakeModel(string name, string file, float[] position, float[] eulerAngle, float[] size, float[] rgba,
-                                            int renderQueue, float scale, float lineThickness)
+                                            int renderQueue, float scale, float lineThickness, bool lit = false)
         {
             GameObject holder = new GameObject("Detector Piece", typeof(ModelObject));
             holder.tag = "Detector";
@@ -393,7 +394,7 @@ namespace VirtueCore.Models
             var tag = nameTag?.Pivot != null ? nameTag.Value.Pivot.GetComponent<VirtueCore.Events.ModelNameTag>() : null;
 
             Color tint = rgba != null && rgba.Length >= 4 ? new Color(rgba[0], rgba[1], rgba[2], rgba[3]) : Color.white;
-            ModelFiles.LoadInto(inner, file, tint, root =>
+            ModelFiles.LoadInto(inner, file, tint, lit, root =>
             {
                 if (holder == null) return;
                 // (solid: it hides the animated objects behind it)
@@ -1592,7 +1593,7 @@ namespace VirtueCore.Models
                 {
                     if (string.IsNullOrEmpty(data.model_file)) continue;
                     PieceResult piece = MakeModel(name, data.model_file, position, eulerAngle, data.size, rgba,
-                        sortedComponents.Count - index, scale, lineThickness);
+                        sortedComponents.Count - index, scale, lineThickness, data.accept_light);
                     AppendPiece(result, piece, data);
                     rawOrder.Add(sortedComponents.Count - (data.index == -1 && !data.draw_order_given ? index : DrawPlace(data)));
                     detCount++;

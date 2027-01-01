@@ -423,6 +423,14 @@ namespace VirtueCore.Events
                 { "time", new List<object> { obj["time"], obj["time_end"] } }
             };
             if (obj.TryGetValue("params", out object p)) end["params"] = p;
+            // (a moving curve's point: its value of s, as the name s -- see
+            // SceneFormat.CurveS -- the formula text the same for every point)
+            if (path is Dictionary<string, object> pd && pd.TryGetValue(Shared.SceneFormat.CurveS, out object sv) && sv is double s)
+            {
+                var withS = p is Dictionary<string, object> pp ? new Dictionary<string, object>(pp) : new Dictionary<string, object>();
+                withS["s"] = s;
+                end["params"] = withS;
+            }
             // (a collection member's line: its object's step, for every point)
             if (obj.TryGetValue(Shared.FileFormat.PathOffset, out object step)) end[Shared.FileFormat.PathOffset] = step;
             return FromJson(end, c, label, cache);

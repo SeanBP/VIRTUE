@@ -57,6 +57,7 @@ public class PauseMenu : MonoBehaviour
     {
         VirtueCore.Shared.MusicShuffle.Volume = 0.5f;
         HUDs = GameObject.FindGameObjectsWithTag("HUD");
+        VirtueCore.Shared.EventHud.UserOff = !HUDActive;
 
         ArrangeCameraMenu();
         ArrangeModelMenu();
@@ -94,7 +95,7 @@ public class PauseMenu : MonoBehaviour
     // The camera menu, as Lite's and Desktop's have the name tags' switch:
     //
     //              Camera Menu
-    //   [ Disable HUD ][ Show Name Tags ]
+    //   [ Disable HUD ][ Show Text ]
     //   [ Smooth Turn ] Move Speed --o--
     //
     // The switch for all name tags (the model's and the events'), a copy of
@@ -170,7 +171,7 @@ public class PauseMenu : MonoBehaviour
     }
 
     private static string NameTagsCaption() =>
-        VirtueCore.Events.NameTagLabel.Shown ? "Hide Names" : "Show Names";
+        VirtueCore.Events.NameTagLabel.Shown ? "Hide Text" : "Show Text";
 
     // With the name tags' switch in the settings menu, the model menu's own
     // button goes and the rest close up: the model list across the top, the
@@ -428,6 +429,8 @@ public class PauseMenu : MonoBehaviour
             }
             HUDActive = false;
             hudText.text = "Enable HUD";
+            // (the scene's HUD texts too)
+            VirtueCore.Shared.EventHud.UserOff = !HUDActive;
         }
         else
         {
@@ -437,6 +440,8 @@ public class PauseMenu : MonoBehaviour
             }
             HUDActive = true;
             hudText.text = "Disable HUD";
+            // (the scene's HUD texts too)
+            VirtueCore.Shared.EventHud.UserOff = !HUDActive;
         }
 
     }

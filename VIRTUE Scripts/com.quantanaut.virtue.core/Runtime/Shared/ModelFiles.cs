@@ -14,12 +14,14 @@ namespace VirtueCore.Shared
     // built (LoadInto), and Pending counts the loads still going, which the
     // world's loading bar waits for.
     //
-    // Every loaded model is lit by the scene's lights (Light): on the
-    // "Accept Light" layer, the only one those lights reach, with VIRTUE's
-    // own lit material in place of each of TriLib's, from its base color,
-    // its texture and the mesh's vertex colors. The scene's ambient light is
-    // a full white, which leaves a lit material flat; these take a little
-    // of their own instead, so a model of one color shows its shape.
+    // Every loaded model gets VIRTUE's own material in place of each of
+    // TriLib's, from its base color, its texture and the mesh's vertex
+    // colors (Light). One lit by the scene's lights (a model file opened by
+    // itself; a model object with "accept_light": true) goes on the
+    // "Accept Light" layer, the only one those lights reach. The scene's
+    // ambient light is a full white, which leaves a lit material flat; these
+    // take a little of their own instead, so a model of one color shows its
+    // shape. Unlit (a model object's default): all their own light.
     public static class ModelFiles
     {
         // What TriLib reads (its TriLibReaders.Extensions, less .zip).
@@ -52,14 +54,15 @@ namespace VirtueCore.Shared
             Loader = null;
             Failed = null;
             Pending = 0;
-            lit = fade = null;
+            litShader = fadeShader = null;
         }
 
         // Loads path for a model object: when it arrives, it goes under holder
-        // (in holder's frame, as TriLib placed it), lit and tinted (Light),
-        // and done(root) is called. If holder is gone by then (the world was
+        // (in holder's frame, as TriLib placed it), tinted and lit by the
+        // scene's lights or not (Light; lit: its "accept_light"), and
+        // done(root) is called. If holder is gone by then (the world was
         // closed or reloaded), the model is thrown away.
-        public static void LoadInto(GameObject holder, string path, Color tint, Action<GameObject> done)
+        public static void LoadInto(GameObject holder, string path, Color tint, bool lit, Action<GameObject> done)
         {
             if (Loader == null) { Report(path, "3D models can't be loaded in this edition"); return; }
             Pending++;
@@ -79,7 +82,7 @@ namespace VirtueCore.Shared
                     }
                     root.transform.SetParent(holder.transform, false);
                     Orient(root, path);
-                    Light(root, tint, path);
+                    Light(root, tint, path, lit);
                     root.SetActive(true);
                     done?.Invoke(root);
                 }, message =>
@@ -118,7 +121,7 @@ namespace VirtueCore.Shared
 
         // ---- The look ----
 
-        private static Shader lit, fade;
+        private static Shader litShader, fadeShader;
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
         private static readonly int VertexColorId = Shader.PropertyToID("_VertexColor");
@@ -127,19 +130,22 @@ namespace VirtueCore.Shared
         // VIRTUE's lit materials (Hidden/VIRTUE/ModelLit; ModelLitFade for a
         // see-through one) made from TriLib's: their base color times tint,
         // their texture, and the mesh's vertex colors if it has them. An STL
-        // file (path) has no colors: light gray.
-        public static void Light(GameObject root, Color tint, string path = null)
+        // file (path) has no colors: light gray. Not lit (a model object
+        // without "accept_light"): the same materials, all their own light
+        // and none of the scene's -- each face its color evenly -- and off
+        // the "Accept Light" layer.
+        public static void Light(GameObject root, Color tint, string path = null, bool lit = true)
         {
             if (string.Equals(Path.GetExtension(path ?? ""), ".stl", StringComparison.OrdinalIgnoreCase))
                 tint *= new Color(0.8f, 0.8f, 0.8f, 1f);
             if (root == null) return;
             int layer = LayerMask.NameToLayer("Accept Light");
-            if (layer >= 0)
+            if (layer >= 0 && lit)
                 foreach (Transform t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
 
-            if (lit == null) lit = Resources.Load<Shader>("VirtueShaders/ModelLit");
-            if (fade == null) fade = Resources.Load<Shader>("VirtueShaders/ModelLitFade");
-            if (lit == null || fade == null) return;
+            if (litShader == null) litShader = Resources.Load<Shader>("VirtueShaders/ModelLit");
+            if (fadeShader == null) fadeShader = Resources.Load<Shader>("VirtueShaders/ModelLitFade");
+            if (litShader == null || fadeShader == null) return;
 
             var made = new Dictionary<(Material, bool), Material>();
             foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
@@ -154,21 +160,29 @@ namespace VirtueCore.Shared
                     Material source = materials[i];
                     if (source == null) continue;
                     if (!made.TryGetValue((source, colors), out Material m))
-                        made[(source, colors)] = m = Lit(source, colors, tint);
+                        made[(source, colors)] = m = Lit(source, colors, tint, lit);
                     materials[i] = m;
                 }
                 r.sharedMaterials = materials;
             }
         }
 
-        private static Material Lit(Material source, bool vertexColors, Color tint)
+        private static readonly int AmbientId = Shader.PropertyToID("_Ambient");
+        private static readonly int DirectId = Shader.PropertyToID("_Direct");
+
+        private static Material Lit(Material source, bool vertexColors, Color tint, bool lit)
         {
             Color c = source.HasProperty(ColorId) ? source.GetColor(ColorId) : Color.white;
             c *= tint;
             Texture texture = source.HasProperty(MainTexId) ? source.GetTexture(MainTexId) : null;
             // (TriLib's see-through materials are in the transparent queue)
             bool seeThrough = source.renderQueue >= 2500 || c.a < 1f;
-            var m = new Material(seeThrough ? fade : lit) { name = source.name + " (VIRTUE lit)", color = c };
+            var m = new Material(seeThrough ? fadeShader : litShader) { name = source.name + (lit ? " (VIRTUE lit)" : " (VIRTUE unlit)"), color = c };
+            if (!lit)
+            {
+                m.SetFloat(AmbientId, 1f);
+                m.SetFloat(DirectId, 0f);
+            }
             if (texture != null)
             {
                 m.SetTexture(MainTexId, texture);

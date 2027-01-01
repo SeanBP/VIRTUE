@@ -113,6 +113,26 @@ public class CameraController : MonoBehaviour
         pivot.localRotation = state.pivotLocalRotation;
     }
 
+    // A world's scene without a camera (VirtueCore.Tours.WorldTour): the
+    // user's controls back, looking the way the camera looks now.
+    public void ReleaseToFree()
+    {
+        if (focusCoroutine != null) { StopCoroutine(focusCoroutine); focusCoroutine = null; }
+        isMoving = false;
+        Vector3 f = transform.forward;
+        Vector3 flat = new Vector3(f.x, 0f, f.z);
+        if (flat.sqrMagnitude < 1e-8f) flat = target.forward;
+        float pitch = Mathf.Clamp(Mathf.Atan2(-f.y, flat.magnitude) * Mathf.Rad2Deg, minViewAngle, maxViewAngle);
+        target.rotation = Quaternion.LookRotation(flat.normalized);
+        pivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+        inTour = false;
+        tourRotationActive = false;
+        tourRotationProgress = 1f;
+        looping = false;
+        axisLocked = false;
+        if (mainCamera != null) mainCamera.orthographic = false;
+    }
+
     public Vector3 FocusPosition => focusPosition;
 
     // During a tour the camera's rotation is driven from here rather than by

@@ -11,17 +11,17 @@ namespace VirtueCore.SceneLoading
     // out by default as Lite has them:
     //
     //          Settings Menu
-    //   [ Select Tour ][ Select World ]
+    //   [         Select File          ]
     //   [   Manual    ][   Controls   ]
     //   [    Reset    ][   Credits    ]
     //
     // Volume, Move Speed and Sensitivity in the controls window (CreditsView.
     // AddSliders); the version line in the credits' top bar.
     //
-    // Select World and Select Tour are the only ways in: one file browser
-    // (FileBrowser) in their subject folders (the one-tree layout,
-    // SceneFiles), listing only worlds or only tours. A picked world opens;
-    // a picked tour starts (through the tour menu's Start Tour, which stays
+    // Select File is the only way in: one file browser (FileBrowser) in the
+    // subject folders (the one-tree layout, SceneFiles), listing every world
+    // file (tours are world files, Sean 2027-01-01) and the older tour files
+    // not yet made worlds. A picked world opens; a picked older tour starts (through the tour menu's Start Tour, which stays
     // there, hidden, with its calls).
     //
     // The three lists stay where they are -- the static objects' and animated
@@ -40,7 +40,6 @@ namespace VirtueCore.SceneLoading
         private readonly List<FileList> lists = new List<FileList>();
         private readonly List<(FileList list, int index)> entries = new List<(FileList, int)>();
         private FileBrowser.Source browser;
-        private bool browsingTours;               // the browser lists tours (Select Tour), else worlds
         protected string lastFolder;              // the folder of the file picked last
         protected ComponentMakerBase models;
         protected EventLoaderBase events;
@@ -74,27 +73,21 @@ namespace VirtueCore.SceneLoading
         // A frame after Start, once the lists are made.
         protected virtual void OnListsMade() { }
 
-        // Select World and Select Tour: copies of `like` (a settings button)
-        // without its calls, named and lettered so, opening the browser.
-        protected Button[] SelectButtons(GameObject like)
+        // Select File: a copy of `like` (a settings button) without its calls,
+        // named and lettered so, opening the browser.
+        public const string SelectCaption = "Select File";
+        protected Button SelectButton(GameObject like)
         {
-            var made = new Button[2];
-            for (int k = 0; k < 2; k++)
-            {
-                bool tours = k == 1;
-                string caption = tours ? "Select Tour" : "Select World";
-                var b = Instantiate(like, settings, false).GetComponent<Button>();
-                b.name = caption;
-                for (int i = 0; i < b.onClick.GetPersistentEventCount(); i++)
-                    b.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
-                b.onClick.RemoveAllListeners();
-                if (tours) b.onClick.AddListener(OpenTours); else b.onClick.AddListener(OpenWorlds);
-                b.gameObject.SetActive(true);
-                Text t = b.GetComponentInChildren<Text>(true);
-                if (t != null) t.text = caption;
-                made[k] = b;
-            }
-            return made;
+            var b = Instantiate(like, settings, false).GetComponent<Button>();
+            b.name = SelectCaption;
+            for (int i = 0; i < b.onClick.GetPersistentEventCount(); i++)
+                b.onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off);
+            b.onClick.RemoveAllListeners();
+            b.onClick.AddListener(OpenFiles);
+            b.gameObject.SetActive(true);
+            Text t = b.GetComponentInChildren<Text>(true);
+            if (t != null) t.text = SelectCaption;
+            return b;
         }
 
         // ---- Setup ----
@@ -162,30 +155,25 @@ namespace VirtueCore.SceneLoading
             Slider speed = settings.Find("Speed")?.GetComponent<Slider>();
             Slider sensitivity = settings.Find("Sensitivity")?.GetComponent<Slider>();
 
-            // Select Tour and Select World, as Manual (without its calls).
-            Button[] select = SelectButtons(manual.gameObject);
-            RectTransform tourButton = (RectTransform)select[1].transform, worldButton = (RectTransform)select[0].transform;
-            Cell(tourButton, manual, manual.anchoredPosition, style);
-            Cell(worldButton, manual, manual.anchoredPosition, style);
+            // Select File, as Manual (without its calls).
+            var selectButton = (RectTransform)SelectButton(manual.gameObject).transform;
+            Cell(selectButton, manual, manual.anchoredPosition, style);
 
-            // Two columns, as the event menu's: its cells' width and the gap
-            // between them (else as wide as the longest caption, with the
-            // scene's gap), the right column's right edge where the scene
-            // has it. From the bottom row up:
+            // Two columns, as wide as the event menu's cells (else as the
+            // longest caption), the gap between them the gap between rows (a
+            // row less a button's height: on the grid of the other menus),
+            // the right column's right edge where the scene has it. From the
+            // bottom row up:
             //   [Reset] [Credits]
             //   [Manual] [Controls]
-            //   [Select Tour] [Select World]
+            //   [     Select File     ]   (both columns)
             // with the title above, the menu no taller than that, its bottom
             // level with the navigation menu's (SettingsMenuLayout).
             float width = CellWidth(style, reset.sizeDelta.x);
-            float gap = (reset.anchoredPosition.x - reset.pivot.x * reset.sizeDelta.x)
-                      - (manual.anchoredPosition.x + (1f - manual.pivot.x) * manual.sizeDelta.x);
-            if (EventMenuCells(out float eventWidth, out float eventGap))
-            {
-                width = Mathf.Max(width, eventWidth);
-                gap = eventGap;
-            }
-            if (gap <= 0f) gap = 4f;
+            if (EventMenuCells(out float eventWidth)) width = Mathf.Max(width, eventWidth);
+            // (rows touch, a button as tall as a row: the space seen between
+            // them is the button picture's own margin, so 0 here)
+            float gap = Mathf.Max(0f, row - reset.sizeDelta.y);
             float rightEdge = reset.anchoredPosition.x + (1f - reset.pivot.x) * reset.sizeDelta.x;
             float Column(int i) => rightEdge - (1 - i) * (width + gap) - width * 0.5f;   // centers, left to right
             void Put(RectTransform rt, int column, int fromBottom)
@@ -193,7 +181,9 @@ namespace VirtueCore.SceneLoading
                 rt.sizeDelta = new Vector2(width, rt.sizeDelta.y);
                 rt.anchoredPosition = new Vector2(Column(column) + (rt.pivot.x - 0.5f) * width, bottom + fromBottom * row);
             }
-            Put(tourButton, 0, 2); Put(worldButton, 1, 2);
+            // (Select File across both columns)
+            selectButton.sizeDelta = new Vector2(2f * width + gap, selectButton.sizeDelta.y);
+            selectButton.anchoredPosition = new Vector2(0.5f * (Column(0) + Column(1)) + (selectButton.pivot.x - 0.5f) * (2f * width + gap), bottom + 2 * row);
             Put(manual, 0, 1); Put(controls, 1, 1);
             Put(reset, 0, 0); Put(credits, 1, 0);
 
@@ -223,12 +213,11 @@ namespace VirtueCore.SceneLoading
             return true;
         }
 
-        // The event menu's cell width and the gap between its two columns
-        // (its Replay and Pause buttons, side by side), for the settings
-        // menu's grid. False if it isn't found.
-        private bool EventMenuCells(out float cellWidth, out float cellGap)
+        // The event menu's cell width (its Replay and Pause buttons, side by
+        // side), for the settings menu's grid. False if it isn't found.
+        private bool EventMenuCells(out float cellWidth)
         {
-            cellWidth = cellGap = 0f;
+            cellWidth = 0f;
             if (settings == null || settings.parent == null) return false;
             foreach (Transform m in settings.parent)
             {
@@ -237,7 +226,6 @@ namespace VirtueCore.SceneLoading
                 if (replay == null || pause == null || Mathf.Abs(replay.anchoredPosition.y - pause.anchoredPosition.y) > 1f) continue;
                 if (Mathf.Abs(menu.localScale.x - settings.localScale.x) > 0.001f) return false;
                 cellWidth = replay.sizeDelta.x;
-                cellGap = Mathf.Abs(pause.anchoredPosition.x - replay.anchoredPosition.x) - cellWidth;
                 return cellWidth > 1f;
             }
             return false;
@@ -281,7 +269,7 @@ namespace VirtueCore.SceneLoading
         }
 
         // The grid's columns: as wide as the longest caption, at least `least`.
-        private static readonly string[] Captions = { "Select Tour", "Select World", "Manual", "Reset", "Controls", "Credits" };
+        private static readonly string[] Captions = { "Manual", "Reset", "Controls", "Credits" };
         private const float CaptionPadding = 10f;
 
         private static float CellWidth(Text style, float least)
@@ -296,20 +284,15 @@ namespace VirtueCore.SceneLoading
         }
 
         // ---- The browser ----
-        // (protected, so DevClicks "FileMenu.OpenWorlds()" finds them)
-        protected void OpenWorlds() => OpenBrowser(false);
-        protected void OpenTours() => OpenBrowser(true);
-        private string lastTourFolder;            // the folder of the tour picked last
-
-        private void OpenBrowser(bool tours)
+        // (protected, so DevClicks "FileMenu.OpenFiles()" finds it)
+        protected void OpenFiles()
         {
             if (browser == null) return;
-            browsingTours = tours;
-            browser.title = tours ? "Tours" : "Worlds";
-            FileBrowser.Open(browser, (tours ? lastTourFolder : lastFolder) ?? "");
+            browser.title = "Files";
+            FileBrowser.Open(browser, lastFolder ?? "");
         }
         // The browsed list's entries, afresh (files may be added and removed):
-        // the tours, or the worlds. The event list is left out: it has the
+        // the worlds, then the older tours. The event list is left out: it has the
         // same world files as the model list, and Pick sends those with
         // events there.
         private void ListEntries()
@@ -317,7 +300,7 @@ namespace VirtueCore.SceneLoading
             entries.Clear();
             foreach (FileList l in lists)
             {
-                if (l == lists[1] || (l == lists[2]) != browsingTours) continue;
+                if (l == lists[1]) continue;
                 FileBrowser.Source s = l.source();
                 int n = s != null && s.dropdown != null ? s.dropdown.options.Count : 0;
                 for (int i = 0; i < n; i++) entries.Add((l, i));
@@ -375,16 +358,15 @@ namespace VirtueCore.SceneLoading
             string p = Path(i);
             int slash = p.LastIndexOf('/');
             string folder = slash > 0 ? p.Substring(0, slash) : "";
+            lastFolder = folder;
             if (l == lists[2])
             {
-                lastTourFolder = folder;
                 TMP_Dropdown tours = l.source().dropdown;
                 tours.value = j;
                 tours.RefreshShownValue();
                 startTour.GetComponent<Button>()?.onClick.Invoke();
                 return;
             }
-            lastFolder = folder;
             if (l == lists[0])
             {
                 string full = models.FullPathOf(j);
@@ -413,7 +395,6 @@ namespace VirtueCore.SceneLoading
             if (bar < 0 || browser == null) return;
             string folder = spec.Substring(0, bar), name = spec.Substring(bar + 1);
             FileBrowser.TryClose();   // (a pick closes the browser)
-            browsingTours = folder == "Tours";
             ListEntries();
             for (int i = 0; i < entries.Count; i++)
             {

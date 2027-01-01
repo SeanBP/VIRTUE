@@ -146,8 +146,11 @@ public class TourCameraEditor : MonoBehaviour
         string title = tour.CurrentTour.scenes[i].text?.title ?? "";
         try
         {
+            // (a world file playing as a tour: its header and scene count, WorldTour)
+            bool world = VirtueCore.Shared.SceneFiles.IsWorldPath(tour.CurrentTourPath);
             string path = TourCameraEdit.SaveCamera(tour.CurrentTourPath, i,
-                ToFile(camWorld, tour.CurrentTour.header), ToFile(focusWorld, tour.CurrentTour.header));
+                ToFile(camWorld, tour.CurrentTour.header), ToFile(focusWorld, tour.CurrentTour.header),
+                world ? tour.CurrentTour.header : null, world ? tour.CurrentTour.scenes.Count : -1);
             lastSaved = $"Saved scene {i + 1} \"{title}\" to {path}";
         }
         catch (Exception e)

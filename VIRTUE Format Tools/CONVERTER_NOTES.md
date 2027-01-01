@@ -175,3 +175,42 @@ with a hostile fixture that must fail with a message (no hang, no crash):
 - Still objects inside events (Solar System orbits, Mysterium edges, Sarcomere, Cross-bridge,
   the first object of most Example Events events) are model parts: they stay after Clear
   Event and go with Hide Model.
+
+## The format as revised 2026-12-31 (upgrade_v4_hud.py, upgrade_v4_text.py)
+- `upgrade_v4.py` (through `vworld_upgrade.upgrade_world` / `upgrade_tour`) applies both stages after
+  the 2026-12-28 rules, so the pipeline's output is the current form. Generators get them the same way.
+- Files already in the 2026-12-28 form (the shipped files) take the two stages directly, in order;
+  both keep each file's formatting (dry run by default, `--write` to save):
+  `python upgrade_v4_hud.py --write <root>` then `python upgrade_v4_text.py --write <root>`.
+- `upgrade_v4_hud.py`: objects only in events (top-level objects go to the untagged `{"type": "events"}`
+  entry); header titles and event text become HUD texts tagged "Title"/"Text"; the color bar becomes an
+  image tagged "Color bar" with "Color bar labels" texts; event names go to "info"; no energy unit.
+  Tours: the header title goes to the untagged defaults entry's text, with `"event": {"hud": false}`.
+- `upgrade_v4_text.py`: the clock is a HUD text tagged "Clock" (show_time dropped; an event with
+  show_time false gets `"hud_defaults": ["Clock"]`); `name_tag` becomes the object's `"text"` label, with
+  tags "<tag> label" for each object tag (and its event's) plus "Label"; type `name_tag` becomes `text`;
+  keyframes in a field move to the owner's functions as "<field>_keys"; tour show/outline lists become
+  one tag expression, and name_tags become label picks in show. Tour camera keyframes go to
+  library.functions.
+- `check_v4.py` checks the current form.
+## Tours merged into worlds (2026-12-31)
+- `upgrade_v4_names.py [--write] <root>`: NAME.vworld.json -> NAME.virtue.json; keys "events" -> "scenes",
+  "event" -> "scene", "type": "events" -> "scenes"; include "file" paths renamed too.
+- `tour_to_world.py [--write] [--keep-old-include] <tour or folder>`: NAME.vtour.json -> NAME.virtue.json,
+  a world file including the tour's world without "as". Each tour scene becomes a reference
+  (`"scene": "<tag>"`, the world scene its show/outline picked) or, picking none, a scene of its own
+  with no objects. show -> `"override": [{"hidden": true}, {"tags": SHOW, "hidden": false}]`; outline ->
+  `{"tags": OUTLINE, "outline": true}`; the tour's alias prefix comes off every tag. text -> HUD texts
+  "Title"/"Text" at the bottom left, where the tour text box was (Text at the bottom, wrapping at width 0.8;
+  Title stacked above it), always written: a scene the tour gives no text has both
+  blank, so a world scene's own title and text never show in the tour; `event.hud` false -> `"hud_defaults": false` (and the
+  referenced scene's own HUD items blanked), a tag list -> `"hud_defaults": [tags]`; autoplay_seconds ->
+  time_after = seconds x speed; wait/loop dropped. Cameras go from the tour's length unit into the
+  world's (its unit times its scale) and transition times into seconds; formula cameras are kept and
+  warned about. Tour library.defaults are resolved per scene; library functions/params are kept.
+- Transitions: every converted scene gets `"transition": {}` (the tour fade and camera move), as the
+  arrived-at scene decides how it is reached (none: an instant switch, as events). An old transition scene
+  (time, keys or formulas of t, or a key function) becomes the next stop's `"transition": {"camera": ...}`,
+  rescaled, with a warning. A scene "camera" is a fixed view only.
+- Bubbles: every text is in a bubble unless `"bubble": false` (HUD texts and image items, labels, text
+  objects); the converter writes none (bubbles on).

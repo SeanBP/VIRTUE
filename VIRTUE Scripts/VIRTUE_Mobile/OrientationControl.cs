@@ -89,7 +89,8 @@ public class OrientationControl : MonoBehaviour
     {
         ScaleCanvases();
 
-        bool busy = (tours != null && tours.TourActive) || (vr != null && vr.IsActive);
+        // (a world playing as a tour: only while a scene with a camera shows)
+        bool busy = (tours != null && tours.LandscapeLocked) || (vr != null && vr.IsActive);
         if (busy != wasBusy)
         {
             wasBusy = busy;

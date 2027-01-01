@@ -30,7 +30,7 @@ MATH_FUNCS = {"sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh
               "sqrt", "abs", "sign", "floor", "ceil", "acosh", "asinh", "atanh", "cbrt", "expm1", "log1p",
               "log2", "round", "trunc", "fround", "atan2", "pow", "min", "max", "hypot"}
 MATH_CONSTS = {"E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"}
-RESERVED = MATH_FUNCS | MATH_CONSTS | {"smoothstep", "t", "C", "time", "s", "Math"} | set(NAME_ALIASES) | set(FUNC_ALIASES)
+RESERVED = MATH_FUNCS | MATH_CONSTS | {"smoothstep", "t", "C", "time", "s", "Math"} | set(NAME_ALIASES) | set(FUNC_ALIASES)   # (smoothstep: written as a library function)
 # Params the converter itself writes.
 OWN_PARAMS = {"sx", "sy", "sz", "x0", "y0", "z0", "x1", "y1", "z1", "hx0", "hy0", "hz0", "hux", "huy", "huz",
               "hk", "hbx", "hby", "hbz", "hsmax", "tcut"}
@@ -1412,7 +1412,28 @@ def label(g):
     return g.replace("/", "//")
 
 
+SMOOTHSTEP_KEY = "smoothstep(a, b, x)"
+SMOOTHSTEP_DEF = "min(1,max(0,(x-a)/(b-a)))**2*(3-2*min(1,max(0,(x-a)/(b-a))))"
+
+
+def with_smoothstep(obj):
+    """smoothstep isn't built in (2026-12-31): a file whose formulas call it
+    carries the definition first among its own library functions (libraries
+    don't cross includes, so each file its own copy)."""
+    if not isinstance(obj, dict) or "smoothstep(" not in json.dumps(obj):
+        return obj
+    if "library" not in obj:   # the library goes after the header
+        obj = {k: v for k, v in [(k, v) for k, v in obj.items() if k == "header"] + [("library", {})]
+               + [(k, v) for k, v in obj.items() if k != "header"]}
+    lib = obj["library"]
+    fns = lib.get("functions") or {}
+    if SMOOTHSTEP_KEY not in fns:
+        lib["functions"] = {SMOOTHSTEP_KEY: SMOOTHSTEP_DEF, **fns}
+    return obj
+
+
 def dump(obj, path):
+    obj = with_smoothstep(obj)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         write_pretty(f, obj, 0)
