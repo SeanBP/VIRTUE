@@ -176,8 +176,8 @@ public class PauseMenu : MonoBehaviour
     // button goes, and a Figures button (the scene has no button for them)
     // is added, made like the Model one, and a Cutaway one. Then, as in
     // Desktop: the model list across the top, the Expand slider (its caption
-    // above it) across the row under it, then the grids and Cutaway down the
-    // left and Model, Figures and Wireframe down the right.
+    // above it) across the row under it, then the grid button and Cutaway
+    // down the left and Model and Figures down the right.
     private void ArrangeModelMenu()
     {
         Transform menu = modelMenu.transform;
@@ -193,14 +193,16 @@ public class PauseMenu : MonoBehaviour
         Text expandCaption = VirtueCore.Shared.SliderRow.CaptionOf(explode);
         Text cameraCaption = VirtueCore.Shared.SliderRow.CaptionOf(cameraMenu.transform.Find("Camera Radius")?.GetComponent<Slider>());
         if (expandCaption != null && cameraCaption != null) expandCaption.fontSize = cameraCaption.fontSize;
-        VirtueCore.Shared.SliderRow.Place(explode, -170f, -20f, 110f, expandCaption, -245f);
-        PlaceModelMenuItem(menu, "1m Grid", -190f, 80f, 110f);
-        PlaceModelMenuItem(menu, "5m Grid", -190f, 50f, 110f);
-        PlaceModelMenuItem(menu, "GridRenderToggle", -190f, 50f, 110f);
-        PlaceModelMenuItem(menu, "Toggle Model", -75f, 80f, 120f);
-        PlaceModelMenuItem(menu, "Toggle Figures", -75f, 50f, 120f);
-        PlaceModelMenuItem(menu, "Toggle Lines", -75f, 20f, 120f);
+        VirtueCore.Shared.SliderRow.Place(explode, -170f, -20f, 80f, expandCaption, -245f);
+        // (one grid button: GridMaker hides the other two; no edges button)
+        foreach (string gone in new[] { "5m Grid", "GridRenderToggle", "Toggle Lines" })
+            if (menu.Find(gone) is Transform t) t.gameObject.SetActive(false);
+        PlaceModelMenuItem(menu, "1m Grid", -190f, 50f, 110f);
+        PlaceModelMenuItem(menu, "Toggle Model", -75f, 50f, 120f);
         PlaceModelMenuItem(menu, "Toggle Cutaway", -190f, 20f, 110f);
+        PlaceModelMenuItem(menu, "Toggle Figures", -75f, 20f, 120f);
+        // (the title centered in the room above the Expand row)
+        VirtueCore.Shared.SettingsMenuLayout.MatchHeight(modelMenu.GetComponent<RectTransform>(), modelMenu.GetComponent<RectTransform>());
     }
 
     private void AddFiguresButton(Transform menu)

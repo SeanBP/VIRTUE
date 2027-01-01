@@ -2794,7 +2794,7 @@ namespace VirtueCore.Shared
         {
             "tags", "objects", "units", "scale", "params", "functions", "hud", "hud_defaults", "speed",
             "time_before", "time_after", "event", "info", "camera", "override", "transition", EventDefaultsKey, EventHudDefaultsKey,
-            TaggedCameraKey, TaggedOverrideKey, TaggedTransitionKey
+            TaggedCameraKey, TaggedOverrideKey, TaggedTransitionKey, RefShowKey
         };
         private static readonly HashSet<string> ObjectFields = new HashSet<string>
         {
@@ -5734,6 +5734,7 @@ namespace VirtueCore.Shared
                 {
                     case "event": case "tags": case "hud": case "hud_defaults": case "speed": case "time_before": case "time_after":
                     case "info": case "camera": case "override": case "transition": case TaggedCameraKey: case TaggedOverrideKey: case TaggedTransitionKey:
+                    case RefShowKey:
                         break;
                     case "units": case "scale":
                         throw new FormatException(where + ": a referenced event is in its own file's units and scale (\"" + kv.Key + "\" can't be given on a reference)");
@@ -5764,6 +5765,7 @@ namespace VirtueCore.Shared
                 throw new FormatException(where + ": no include is named \"" + segs[0] + "\"");
             List<object> refHud = e.TryGetValue("hud", out object rhv) ? hudOf(rhv, where + ", hud") : null;
             List<object> keptHud = HudKept(eventsHud, e, where);
+            string[] showPost = e.TryGetValue(RefShowKey, out object rsv) && rsv is List<object> rsl ? rsl.ConvertAll(x => x as string).ToArray() : null;
             var picked = new List<int>();
             string[] postArr = post.ConvertAll(p => p).ToArray();
             for (int k = 0; k < inc.events.Count; k++)
@@ -5853,6 +5855,13 @@ namespace VirtueCore.Shared
                 // reference's "hud_defaults": false; never its own file's),
                 // then its own in its file, then the reference's.
                 var srcOwn = src.TryGetValue(OwnHud, out object sov) ? sov as List<object> : null;
+                // (the reference's show picks among its scene's, as among its
+                // own: by their tags and their scene's)
+                if (srcOwn != null && showPost != null)
+                {
+                    List<string> sceneTags = k < inc.tags.Count ? inc.tags[k] as List<string> : null;
+                    srcOwn = srcOwn.FindAll(x => PicksHud(showPost, HudTags(x), sceneTags, segs[0]));
+                }
                 SetHud(oe, keptHud, null, srcOwn, refHud);
                 var mine = new List<object>();
                 if (srcOwn != null) mine.AddRange(srcOwn);
@@ -5882,6 +5891,29 @@ namespace VirtueCore.Shared
         // (OwnHud) for a reference to it from another file, which takes that
         // file's defaults instead.
         private const string OwnHud = "\u0001ownhud";
+
+        // A reference's show (RefinedFormat; postfix, aliases written out),
+        // for the screen objects the referenced scene brings. Never written
+        // in a file.
+        internal const string RefShowKey = "\u0001refshow";
+
+        // Whether a show picks a referenced scene's screen object: by its
+        // own tags and its scene's, as RefinedFormat.PicksScreen picks the
+        // file's own; "ALIAS/tag" and "ALIAS/*" of the reference's include
+        // pick them too.
+        private static bool PicksHud(string[] post, List<string> own, List<string> scene, string alias)
+        {
+            bool Atom(string a)
+            {
+                if (a == "*" || a == "**/*") return true;
+                if (a.StartsWith("**/", StringComparison.Ordinal)) a = a.Substring(3);
+                if (HasTag(own, a) || HasTag(scene, a)) return true;
+                if (alias.Length == 0) return false;
+                List<string> sg = SplitRef(a);
+                return sg.Count == 2 && sg[0] == alias && (sg[1] == "*" || HasTag(own, sg[1]) || HasTag(scene, sg[1]));
+            }
+            return TagExpression.Eval(post, Atom, (x, y) => x && y, (x, y) => x || y, x => !x, false);
+        }
 
         private static void SetHud(Dictionary<string, object> oe, List<object> defaults, List<object> tagged, List<object> own, List<object> more = null)
         {

@@ -235,7 +235,6 @@ namespace VirtueCore.SceneLoading
         // that was loaded last time.
         private const string ModelFileKey = "model.file";
         private const string ExplodeKey = "model.explode";
-        private const string WireKey = "model.wireframe";
         private const string CollidersKey = "model.colliders";
         private const string HiddenKey = "model.hidden";
 
@@ -251,7 +250,6 @@ namespace VirtueCore.SceneLoading
 
             SavedSettings.SetString(ModelFileKey, lastFilename ?? "");
             SavedSettings.SetFloat(ExplodeKey, explodeSlider.value);
-            SavedSettings.SetBool(WireKey, wireOn);
             SavedSettings.SetBool(CollidersKey, collidersOn);
             SavedSettings.SetBool(HiddenKey, menagerieActive);
             SaveMoreSettings();
@@ -297,7 +295,6 @@ namespace VirtueCore.SceneLoading
             if (!string.IsNullOrEmpty(lastFilename))
             {
                 explodeSlider.value = Mathf.Clamp(SavedSettings.GetFloat(ExplodeKey, 1f), explodeSlider.minValue, explodeSlider.maxValue);
-                if (SavedSettings.GetBool(WireKey, false) && !wireOn) ToggleLines();
                 if (SavedSettings.GetBool(CollidersKey, false) && !collidersOn) SetColliders(true);
                 if (SavedSettings.GetBool(HiddenKey, false) && !menagerieActive) ToggleMenagerie();
             }
@@ -1438,6 +1435,9 @@ namespace VirtueCore.SceneLoading
             LoadFile();
         }
 
+        // Every edge of the static objects on or off. No menu button and not
+        // saved: scenes pick the edges they show (their outlines); the
+        // platformer turns them all on for its tokens.
         public void ToggleLines()
         {
             for (int i = 0; i < lineObjects.Count; i++)
@@ -1448,12 +1448,12 @@ namespace VirtueCore.SceneLoading
             componentFadeCache = null;
             if (wireOn)
             {
-                wireText.text = "Show Wireframe";
+                if (wireText != null) wireText.text = "Show Wireframe";
                 wireOn = false;
             }
             else
             {
-                wireText.text = "Hide Wireframe";
+                if (wireText != null) wireText.text = "Hide Wireframe";
                 wireOn = true;
             }
             VirtueCore.Models.EventModel.SetWire(wireOn);

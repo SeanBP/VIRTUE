@@ -268,6 +268,9 @@ namespace VirtueCore.Shared
                     List<string> show = ShowToOverride(s, sceneAliases, where) ?? scenesShow;
                     Objects(s, where, s.TryGetValue("functions", out object sfn) ? FormulaTree.Functions(sfn, fileScope, where + ", library") : fileScope, ex);
                     ShowScreen(s, show, defaultScreen, where);
+                    // (a reference: the screen objects its scene brings are
+                    // picked the same way, where the reference is read)
+                    if (reference && show != null) s[SceneFormat.RefShowKey] = show.ConvertAll(x => (object)x);
                 }
             // (edges: the entries' "wireframe" as the app's own shapes take
             // it, "wire" 1 or -1, which reaches a shape by its own tags and

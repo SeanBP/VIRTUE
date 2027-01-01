@@ -14,10 +14,11 @@ using VirtueCore.Models;
 // and 5 m grids, a galaxy at 10 cm per kpc a 10 kpc and a 50 kpc grid, so the
 // grids fill about the same room whatever the unit. The lines are kept in
 // grid units and placed (and sized) again whenever the model's scale changes;
-// all are one width. One button steps through them: small grid, large grid,
-// none. (The scene's second grid button is hidden.) The local grid is the one
-// cell of the shown grid in front of the viewer, a cube that moves cell to
-// cell as they turn and move; the full grid draws every line.
+// all are one width. One button steps through them: the small grid's local
+// cell, the small grid in full, the large grid's local cell, the large grid
+// in full, none. (The scene's other two grid buttons are hidden.) The local
+// grid is the one cell of the shown grid in front of the viewer, a cube that
+// moves cell to cell as they turn and move; the full grid draws every line.
 public class GridMaker : MonoBehaviour
 {
     public Transform lookAhead;
@@ -84,7 +85,8 @@ public class GridMaker : MonoBehaviour
 
     void OnDestroy() => ModelScale.Changed -= Rescale;
 
-    // The small grid's button steps through the grids; the large grid's goes.
+    // The small grid's button steps through the grids; the large grid's and
+    // the full/local one go.
     private void MergeButtons()
     {
         Button one = OmText != null ? OmText.GetComponentInParent<Button>(true) : null;
@@ -96,13 +98,25 @@ public class GridMaker : MonoBehaviour
         }
         Button five = FmText != null ? FmText.GetComponentInParent<Button>(true) : null;
         if (five != null && five != one) five.gameObject.SetActive(false);
+        Button full = lineRenderText != null ? lineRenderText.GetComponentInParent<Button>(true) : null;
+        if (full != null && full != one) full.gameObject.SetActive(false);
     }
 
-    // Off -> small grid -> large grid -> off.
+    // Off -> small grid, local -> small grid, full -> large grid, local ->
+    // large grid, full -> off.
     public void CycleGrid()
     {
-        if (isOneMeterGridActive || isFiveMeterGridActive) FiveMGrid();   // to the large grid, or off
-        else OneMGrid();
+        bool shown = isOneMeterGridActive || isFiveMeterGridActive;
+        if (!shown) { SetFull(false); OneMGrid(); }
+        else if (toggleGrid) SetFull(true);                               // the same grid, in full
+        else if (isOneMeterGridActive) { SetFull(false); FiveMGrid(); }   // on to the large grid
+        else { FiveMGrid(); SetFull(false); }                             // off
+        UpdateCaptions();
+    }
+
+    private void SetFull(bool full)
+    {
+        if (toggleGrid == full) RenderAll();
     }
 
     // ---- Saved settings ----
@@ -151,7 +165,7 @@ public class GridMaker : MonoBehaviour
     public void RenderAll()
     {
         toggleGrid = !toggleGrid;
-        lineRenderText.text = toggleGrid ? "Show Full Grid" : "Show Local Grid";
+        if (lineRenderText != null) lineRenderText.text = toggleGrid ? "Show Full Grid" : "Show Local Grid";
         FitCaptions();
 
         // full: the shown grid's every line; local: only the cube (Update)
@@ -191,11 +205,20 @@ public class GridMaker : MonoBehaviour
     {
         // The one button says what it does next.
         if (OmText != null)
-            OmText.text = isFiveMeterGridActive ? "Hide Grid"
-                        : ModelScale.GridCaption(false, isOneMeterGridActive ? 5 * cell : cell);
+        {
+            bool shown = isOneMeterGridActive || isFiveMeterGridActive;
+            if (!shown) OmText.text = ModelScale.GridCaption(false, cell);
+            else if (toggleGrid) OmText.text = FullCaption(isFiveMeterGridActive ? 5 * cell : cell);
+            else if (isOneMeterGridActive) OmText.text = ModelScale.GridCaption(false, 5 * cell);
+            else OmText.text = "Hide Grid";
+        }
         if (FmText != null) FmText.text = ModelScale.GridCaption(isFiveMeterGridActive, 5 * cell);
         FitCaptions();
     }
+
+    // "Full 1m Grid": the shown grid's next step, every line of it.
+    private static string FullCaption(double spacing) =>
+        "Full " + ModelScale.GridCaption(false, spacing).Substring("Show ".Length);
 
     // Each grid button's caption at the buttons' usual size, or, when it is
     // too long for its button at that size (a longer unit: "Show 5 Mpc

@@ -38,9 +38,9 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         MenuGrid.Fit(rt, pause.navigationMenu.GetComponent<RectTransform>(), ModelRows);
     }
 
-    // The Expand row, then the grid, cutaway, model, figures and wireframe
-    // buttons in three rows (the model list is in the File menu).
-    private const int ModelRows = 4;
+    // The Expand row, then the grid, cutaway, model and figures buttons in
+    // two rows (the model list is in the File menu).
+    private const int ModelRows = 3;
 
     protected override void Start()
     {
@@ -185,10 +185,11 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         // Adding a model is in the file window, and the name tags' switch in
         // the settings menu, so those two buttons go and the rest close up in
         // the menu's 40-unit rows, laid out like the event menu: the Expand
-        // row (caption left, slider right) across the top, then the grids
-        // and Cutaway down the left and Model, Figures and Wireframe down the
-        // right.
-        foreach (string gone in new[] { "Upload Model", "Toggle Name Tags" })
+        // row (caption left, slider right) across the top, then the grid
+        // button and Cutaway down the left and Model and Figures down the
+        // right. (One grid button: GridMaker hides the other two. No edges
+        // button.)
+        foreach (string gone in new[] { "Upload Model", "Toggle Name Tags", "5m Grid", "GridRenderToggle", "Toggle Lines" })
         {
             Transform t = menu.Find(gone);
             if (t != null) t.gameObject.SetActive(false);
@@ -200,12 +201,9 @@ public class ComponentMaker : VirtueCore.SceneLoading.ComponentMakerBase
         // The model list is the File menu's (FileMenu): the dropdown stays,
         // hidden, holding the list.
         fileDropdown.gameObject.SetActive(false);
-        MenuGrid.Place(menu, "1m Grid", MenuGrid.Left, 2);
-        MenuGrid.Place(menu, "5m Grid", MenuGrid.Left, 1);
-        MenuGrid.Place(menu, "GridRenderToggle", MenuGrid.Left, 1);
-        MenuGrid.Place(menu, "Toggle Model", MenuGrid.Right, 2);
-        MenuGrid.Place(menu, "Toggle Figures", MenuGrid.Right, 1);
-        MenuGrid.Place(menu, "Toggle Lines", MenuGrid.Right, 0);
+        MenuGrid.Place(menu, "1m Grid", MenuGrid.Left, 1);
+        MenuGrid.Place(menu, "Toggle Model", MenuGrid.Right, 1);
+        MenuGrid.Place(menu, "Toggle Figures", MenuGrid.Right, 0);
         VirtueCore.Models.Cutaway.AddButton(menu.Find("Toggle Model")?.GetComponent<Button>(), ToggleCutaway);
         MenuGrid.Place(menu, "Toggle Cutaway", MenuGrid.Left, 0);
         float top = MenuGrid.RowY(ModelRows - 1);

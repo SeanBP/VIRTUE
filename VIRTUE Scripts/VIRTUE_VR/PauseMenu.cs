@@ -176,8 +176,8 @@ public class PauseMenu : MonoBehaviour
     // With the name tags' switch in the settings menu, the model menu's own
     // button goes and the rest close up: the model list across the top, the
     // Expand slider (its caption to its left) across the row under it, then the
-    // grids and Cutaway down the left and Model, Figures and Wireframe down
-    // the right.
+    // grid button and Cutaway down the left and Model and Figures down the
+    // right.
     private void ArrangeModelMenu()
     {
         Transform menu = modelMenu.transform;
@@ -190,13 +190,13 @@ public class PauseMenu : MonoBehaviour
         const float Left = 7f, Right = 20f, Middle = 13.5f, Cell = 120f, Both = 250f;
         const float TopRow = -5f;
         PlaceMenuItem(menu, "Detector Dropdown", Middle, TopRow, Both);
+        // (one grid button: GridMaker hides the other two; no edges button)
+        foreach (string gone in new[] { "5m Grid", "Toggle Full Grid", "Wireframe" })
+            if (menu.Find(gone) is Transform t) t.gameObject.SetActive(false);
         PlaceMenuItem(menu, "1m Grid", Left, TopRow - 2f * Row, Cell);
-        PlaceMenuItem(menu, "5m Grid", Left, TopRow - 3f * Row, Cell);
-        PlaceMenuItem(menu, "Toggle Full Grid", Left, TopRow - 3f * Row, Cell);
         PlaceMenuItem(menu, "Toggle Model", Right, TopRow - 2f * Row, Cell);
+        PlaceMenuItem(menu, "Toggle Cutaway", Left, TopRow - 3f * Row, Cell);
         PlaceMenuItem(menu, "Figures", Right, TopRow - 3f * Row, Cell);
-        PlaceMenuItem(menu, "Wireframe", Right, TopRow - 4f * Row, Cell);
-        PlaceMenuItem(menu, "Toggle Cutaway", Left, TopRow - 4f * Row, Cell);
 
         // The slider across its row, its caption to its left (as in Lite and
         // Desktop): the caption in the first CaptionWidth of the row.
