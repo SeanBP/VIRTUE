@@ -28,6 +28,11 @@ namespace VirtueCore.Tours
         void ClearEvent();
         // clocked: a transition's collision, on SetEventClock's seconds.
         void StartEvent(EventSettings settings, bool clocked);
+        // A file's scene (WorldTour): the one it opens at (its show and
+        // outlines; the loader starts it), and one arrived at with no
+        // transition (the scene left cleared and this one playing, in one step).
+        void OpenEvent(EventSettings settings) { }
+        void StepEvent(EventSettings settings) => StartEvent(settings, false);
         void SetEventClock(float seconds);
         void ShowText(TourText text);
         // The scene's clock and the event's HUD (TourView).
@@ -175,22 +180,42 @@ namespace VirtueCore.Tours
             if (!IsFree(first)) stage.PlaceCamera(StopPosition(first), StopFocus(first));
             yield return null;
             Arrive(first, s, true);
-            if (tour.world) Follow(first);
+        }
+
+        // A file opening at one of its scenes (the first, or the one it was
+        // left at): its show, outlines and camera in place at once; the
+        // loader starts it playing.
+        public void OpenAt(int stop)
+        {
+            StopFollowing();
+            if (scenes.Count == 0) return;
+            stop = Mathf.Clamp(stop, 0, scenes.Count - 1);
+            Stop = stop;
+            Moving = false;
+            plan.Clear();
+            stepAt = -1;
+            TourScene s = scenes[stop];
+            stage.Fade(s.model_settings, 0f);
+            if (!IsFree(stop)) stage.PlaceCamera(StopPosition(stop), StopFocus(stop));
+            stage.OpenEvent(s.event_settings);
+            Arrive(stop, s, false);
+            Follow(stop);
         }
 
         public IEnumerator Next() => tour.world ? WorldGo(1) : Go(1);
         public IEnumerator Back() => tour.world ? WorldGo(-1) : Go(-1);
 
-        // ---- a world file's scenes (WorldTour): every scene a stop, the one
+        // ---- a file's scenes (WorldTour): every scene a stop, the one
         // arrived at saying how (its WorldArrival, Sean 2026-12-31):
-        //   - none: its parts and event switch at once, the camera jumps to
-        //     its camera (none: stays);
+        //   - none: its parts and animated objects switch at once (the step
+        //     Next and Previous have always made), the camera jumps to its
+        //     camera (none: stays where the user has it);
         //   - Move: the parts fade and the camera makes the edition's move
         //     (in "seconds" if given); a scene without a camera fades only;
         //   - Path: the parts fade and the camera follows the path from
         //     wherever it is to the scene's camera.
-        // Its event starts on arrival. Pressed mid-move: on from the scene
-        // being approached.
+        // After a move its animated objects start on arrival. Pressed
+        // mid-move: on from the scene being approached.
         private IEnumerator WorldGo(int dir)
         {
             if (Stop < 0) yield break;
@@ -206,15 +231,20 @@ namespace VirtueCore.Tours
 #if VIRTUE_DEV
             if (Log) Debug.Log("[TourLog] world scene " + target + " arrival " + a.kind + (a.seconds > 0f ? " " + a.seconds + " s" : "") + " frame " + Time.frameCount);
 #endif
-            stage.ClearEvent();
-            ShowScene(s);
             if (a.kind == WorldArrival.Kind.Instant)
             {
                 stage.Fade(s.model_settings, 0f);
                 if (!free) stage.PlaceCamera(StopPosition(target), StopFocus(target));
-                yield return null;
+                stage.StepEvent(s.event_settings);
+                Stop = target;
+                Moving = false;
+                Arrive(target, s, false);
+                Follow(target);
+                yield break;
             }
-            else if (a.kind == WorldArrival.Kind.Move)
+            stage.ClearEvent();
+            ShowScene(s);
+            if (a.kind == WorldArrival.Kind.Move)
             {
                 float fade = a.seconds > 0f ? Mathf.Min(fadeSeconds, a.seconds) : fadeSeconds;
                 stage.Fade(s.model_settings, fade);
@@ -287,7 +317,7 @@ namespace VirtueCore.Tours
             double[] p = cs.FilePosition(tour.header), f = cs.FileFocus(tour.header);
             follower.tick = () =>
             {
-                if (!VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying) { StopFollowing(); return; }
+                if (!VirtueCore.SceneLoading.EventLoaderBase.ScenesPlaying) { StopFollowing(); return; }
                 double t = Shader.GetGlobalFloat(EventNowId);
                 for (int k = 0; k < 3; k++)
                 {

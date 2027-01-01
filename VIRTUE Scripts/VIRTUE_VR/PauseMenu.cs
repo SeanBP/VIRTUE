@@ -471,7 +471,7 @@ public class PauseMenu : MonoBehaviour
     // saved before the tour started.
     public void Reset()
     {
-        if (tourMaker != null && tourMaker.TourActive)
+        if (tourMaker != null && tourMaker.OldTourActive)
         {
             VirtueCore.Events.NameTagLabel.Shown = tourMaker.TagsBeforeTour;
             SavedSettings.ReloadScene();

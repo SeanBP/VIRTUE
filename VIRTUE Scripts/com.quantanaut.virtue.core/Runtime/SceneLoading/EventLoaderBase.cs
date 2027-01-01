@@ -269,7 +269,11 @@ namespace VirtueCore.SceneLoading
             clockStart = start_time;
             clockBase = 0f;
             clockSpeed = speed;
+            clockRestarted = true;
         }
+
+        // The clock was started since Update last looked at its speed.
+        private bool clockRestarted;
 
         // How event i is set to play, worked out as Update does once it plays
         // (its own speed and time before, else the file's; the speed slider):
@@ -593,13 +597,6 @@ namespace VirtueCore.SceneLoading
             if (FileSelection.FindExact(fileNames, resolved) < 0 && FileSelection.FindExact(hiddenFileNames, resolved) < 0)
                 return false;
 
-            // (a world that plays as a tour: the edition's tour player opens it)
-            if (WorldTourOpen != null && PlaysAsTour(FullPath(resolved)))
-            {
-                WorldTourOpen(resolved);
-                return true;
-            }
-
             filename = resolved;
             lastFilename = resolved;
             ShowCurrentSelection();
@@ -620,6 +617,7 @@ namespace VirtueCore.SceneLoading
             iEvt = Mathf.Clamp(SavedSettings.GetInt(IndexKey, 0), 0, Mathf.Max(0, count - 1));
             SetHUD(inTour);
 
+            OpenScenes();
             if (autoAnimate) AnimateHits();
         }
 
@@ -740,12 +738,15 @@ namespace VirtueCore.SceneLoading
                 }
             }
             string json = null;
-            if (!loadingEvent && !Quiet && !(inTour && (tourView == null || !tourView.hud)))
+            // (an old tour's scene shows a HUD only if it says so; a file's
+            // scene unless it says not)
+            bool hudOff = inTour ? tourView == null || !tourView.hud : tourView != null && !tourView.hud;
+            if (!loadingEvent && !Quiet && !hudOff)
             {
                 Event_Data d = eventPlayback != null && iEvt >= 0 && iEvt < eventPlayback.Length ? eventPlayback[iEvt] : null;
                 json = hasEventContent ? d?.hud_json : headerHud;
             }
-            VirtueCore.Shared.EventHud.Show(json, inTour ? tourView?.hide : null);
+            VirtueCore.Shared.EventHud.Show(json, tourView?.hide);
         }
 
         // For the platformer: plays event `index` of `file` once, if that file is
@@ -759,6 +760,7 @@ namespace VirtueCore.SceneLoading
             if (hitObjects == null || index < 0 || index >= hitObjects.Length)
                 return false;
             quietShowing = true;
+            stepCleared = false;
             AnimateEvent(new EventSettings { index = index, time_before = timeBeforeCollision, speed = speed });
             return true;
         }
@@ -787,17 +789,73 @@ namespace VirtueCore.SceneLoading
         {
             sceneClocked = false;
             if (animateEventCoroutine != null) StopCoroutine(animateEventCoroutine);
-            animateEventCoroutine = StartCoroutine(ClearTourEventCoroutine());
+            animateEventCoroutine = null;
+            // (a file's scene left for the next: whether that one plays on
+            // arrival is whether this one was playing -- after Clear Event
+            // the next stays cleared, until Replay)
+            if (!inTour && !stepCleared)
+            {
+                stepCleared = true;
+                stepResume = animating;
+            }
+            // (at once when nothing is being cleared, so the scene is
+            // cleared in the frame its move starts)
+            if (activeCoroutines == 0 && !loadingEvent) ClearForStep();
+            else animateEventCoroutine = StartCoroutine(ClearTourEventCoroutine());
         }
 
         private IEnumerator ClearTourEventCoroutine()
         {
             yield return new WaitUntil(() => activeCoroutines == 0);
+            ClearForStep();
+            animateEventCoroutine = null;
+        }
+
+        private void ClearForStep()
+        {
             tourAfter = float.NaN;
             tourLoop = false;
-            StartClearHits();
+            ClearHitsNow();
             ApplyStop(null);
-            animateEventCoroutine = null;
+        }
+
+        // Between a scene being cleared for a move to the next and that one's
+        // arrival (ClearTourEvent): whether it plays when the camera arrives.
+        private bool stepCleared, stepResume;
+
+        // A file's scene arrived at with no transition: the step Next,
+        // Previous and Loop: All have always made -- the scene left is
+        // cleared, the one arrived at plays from its start (after Clear
+        // Event it stays cleared, its text and its own static objects shown,
+        // until Replay) -- with the scene's show and outlines.
+        public void StepEvent(EventSettings settings)
+        {
+            if (settings == null || loadingEvent || hitObjects == null || settings.index < 0 || settings.index >= hitObjects.Length) return;
+            // (something still being cleared: once it has been)
+            if (activeCoroutines != 0)
+            {
+                AnimateEvent(settings);
+                return;
+            }
+            sceneClocked = false;
+            if (animateEventCoroutine != null) { StopCoroutine(animateEventCoroutine); animateEventCoroutine = null; }
+            if (stepCleared)
+            {
+                stepCleared = false;
+                animating = stepResume;
+            }
+            StartCoroutine(ClearHitsCoroutine(iEvt));
+            iEvt = settings.index;
+            ApplyStop(settings.filtered ? settings : null);
+            if (animating) RestartClock();
+        }
+
+        // The scene a file opens at: its show and outlines (the loader
+        // starts it playing).
+        public void OpenEvent(EventSettings settings)
+        {
+            if (settings == null) return;
+            ApplyStop(settings.filtered ? settings : null);
         }
 
         // What a tour stop shows of the event's objects and outlines
@@ -824,24 +882,36 @@ namespace VirtueCore.SceneLoading
         {
             yield return new WaitUntil(() => activeCoroutines == 0);
 
-            StartClearHits();
+            // (a file's scene arrived at after a move: whether it plays;
+            // already cleared when the move began)
+            bool play = inTour || !stepCleared || stepResume;
+            bool cleared = !inTour && stepCleared && !animating;
+            stepCleared = false;
+            if (!cleared)
+            {
+                ClearHitsNow();
 
-            yield return new WaitUntil(() => activeCoroutines == 0);
+                yield return new WaitUntil(() => activeCoroutines == 0);
+            }
 
-            // Apply per-scene event settings
-            timeBeforeCollision = settings.time_before;
-            speed = settings.speed;
-            tourAfter = settings.time_after;
-            tourLoop = settings.loop;
+            // An old tour's scene sets its own timing; a file's scenes play
+            // on their own clocks (Update).
+            if (inTour)
+            {
+                timeBeforeCollision = settings.time_before;
+                speed = settings.speed;
+                tourAfter = settings.time_after;
+                tourLoop = settings.loop;
+            }
 
             if (settings.index != -1)
             {
                 iEvt = settings.index;
 
-                // (a 4.0.0 tour's stop: its objects.show / objects.outline for the event's objects)
+                // (the scene's show and outlines for its animated objects)
                 ApplyStop(settings.filtered ? settings : null);
                 if (inTour) VirtueCore.Models.EventModel.SetNoEvent(false);
-                AnimateHits();
+                if (play) AnimateHits();
             }
             else
             {
@@ -961,6 +1031,19 @@ namespace VirtueCore.SceneLoading
             // A restore that's replaced doesn't apply to whatever comes next.
             restoringSettings = false;
 
+            // The file's scenes go with it: their stepper stops, and what
+            // the scene showing picked, outlined and hid is forgotten.
+            if (ScenesPlaying)
+            {
+                ScenesClosed?.Invoke();
+                if (animateEventCoroutine != null) { StopCoroutine(animateEventCoroutine); animateEventCoroutine = null; }
+                sceneClocked = false;
+                tourView = null;
+                ApplyStop(null);
+            }
+            stepCleared = false;
+            if (!inTour) loadedWorld = null;
+
             if (activeLoadCoroutine != null)
             {
                 StopCoroutine(activeLoadCoroutine);
@@ -1013,20 +1096,6 @@ namespace VirtueCore.SceneLoading
             // objects it chases, even when that file is already loaded.
             bool reload = reloadModelToo;
             reloadModelToo = false;
-            // (a world that plays as a tour: the edition's tour player loads
-            // it; picking another file ends the one playing)
-            if (!loadingTour && WorldTourOpen != null && !String.Equals(filename, lastFilename))
-            {
-                if (WorldTourPlaying) WorldTourClose?.Invoke();
-                if (PlaysAsTour(FullPath(filename)))
-                {
-                    // (filename back to the file loaded: LoadTourFile loads the pick)
-                    string picked = filename;
-                    filename = lastFilename;
-                    WorldTourOpen(picked);
-                    return;
-                }
-            }
             if (!String.Equals(filename, lastFilename))
             {
                 lastFilename = filename;
@@ -1354,10 +1423,20 @@ namespace VirtueCore.SceneLoading
             {
                 RestoreSavedPlayback();
             }
-            else if (autoAnimate && !Quiet)
+            else
             {
-                AnimateHits();
+                OpenScenes();
+                if (autoAnimate && !Quiet) AnimateHits();
             }
+        }
+
+        // The file's scenes have loaded: the edition's stepper takes the
+        // one it opens at (ScenesOpened).
+        private void OpenScenes()
+        {
+            if (inTour || ScenesOpened == null || loadedWorld?.events == null || loadedWorld.events.Count == 0) return;
+            if (hitObjects == null || loadedWorld.events.Count != hitObjects.Length) return;
+            ScenesOpened(filename, iEvt);
         }
 
         private void ReportEventLoadError(Exception ex, int eventIndex)
@@ -1635,9 +1714,6 @@ namespace VirtueCore.SceneLoading
         {
             // The selected event's still objects (model parts) shown.
             VirtueCore.Models.EventModel.Select(iEvt);
-            // (nothing loaded yet: a world that plays as a tour is still
-            // on its way, WorldTourOpen)
-            if (WorldTourPlaying && eventPlayback == null) return;
             if (loadingEvent == false)
             {
                 // Its units (an event of its own units) on the clock and grid.
@@ -1678,15 +1754,33 @@ namespace VirtueCore.SceneLoading
                 }
                 float evtAfter = own != null ? EventHeaderMath.Own(own.time_after, FileAfterOf(iEvt), EventHeaderMath.MaxTime) : FileAfterOf(iEvt);
                 timeAfterCollision = inTour && !float.IsNaN(tourAfter) ? tourAfter : evtAfter;
+#if VIRTUE_DEV
+                // (probes: each scene's clock as it plays)
+                if (VirtueCore.Tours.TourRunner.Log && animating && (devClockEvt != iEvt || devClockSpeed != speed))
+                {
+                    devClockEvt = iEvt;
+                    devClockSpeed = speed;
+                    UnityEngine.Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "[TourLog] clock scene {0}: before {1} speed {2} after {3} (own {4} {5} {6}; file {7} {8} {9})", iEvt, timeBeforeCollision, speed, timeAfterCollision,
+                        own != null ? own.time_before : float.NaN, own != null ? own.speed : float.NaN, own != null ? own.time_after : float.NaN, fileBefore, fileSpeed, fileAfter));
+                }
+#endif
 
                 // The speed changed (the slider moved): the clock carries on
                 // from where it is at the new speed.
+                // (a clock just started takes its event's speed from its
+                // start: the event before may have had another, and a frame
+                // at that one would put this clock well ahead or behind)
                 if (speed != clockSpeed)
                 {
-                    clockBase = EventClock();
-                    clockStart = VirtueCore.Events.EventClock.PlayTime;
+                    if (!clockRestarted)
+                    {
+                        clockBase = EventClock();
+                        clockStart = VirtueCore.Events.EventClock.PlayTime;
+                    }
                     clockSpeed = speed;
                 }
+                clockRestarted = false;
 
                 ShowLoop();
 
@@ -1715,12 +1809,21 @@ namespace VirtueCore.SceneLoading
                                 // Round to the same event (a one-event file): start
                                 // it again in place, without the clear that takes
                                 // frames and blanks the screen (RestartEventInPlace).
+                                // Another scene: the step Next makes (its camera,
+                                // show and transition: SceneStep).
                                 int nextEvt = (iEvt + 1) % hitObjects.Length;
-                                if (nextEvt == iEvt) RestartEventInPlace(iEvt);
-                                else StartCoroutine(ClearHitsCoroutine(iEvt));
-                                RestartClock();
+                                if (nextEvt == iEvt)
+                                {
+                                    RestartEventInPlace(iEvt);
+                                    RestartClock();
+                                }
+                                else if (!(ScenesPlaying && SceneStep != null && SceneStep(1)))
+                                {
+                                    StartCoroutine(ClearHitsCoroutine(iEvt));
+                                    RestartClock();
+                                    iEvt = nextEvt;
+                                }
                                 elapsedTime = EventClock();
-                                iEvt = nextEvt;
                             }
                         }
                         else if (EventRepeats && elapsedTime > timeBeforeCollision + timeAfterCollision &&
@@ -1759,37 +1862,37 @@ namespace VirtueCore.SceneLoading
             }
         }
 
-        // ---- worlds that play as tours (VirtueCore.Tours.WorldTour): the
-        // edition's tour player takes them (Sean 2026-12-31, tours merged
-        // into worlds). Set by the edition; null where it has none.
-        //   WorldTourOpen(file): a world with scene cameras or overrides was
-        //     picked; the edition loads and plays it (LoadTourFile).
-        //   WorldTourClose(): another file was picked while one plays.
-        //   SceneStep(dir): Next (1) / Previous (-1) while one plays; true
-        //     if it took the step.
-        public static System.Action<string> WorldTourOpen;
-        public static System.Action WorldTourClose;
+        // ---- a file's scenes (VirtueCore.Tours.WorldTour): every file plays
+        // the same way (Sean 2027-01-01: there are no tours, only scenes
+        // whose camera is fixed and scenes whose camera is free). The file
+        // loads here, as any file; the edition's stepper (its TourMaker, a
+        // TourRunner's stage) then takes each scene's camera, show, outlines
+        // and transition as the scenes are stepped through. Set by the
+        // edition; null where it has none.
+        //   ScenesOpened(file, scene): a file's scenes have loaded, and
+        //     `scene` is about to play.
+        //   ScenesClosed(): the file goes (another loads, or none).
+        //   SceneStep(dir): Next (1) / Previous (-1), and Loop: All's move
+        //     on at a scene's end; true if it took the step.
+        public static System.Action<string, int> ScenesOpened;
+        public static System.Action ScenesClosed;
         public static System.Func<int, bool> SceneStep;
-        public static bool WorldTourPlaying;
+        public static bool ScenesPlaying;
 
-        // The world as loaded (for WorldTour.FromWorld).
+#if VIRTUE_DEV
+        private int devClockEvt = -1;
+        private float devClockSpeed = -1f;
+#endif
+
+        // The file as loaded (for WorldTour.FromWorld).
         public EventDataWrapper LoadedWorld => loadedWorld;
         private EventDataWrapper loadedWorld;
 
-        // Whether a file plays as a tour (its scenes give cameras or
-        // overrides), read without parsing it. False if it can't be read.
-        public static bool PlaysAsTour(string fullPath)
-        {
-            if (string.IsNullOrEmpty(fullPath) || !VirtueCore.Shared.SceneFiles.IsScenePath(fullPath)) return false;
-            try { return VirtueCore.Shared.SceneFormat.HasSceneView(MemoryFiles.ReadAllText(fullPath)); }
-            catch (Exception) { return false; }
-        }
-
         public void NextEvent()
         {
-            if (WorldTourPlaying && SceneStep != null && SceneStep(1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
+                if (ScenesPlaying && SceneStep != null && SceneStep(1)) return;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt++;
                 if (iEvt == hitObjects.Length)
@@ -1810,9 +1913,9 @@ namespace VirtueCore.SceneLoading
 
         public void PreviousEvent()
         {
-            if (WorldTourPlaying && SceneStep != null && SceneStep(-1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
+                if (ScenesPlaying && SceneStep != null && SceneStep(-1)) return;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt--;
                 if (iEvt == -1)
@@ -1919,6 +2022,8 @@ namespace VirtueCore.SceneLoading
                 animating = true;
                 RestartClock();
             }
+            // (asked for during a move to another scene: that one plays)
+            if (stepCleared) stepResume = true;
         }
         public void LoadHits()
         {
@@ -1934,7 +2039,16 @@ namespace VirtueCore.SceneLoading
             }
         }
 
+        // Clear Event: the current event's animated objects go, and nothing
+        // plays until Replay.
         public void StartClearHits()
+        {
+            // (asked for during a move to another scene: that one stays cleared)
+            if (stepCleared) stepResume = false;
+            ClearHitsNow();
+        }
+
+        private void ClearHitsNow()
         {
             if (activeCoroutines == 0 && loadingEvent == false)
             {

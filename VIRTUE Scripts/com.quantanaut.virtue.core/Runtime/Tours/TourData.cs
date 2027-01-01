@@ -169,6 +169,9 @@ namespace VirtueCore.Tours
         [System.NonSerialized] public bool linesFollowButton;
         [System.NonSerialized] public List<string> line_off_groups = new List<string>();
         [System.NonSerialized] public List<string> label_groups = new List<string>();
+        // A file's scene that picks nothing: every object shows, as built
+        // (nothing to fade unless the scene before left some out).
+        [System.NonSerialized] public bool plain;
 
         public bool HasComponents => components.Count > 0 || component_groups.Count > 0;
     }

@@ -63,12 +63,13 @@ public static class PlatformerSetup
                     fireworks = EventFile;
                 if (!string.IsNullOrEmpty(fireworks)) eventLoader.PlayEventOnce(fireworks, i);
             },
-            codeBlocked = () => (tourMaker != null && tourMaker.TourActive) || RecordingHooks.Rendering,
+            // (not while a scene's camera holds the view: the platformer needs the user's own)
+            codeBlocked = () => (tourMaker != null && tourMaker.CameraHeld) || RecordingHooks.Rendering,
             tokenTexture = Resources.Load<Texture2D>("PlatformerToken"),
             hudAnchor = hudAnchor,
             start = () =>
             {
-                if (tourMaker != null && tourMaker.TourActive) return;
+                if (tourMaker != null && tourMaker.CameraHeld) return;
                 // Where the platformer's files are locked in the build, the
                 // code opens them in memory only (MemoryFiles): nothing is
                 // written until the passphrase its finish_text gives is typed.

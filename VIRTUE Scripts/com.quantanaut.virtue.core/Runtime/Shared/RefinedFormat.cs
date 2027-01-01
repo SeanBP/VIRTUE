@@ -34,10 +34,10 @@ namespace VirtueCore.Shared
         public static bool Is(Dictionary<string, object> root) => root != null && refined.TryGetValue(root, out _);
 
         // Files whose scenes all show everything but the shapes' edges (the
-        // scenes entry's "show", e.g. "**/* && !**/Wireframe", and nothing
-        // else that makes a file play as a tour): read as a file without a
-        // show whose shapes have no edges, its includes' too, so it plays
-        // as worlds always have and no edge is built.
+        // scenes entry's "show", e.g. "**/* && !**/Wireframe", and no scene
+        // with another): the same picture without the work -- read as a
+        // file without a show whose shapes have no edges, its includes'
+        // too, so no edge is built only to be left out.
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object> edgesOff =
             new System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object>();
 
@@ -64,20 +64,18 @@ namespace VirtueCore.Shared
             return !other && whole && !edges;
         }
 
-        // Whether a refined file with that show in its scenes entry plays
-        // plainly: nothing else in it asks for a camera, a move or a pick.
-        private static bool PlaysPlain(Dictionary<string, object> root, List<object> defs, Dictionary<string, object> scenesEntry, Dictionary<string, object> aliases)
+        // Whether a refined file's scenes all show everything but edges:
+        // that show in its scenes entry, and no other pick in it.
+        private static bool ShowsAllButEdges(Dictionary<string, object> root, List<object> defs, Dictionary<string, object> scenesEntry, Dictionary<string, object> aliases)
         {
             if (scenesEntry == null || !(scenesEntry.TryGetValue("show", out object sv) && sv is string show && EdgesOffShow(show, aliases))) return false;
-            if (scenesEntry.ContainsKey("camera")) return false;
             foreach (object x in defs)
                 if (x is Dictionary<string, object> e && e != scenesEntry && e.TryGetValue("type", out object t) && t as string == "events" &&
-                    (e.ContainsKey("camera") || e.ContainsKey("show"))) return false;
+                    e.ContainsKey("show")) return false;
             if (root.TryGetValue("events", out object ev) && ev is List<object> scenes)
                 foreach (object x in scenes)
                 {
                     if (!(x is Dictionary<string, object> s)) continue;
-                    if (s.ContainsKey("camera")) return false;
                     if (s.TryGetValue("show", out object ss) && !(ss is string own && EdgesOffShow(own, aliases))) return false;
                 }
             return true;
@@ -176,7 +174,7 @@ namespace VirtueCore.Shared
             // (the scenes entry: units and scale are the file's; its clock,
             // camera and show every scene's)
             // (a file that only leaves out edges: no show, no edges)
-            bool noEdges = defs != null && PlaysPlain(root, defs, scenesEntry, aliases);
+            bool noEdges = defs != null && ShowsAllButEdges(root, defs, scenesEntry, aliases);
             if (noEdges)
             {
                 edgesOff.Add(root, root);

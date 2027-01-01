@@ -497,6 +497,9 @@ namespace VirtueCore.SceneLoading
 
         // Part lookups for ComponentFade, kept for the current model.
         private ComponentFade.Cache componentFadeCache;
+        // The built objects a scene's picks were last applied to (null: none
+        // since they were built, or a scene that picks nothing since).
+        private GameObject sceneViewParts;
 
         private IEnumerator ActivateComponentsCoroutine(ModelSettings modelSettings, float seconds)
         {
@@ -504,8 +507,17 @@ namespace VirtueCore.SceneLoading
             while (loadingModel)
                 yield return null;
 
+            // A scene that picks nothing shows the objects as they were
+            // built: nothing to do, unless a scene before it left some out
+            // of these same objects.
+            if (modelSettings.plain && (sceneViewParts == null || !ReferenceEquals(sceneViewParts, activeModel))) yield break;
+            sceneViewParts = modelSettings.plain ? null : activeModel;
+
+            // (a scene shown at once -- the one a file opens at -- isn't
+            // left showing every object while the lookups are made)
             if (componentFadeCache == null || !componentFadeCache.Matches(detectorParts))
-                yield return ComponentFade.BuildCache(detectorParts, cache => componentFadeCache = cache);
+                yield return ComponentFade.BuildCache(detectorParts, cache => componentFadeCache = cache,
+                                                      seconds <= 0f ? 1000f : ComponentFade.DefaultFrameBudgetMs);
 
             bool activateAll = modelSettings.all_components;
 
@@ -597,6 +609,7 @@ namespace VirtueCore.SceneLoading
             // (only listed objects have tags in a tour: NameTagLabel.TourStaticTags),
             // fading in and out with the parts and lines.
             VirtueCore.Events.ModelNameTag.TourFadeSeconds = seconds;
+            VirtueCore.Events.ModelNameTag.SceneFadeSeconds = seconds;
             for (int i = 0; i < nameTagObjects.Count; i++)
                 if (nameTagObjects[i] != null && nameTagObjects[i].TryGetComponent(out VirtueCore.Events.ModelNameTag tag))
                 {
@@ -613,6 +626,9 @@ namespace VirtueCore.SceneLoading
             // Spread over frames within a budget, so a scene that changes many
             // parts doesn't stall the camera moving to it.
             yield return ComponentFade.Fade(componentFadeCache, meshTargets, lineTargets, seconds);
+            // (the fade over: the Show Text button's tags show and hide at once)
+            if (seconds > 0f) yield return new WaitForSeconds(seconds);
+            VirtueCore.Events.ModelNameTag.SceneFadeSeconds = 0f;
         }
 
 
@@ -1367,6 +1383,8 @@ namespace VirtueCore.SceneLoading
             {
                 lineObjects[i].SetActive(!lineObjects[i].activeSelf);
             }
+            // (changed outside a scene's fade: its lookups are read again)
+            componentFadeCache = null;
             if (wireOn)
             {
                 wireText.text = "Show Wireframe";

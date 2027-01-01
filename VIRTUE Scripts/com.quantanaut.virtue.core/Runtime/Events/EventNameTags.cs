@@ -68,17 +68,15 @@ namespace VirtueCore.Events
             set
             {
                 inTour = value;
-                if (!value) { TourTags = TourEventTags = false; TourStaticTags = null; WorldTour = false; }
+                if (!value) { TourTags = TourEventTags = false; TourStaticTags = null; }
             }
         }
 
-        // A world playing as a tour (VirtueCore.Tours.WorldTour): labels
-        // follow the button as in any world, each scene's overrides hiding
-        // some (EventLabels.TagsShown, ModelNameTag.TourOn).
-        public static bool WorldTour { get; set; }
-
-        // The world's scene showing forces some labels on (its overrides'
-        // "show": true), whatever the button says (EventLabels.SetStop).
+        // In every file (outside an old tour) labels follow the button; the
+        // scene showing may hide some with the objects it leaves out
+        // (EventLabels.TagsShown, ModelNameTag.TourOn) and force some on,
+        // whatever the button says (its "show" picking labels:
+        // EventLabels.SetStop).
         public static bool ForcedAny { get; set; }
 
         // The playing tour's lists (ComponentMakerBase.LoadTourFile): whether
@@ -91,7 +89,7 @@ namespace VirtueCore.Events
         // Whether name tags may show (and so are worth making) right now:
         // outside tours, the button's; in a tour, whether it lists any (each
         // object's own: ModelNameTag.TourOn, EventLabels.TagsShown).
-        public static bool Visible => InTour && !WorldTour ? TourTags : Shown || WorldTour && ForcedAny;
+        public static bool Visible => InTour ? TourTags : Shown || ForcedAny;
 
         // o: the object labelled, for its label's style (name_size, name_color).
         public NameTagLabel(string name, EventObject o = null)
@@ -492,16 +490,18 @@ namespace VirtueCore.Events
         private VirtueCore.Shared.TextFormula formula;   // (its text, when it changes with time)
 
         // The file object the tag is for (a field part's member, or the
-        // part's own), and, in a tour, whether the scene lists and shows it.
+        // part's own), and whether the scene showing shows it (every tag,
+        // until a scene leaves some out: ActivateComponents).
         public VirtueCore.Models.Components Source { get; set; }
-        public bool TourOn { get; set; }
-        // A world's scene forces it on ("show": true in its overrides).
+        public bool TourOn { get; set; } = true;
+        // The scene showing forces it on, whatever the Show Text button says.
         public bool TourForced { get; set; }
 
-        // In a tour a model tag fades in or out over the scene's fade, with
-        // its parts and lines (set by ActivateComponents); elsewhere it shows
-        // or hides at once, with the Show Text button.
+        // A model tag fades in or out over a scene's fade, with its parts
+        // and lines (set by ActivateComponents for the fade's length);
+        // otherwise it shows or hides at once, with the Show Text button.
         public static float TourFadeSeconds { get; set; } = 0.5f;
+        public static float SceneFadeSeconds { get; set; }
 
         public void Set(Transform part, string label, Vector3 at, Vector3 end, bool stepped)
         {
@@ -533,11 +533,11 @@ namespace VirtueCore.Events
                 Destroy(gameObject);
                 return;
             }
-            bool picked = !NameTagLabel.InTour || (NameTagLabel.WorldTour ? NameTagLabel.Shown && TourOn || TourForced : TourOn);
+            bool picked = NameTagLabel.InTour ? TourOn : NameTagLabel.Shown && TourOn || TourForced;
             bool on = NameTagLabel.Visible && picked &&
                       part.gameObject.activeInHierarchy && (partRenderer == null || partRenderer.enabled);
             float target = on ? 1f : 0f;
-            float fade = NameTagLabel.InTour ? TourFadeSeconds : 0f;
+            float fade = NameTagLabel.InTour ? TourFadeSeconds : SceneFadeSeconds;
             alpha = fade > 0f ? Mathf.MoveTowards(alpha, target, Time.deltaTime / fade) : target;
             if (alpha <= 0f)
             {

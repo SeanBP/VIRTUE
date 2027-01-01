@@ -4,32 +4,20 @@ using VirtueCore.Shared;
 
 namespace VirtueCore.Tours
 {
-    // A world file's scenes as a tour plays them (tours merged into worlds,
-    // Sean 2026-12-31): scene i is stop i, playing the world's scene i. A
-    // scene's "camera" (SceneFormat.CompiledCamera) locks the view there; a
-    // scene without one is a free stop (CameraSettings.free). Its
+    // A file's scenes as the scene stepper (TourRunner) steps through them
+    // (Sean 2027-01-01: every file plays the same way; a scene's camera is
+    // fixed or free): scene i is stop i, playing the file's scene i. A
+    // scene's "camera" (SceneFormat.CompiledCamera) holds the view there; a
+    // scene without one leaves it to the user (CameraSettings.free). Its
     // "transition" (WorldArrival) says how it is arrived at: at once, the
-    // tour move, or a path (TourRunner). Its overrides (SceneFormat.SceneViewStrings)
-    // pick what shows and what is outlined, static and animated objects
-    // alike. Nothing is loaded again: the world already is.
+    // standard move, or a path. Its show and overrides
+    // (SceneFormat.SceneViewStrings) pick what shows and what is outlined,
+    // static and animated objects alike; a scene that picks nothing shows
+    // everything (ModelSettings.plain). Its clock, and when it moves on,
+    // are the loader's (EventLoaderBase: the Loop button). Nothing is
+    // loaded again: the file already is.
     public static class WorldTour
     {
-        // Whether a world plays as a tour: any scene with a camera or
-        // overrides. Others play as worlds always have.
-        public static bool Plays(EventDataWrapper world)
-        {
-            if (world?.events == null) return false;
-            foreach (EventData e in world.events)
-            {
-                Event_Data d = e?.event_data;
-                if (d == null) continue;
-                if (!string.IsNullOrEmpty(d.camera_json) || !string.IsNullOrEmpty(d.transition_json) || !string.IsNullOrEmpty(d.override_show) ||
-                    !string.IsNullOrEmpty(d.override_outline_on) || !string.IsNullOrEmpty(d.override_outline_off) ||
-                    !string.IsNullOrEmpty(d.override_label_show)) return true;
-            }
-            return false;
-        }
-
         public static TourFile FromWorld(EventDataWrapper world, string path)
         {
             var tour = new TourFile
@@ -45,13 +33,15 @@ namespace VirtueCore.Tours
                 scenes = new List<TourScene>(),
                 world = true,
             };
-            Header h = world.header;
             for (int i = 0; i < world.events.Count; i++)
             {
                 Event_Data d = world.events[i]?.event_data ?? new Event_Data();
                 var s = new TourScene();
                 string show = string.IsNullOrEmpty(d.override_show) ? SceneFormat.AnyDepthAll : d.override_show;
+                bool plain = string.IsNullOrEmpty(d.override_show) && string.IsNullOrEmpty(d.override_outline_on) &&
+                             string.IsNullOrEmpty(d.override_outline_off) && string.IsNullOrEmpty(d.override_label_show);
                 // (static objects: what shows, and the outlines asked for)
+                s.model_settings.plain = plain;
                 s.model_settings.component_groups.Add(show);
                 s.model_settings.linesFollowButton = true;
                 if (!string.IsNullOrEmpty(d.override_outline_on)) s.model_settings.line_groups.Add(d.override_outline_on);
@@ -60,11 +50,7 @@ namespace VirtueCore.Tours
                 // (its animated objects: the scene's own event)
                 EventSettings es = s.event_settings;
                 es.index = i;
-                es.time_before = Pick(d.time_before, h != null ? h.time_before : -1f, es.time_before);
-                es.speed = Pick(d.speed, h != null ? h.speed : -1f, es.speed);
-                float after = Pick(d.time_after, h != null ? h.time_after : -1f, -1f);
-                es.time_after = after >= 0f ? after : float.NaN;
-                es.filtered = true;
+                es.filtered = !plain;
                 es.show.Add(show);
                 if (!string.IsNullOrEmpty(d.override_outline_on)) es.outline.Add(d.override_outline_on);
                 if (!string.IsNullOrEmpty(d.override_label_show)) es.label_show.Add(d.override_label_show);
@@ -104,14 +90,10 @@ namespace VirtueCore.Tours
                 // (the clock starts as the camera arrives; no text box: on-screen
                 // text is the scene's HUD)
                 s.wait = true;
-                s.loop = false;
-                es.loop = false;
                 tour.scenes.Add(s);
             }
             return tour;
         }
-
-        private static float Pick(float own, float file, float fallback) => own >= 0f ? own : file >= 0f ? file : fallback;
 
         private static System.Func<double, double>[] Formulas(Dictionary<string, object> d, string key, Dictionary<string, double> constants)
         {

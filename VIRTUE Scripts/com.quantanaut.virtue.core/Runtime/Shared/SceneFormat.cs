@@ -4287,52 +4287,6 @@ namespace VirtueCore.Shared
             return c == null ? text : new string(c);
         }
 
-        // Whether a world gives any scene a "camera" or "override" (so it
-        // plays as a tour, WorldTour), read without parsing it: any key of
-        // those names (old tours, *.vtour.json, aren't worlds).
-        public static bool HasSceneView(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return false;
-            if (text.IndexOf("\"camera\"", StringComparison.Ordinal) < 0 && text.IndexOf("\"override\"", StringComparison.Ordinal) < 0 &&
-                text.IndexOf("\"transition\"", StringComparison.Ordinal) < 0 && text.IndexOf("\"show\"", StringComparison.Ordinal) < 0) return false;
-            int n = text.Length;
-            for (int i = 0; i < n; i++)
-            {
-                if (text[i] != '"') continue;
-                int j = i + 1;
-                while (j < n && text[j] != '"') j += text[j] == '\\' ? 2 : 1;
-                if (j >= n) break;
-                int len = j - i - 1;
-                if (len == 4 || len == 6 || len == 8 || len == 10)
-                {
-                    string w = text.Substring(i + 1, len);
-                    if (w == "camera" || w == "override" || w == "transition" || w == "show")
-                    {
-                        int k = j + 1;
-                        while (k < n && char.IsWhiteSpace(text[k])) k++;
-                        if (k < n && text[k] == ':')
-                        {
-                            if (len != 4) return true;
-                            // (the refined layout's "show" is a tag expression,
-                            // a string; an override entry's is true or false)
-                            k++;
-                            while (k < n && char.IsWhiteSpace(text[k])) k++;
-                            if (k < n && text[k] == '"')
-                            {
-                                // (one that only leaves out the shapes' edges
-                                // plays as a world always has: RefinedFormat.EdgesOff)
-                                int q = text.IndexOf('"', k + 1);
-                                if (q < 0 || text.IndexOf('\\', k + 1, q - k - 1) >= 0 || !RefinedFormat.EdgesOffShow(text.Substring(k + 1, q - k - 1)))
-                                    return true;
-                            }
-                        }
-                    }
-                }
-                i = j;
-            }
-            return false;
-        }
-
         // The top level's keys, in order, read without parsing the values.
         public static List<string> TopLevelKeys(string text)
         {

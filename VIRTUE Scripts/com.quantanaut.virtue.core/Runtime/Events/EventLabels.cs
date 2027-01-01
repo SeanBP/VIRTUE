@@ -233,24 +233,23 @@ namespace VirtueCore.Events
         // the stop's objects.show picks by their own tags, of objects it shows.
         public static bool TagsShown(int label)
         {
-            if (!NameTagLabel.InTour) return true;
-            if (!filtering) return false;
+            // (no scene picks: every label, in a file; none, in an old tour)
+            if (!filtering) return !NameTagLabel.InTour;
             if (tagged == null || label >= tagged.Length) Work();
             if (label < 0 || label >= tagged.Length) return false;
-            // (a world's scene: the button's labels, less those hidden, and
+            // (a file's scene: the button's labels, less those hidden, and
             // those forced on)
-            if (NameTagLabel.WorldTour) return NameTagLabel.Shown && tagged[label] || forced[label];
+            if (!NameTagLabel.InTour) return NameTagLabel.Shown && tagged[label] || forced[label];
             return tagged[label];
         }
 
         // The same for an event's still part (EventModel).
         public static bool TagsPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null, string[] labelTags = null)
         {
-            if (!NameTagLabel.InTour) return true;
-            if (!filtering) return false;
+            if (!filtering) return !NameTagLabel.InTour;
             Entry e = Part(name, tags, include, referenced, refTags);
             e.labelTags = labelTags != null && labelTags.Length > 0 ? labelTags : null;
-            // (a world's scene: the button is applied as the tag draws,
+            // (a file's scene: the button is applied as the tag draws,
             // ModelNameTag; those forced on are ForcedPart's)
             return Matches(e, show) && LabelPicked(e, show);
         }
@@ -260,7 +259,7 @@ namespace VirtueCore.Events
         // (ModelNameTag.TourForced).
         public static bool ForcedPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null, string[] labelTags = null)
         {
-            if (!NameTagLabel.InTour || !NameTagLabel.WorldTour || !filtering || labelShow == null) return false;
+            if (NameTagLabel.InTour || !filtering || labelShow == null) return false;
             Entry e = Part(name, tags, include, referenced, refTags);
             e.labelTags = labelTags != null && labelTags.Length > 0 ? labelTags : null;
             return Matches(e, show) && LabelPicked(e, labelShow);

@@ -50,140 +50,103 @@ public class TourMaker : MonoBehaviour, ITourStage
     private Coroutine activeTourLoadCoroutine;
     private int tourLoadToken = 0;
 
-    // ---- Autoplay ----
-    // How long autoplay stays on a scene, counted from when the camera
-    // arrives: the scene's "autoplay_seconds" in the tour file, else
-    // TourScene.DefaultAutoplaySeconds (10 s).
-
-    private bool autoplay;
-    private Coroutine autoplayTimer;
     // The camera has reached the current scene (its move is over).
     private bool sceneArrived;
-    private Button autoplayButton;
-    private Image autoplayIcon;
-    private Text autoplayLabel;
-    private Sprite playSprite, pauseSprite;
-    private static readonly Color AutoplayOnTint = new Color(0.78f, 0.93f, 0.78f, 1f);
 
     void Awake()
     {
-        // Before PauseMenu.Start records the tour menu's position.
-        BuildAutoplayButton();
-        // (before any Start: the saved world may load at startup)
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourOpen = StartWorldTour;
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourClose = EndWorldTour;
-        VirtueCore.SceneLoading.EventLoaderBase.SceneStep = WorldTourStep;
+        // (before any Start: the saved file may load at startup)
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesOpened = OpenScenes;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesClosed = CloseScenes;
+        VirtueCore.SceneLoading.EventLoaderBase.SceneStep = StepScene;
         // (the camera buttons greyed out while a scene's camera holds the view)
         VirtueCore.Shared.CameraButtonLock.Locked = () => this != null && CameraHeld;
     }
 
     void OnDestroy()
     {
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourOpen = null;
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourClose = null;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesOpened = null;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesClosed = null;
         VirtueCore.SceneLoading.EventLoaderBase.SceneStep = null;
         VirtueCore.Shared.CameraButtonLock.Locked = null;
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = false;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesPlaying = false;
     }
 
-    // ---- Worlds that play as tours (VirtueCore.Tours.WorldTour; tours
-    // merged into worlds, Sean 2026-12-31): opened from Select File like
-    // any world, the menus stay, the Event menu's Next and Previous step
-    // through its scenes (cameras, transitions, overrides) on the tour
-    // player below. No text box: on-screen text is each scene's HUD.
+    // ---- A file's scenes (VirtueCore.Tours.WorldTour; Sean 2027-01-01:
+    // every file plays the same way, a scene's camera fixed or free). The
+    // file loads as any file does (EventLoader, ComponentMaker); this is
+    // the stage its scenes are stepped through on: each scene's camera,
+    // show, outlines and transition, as the Event menu's Next and Previous
+    // and the Loop button step through them. A scene that gives no camera
+    // leaves the view to the user; one that picks nothing shows everything.
+    // No text box: on-screen text is each scene's HUD.
     private bool worldTour;
+    // A scene's camera has taken the view (until a scene without one, or
+    // the file's end, gives it back), and the user's own view from before
+    // the file first took it is kept (put back when the file goes).
+    private bool cameraTaken, viewKept;
 
-    private void StartWorldTour(string file)
+    private void TakeCamera()
+    {
+        cameraTaken = true;
+        if (viewKept || !worldTour) return;
+        viewKept = true;
+        playerController?.CaptureTourReturnState();
+        cameraController?.CaptureTourReturnState();
+    }
+
+    private void OpenScenes(string file, int scene)
     {
         if (componentMaker == null) componentMaker = FindAnyObjectByType<ComponentMaker>();
         if (eventLoader == null) eventLoader = FindAnyObjectByType<EventLoader>();
-        if (componentMaker == null || eventLoader == null) return;
-        if (TourActive) StopRunning();
-        eventLoader.CancelLoadForTour();
+        if (componentMaker == null || eventLoader == null || eventLoader.LoadedWorld == null) return;
+        if (TourActive && !worldTour) return;   // (an old tour: its own file)
+        if (TourActive) CloseScenes();
+        try
+        {
+            currentTour = WorldTour.FromWorld(eventLoader.LoadedWorld, file);
+            runner = new TourRunner(this, currentTour, VirtueCore.SceneLoading.ComponentMakerBase.DefaultFadeSeconds);
+        }
+        catch (System.Exception e)
+        {
+            ShowError("Error reading file: " + e.Message);
+            currentTour = null;
+            runner = null;
+            return;
+        }
         TourActive = true;
         worldTour = true;
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = true;
-        currentTour = null;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesPlaying = true;
         CurrentTourName = FileListing.StripExtension(Path.GetFileName(file));
         // (full, as the tour list's are: the camera editor reads and copies it)
         CurrentTourPath = FileListing.FullPath(Application.streamingAssetsPath, file);
-        tourLoadToken++;
+        currentSceneIndex = scene;
         sceneArrived = false;
-        activeTourLoadCoroutine = StartCoroutine(LoadWorldTourCoroutine(tourLoadToken, file));
+#if VIRTUE_DEV
+        Debug.Log("[TourLog] scenes opened: " + file + ", " + currentTour.scenes.Count + " scenes, at " + scene);
+#endif
+        runner.OpenAt(scene);
     }
 
-    private IEnumerator LoadWorldTourCoroutine(int token, string file)
-    {
-#if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour start: " + file);
-#endif
-        LoadingBar.ClearRange();
-        LoadingBar bar = LoadingBar.For(eventLoader.errorText);
-        componentMaker.LoadTourFile(file, null);
-        // (labels as in any world: every one built, the button showing them)
-        VirtueCore.Events.NameTagLabel.WorldTour = true;
-        VirtueCore.Events.NameTagLabel.TourTags = true;
-        VirtueCore.Events.NameTagLabel.TourEventTags = true;
-        VirtueCore.Events.NameTagLabel.TourStaticTags = c => c != null && !string.IsNullOrEmpty(c.name);
-        while (componentMaker.loadingModel || componentMaker.PreparingTour)
-        {
-            if (token != tourLoadToken) yield break;
-            if (bar != null) bar.Show("Loading files", 0.3f * componentMaker.TourProgress);
-            yield return null;
-        }
-#if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour: model done");
-#endif
-        if (token != tourLoadToken) yield break;
-        yield return new WaitUntil(() => eventLoader.activeCoroutines == 0);
-        yield return new WaitUntil(() => eventLoader.loadingEvent == false);
-        LoadingBar.Range(0.3f, 1f);
-#if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour: events start");
-#endif
-        eventLoader.LoadTourFile(file);
-        yield return new WaitUntil(() => eventLoader.loadingTour == false);
-#if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour: events done, token " + (token == tourLoadToken));
-#endif
-        LoadingBar.ClearRange();
-        if (bar != null) bar.Hide();
-        if (token != tourLoadToken) yield break;
-        activeTourLoadCoroutine = null;
-#if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour loaded: " + file + ", scenes " + (eventLoader.LoadedWorld?.events?.Count ?? -1));
-#endif
-        if (eventLoader.LoadedWorld?.events == null || eventLoader.LoadedWorld.events.Count == 0)
-        {
-            ShowError("Error reading world: no scenes");
-            yield break;
-        }
-        try { currentTour = WorldTour.FromWorld(eventLoader.LoadedWorld, file); }
-        catch (System.Exception e)
-        {
-            ShowError("Error reading world: " + e.Message);
-            yield break;
-        }
-        currentSceneIndex = 0;
-        OpenTour();
-    }
-
-    // Another file picked while a world plays as a tour: its player stops
-    // and the loaders leave tour mode (the new file then loads as usual).
-    private void EndWorldTour()
+    // The file goes (another loads, or none): its stepper stops, and if
+    // a scene's camera took the view, the user's own from before comes back
+    // (the next file isn't left looking at where this one's camera was).
+    private void CloseScenes()
     {
         if (!worldTour) return;
 #if VIRTUE_DEV
-        Debug.Log("[TourLog] world tour end");
+        Debug.Log("[TourLog] scenes closed");
 #endif
         StopRunning();
-        eventLoader?.RestoreTourReturnState();
-        componentMaker?.RestoreTourReturnState();
-        cameraController?.RestoreTourReturnState();
-        playerController?.RestoreTourReturnState();
-        cameraController?.SetTourProjection(false, 0f);
-        playerController?.FreeHere();
-        WorldOrigin.Recenter(Vector3.zero);
+        cameraTaken = false;
+        if (viewKept)
+        {
+            viewKept = false;
+            cameraController?.SetTourProjection(false, 0f);
+            WorldOrigin.Recenter(Vector3.zero);
+            playerController?.RestoreTourReturnState();
+            cameraController?.RestoreTourReturnState();
+        }
     }
 
     private void StopRunning()
@@ -191,20 +154,18 @@ public class TourMaker : MonoBehaviour, ITourStage
         if (activeTourLoadCoroutine != null) { StopCoroutine(activeTourLoadCoroutine); activeTourLoadCoroutine = null; EndLoadingBar(); }
         tourLoadToken++;
         if (sceneTransitionCoroutine != null) { StopCoroutine(sceneTransitionCoroutine); sceneTransitionCoroutine = null; }
-        SetAutoplay(false);
         eventLoader?.ReleaseSceneClock();
         runner = null;
         TourActive = false;
         worldTour = false;
-        VirtueCore.SceneLoading.EventLoaderBase.WorldTourPlaying = false;
+        VirtueCore.SceneLoading.EventLoaderBase.ScenesPlaying = false;
         currentTour = null;
         currentSceneIndex = 0;
     }
 
-    private bool WorldTourStep(int dir)
+    private bool StepScene(int dir)
     {
-        if (!worldTour) return false;
-        if (runner == null) return true;   // (still loading)
+        if (!worldTour || runner == null) return false;
         Run(dir > 0 ? runner.Next() : runner.Back());
         return true;
     }
@@ -388,7 +349,7 @@ public class TourMaker : MonoBehaviour, ITourStage
 
     public void StartTour()
     {
-        if (worldTour) EndWorldTour();
+        if (worldTour) CloseScenes();
         int index = tourDropdown.value;
         if (index < 0 || index >= tourFiles.Count)
         {
@@ -466,9 +427,9 @@ public class TourMaker : MonoBehaviour, ITourStage
             sceneTransitionCoroutine = null;
         }
 
-        SetAutoplay(false);
         eventLoader.ReleaseSceneClock();
         runner = null;
+        cameraTaken = false;
 
         TourActive = false;
         currentTour = null;
@@ -677,6 +638,7 @@ public class TourMaker : MonoBehaviour, ITourStage
         // (the camera rig moves along, so nothing jumps). See WorldOrigin.
         WorldOrigin.RecenterNear(worldFocus);
         Vector3 p = WorldOrigin.ToRender(worldPosition), f = WorldOrigin.ToRender(worldFocus);
+        TakeCamera();
         playerController?.TeleportPlayerTo(p);
         cameraController?.SnapTargetTo(f, p);
     }
@@ -692,6 +654,7 @@ public class TourMaker : MonoBehaviour, ITourStage
         // Every move is made in perspective; an orthographic scene switches
         // over once the camera has arrived. One duration for both, so the
         // camera arrives and finishes turning at the same moment.
+        TakeCamera();
         cameraController?.SetTourProjection(false, 0f);
         float duration = seconds > 0f ? seconds : TransitionDuration(p, f);
         playerController?.MovePlayerTo(p, duration);
@@ -705,34 +668,39 @@ public class TourMaker : MonoBehaviour, ITourStage
     void ITourStage.Arrived(int stop, TourScene scene, Vector3 worldPosition, Vector3 worldFocus)
     {
         currentSceneIndex = stop;
-        // (a world's scene without a camera: the user's controls work)
+        // (a scene without a camera: the view is the user's -- given back,
+        // where it is, if the scene before held it; otherwise left as the
+        // user has it)
         if (scene.camera_settings.free)
         {
-            playerController?.FreeHere();
-            cameraController?.ReleaseToFree();
+            if (cameraTaken)
+            {
+                cameraTaken = false;
+                playerController?.FreeHere();
+                cameraController?.ReleaseToFree();
+            }
         }
         else if (scene.camera_settings.IsOrthographic)
         {
             Vector3 p = WorldOrigin.ToRender(worldPosition), f = WorldOrigin.ToRender(worldFocus);
             cameraController?.SetTourProjection(true, scene.camera_settings.OrthographicSize(p, f));
         }
-        // The event (if any) plays alongside the autoplay countdown.
         sceneArrived = true;
         ArrivalStamp++;
-        if (autoplay) StartAutoplayTimer();
     }
 
     void ITourStage.Leaving()
     {
-        // Autoplay's countdown restarts when the camera arrives at a stop.
-        StopAutoplayTimer();
         sceneArrived = false;
-        cameraController?.SetTourProjection(false, 0f);
+        // (a held camera moves in perspective; the user's own view stays as it is)
+        if (cameraTaken || !worldTour) cameraController?.SetTourProjection(false, 0f);
     }
 
     void ITourStage.Fade(ModelSettings objects, float seconds) => componentMaker?.ActivateComponents(objects, seconds);
     void ITourStage.ClearEvent() => eventLoader?.ClearTourEvent();
     void ITourStage.StartEvent(EventSettings settings, bool clocked) => eventLoader?.AnimateEvent(settings, clocked);
+    void ITourStage.OpenEvent(EventSettings settings) => eventLoader?.OpenEvent(settings);
+    void ITourStage.StepEvent(EventSettings settings) => eventLoader?.StepEvent(settings);
     void ITourStage.SetEventClock(float seconds) => eventLoader?.SetSceneClock(seconds);
     void ITourStage.ShowText(TourText text) => ShowSceneText(text);
     void ITourStage.ShowView(TourView view) => eventLoader?.SetTourView(view);
@@ -785,131 +753,24 @@ public class TourMaker : MonoBehaviour, ITourStage
         if (runner == null) return;
         Run(runner.Back());
     }
-    // Wired to the Autoplay button (made in BuildAutoplayButton).
-    public void ToggleAutoplay() => SetAutoplay(!autoplay);
-
-    // On: the tour moves on from a stop by itself AutoplaySeconds after the
-    // camera arrives, going from the last stop round to the first (a
-    // transition always plays to its end). Any change of stop (Next, Back,
-    // Restart, Replay) restarts the countdown from the stop it goes to. Off:
-    // no stop moves on by itself.
-    public void SetAutoplay(bool on)
-    {
-        autoplay = on;
-        StopAutoplayTimer();
-        // Already at a stop: count from now. Mid-move: the countdown
-        // starts when the camera arrives (ITourStage.Arrived).
-        if (on && currentTour != null && sceneArrived)
-            StartAutoplayTimer();
-        UpdateAutoplayButton();
-    }
-
-    private void StartAutoplayTimer()
-    {
-        StopAutoplayTimer();
-        autoplayTimer = StartCoroutine(AutoplayCountdown());
-    }
-
-    private void StopAutoplayTimer()
-    {
-        if (autoplayTimer != null)
-        {
-            StopCoroutine(autoplayTimer);
-            autoplayTimer = null;
-        }
-    }
-
-    private IEnumerator AutoplayCountdown()
-    {
-        float seconds = TourScene.DefaultAutoplaySeconds;
-        if (currentTour != null && currentSceneIndex >= 0 && currentSceneIndex < currentTour.scenes.Count &&
-            currentTour.scenes[currentSceneIndex] != null)
-            seconds = currentTour.scenes[currentSceneIndex].AutoplaySeconds;
-        yield return new WaitForSeconds(seconds);
-        autoplayTimer = null;
-        if (!autoplay || currentTour == null || currentTour.scenes.Count == 0) yield break;
-
-        NextScene();
-    }
-
-    // Rearranges the tour menu without changing its size: Previous and Next
-    // become two arrow buttons side by side in Next Scene's row, and the
-    // Autoplay toggle (made from the Next Scene button so it matches the
-    // rest of the menu) takes Previous Scene's old row.
-    private void BuildAutoplayButton()
-    {
-        if (tourMenu == null) return;
-        Transform next = tourMenu.transform.Find("Next Scene");
-        Transform previous = tourMenu.transform.Find("Previous Scene");
-        if (next == null || previous == null || next.GetComponent<Button>() == null) return;
-
-        RectTransform nextRect = (RectTransform)next;
-        RectTransform previousRect = (RectTransform)previous;
-        Vector2 autoplaySlot = previousRect.anchoredPosition;
-
-        // Cloned before the arrows change Next Scene.
-        GameObject go = Instantiate(next.gameObject, next.parent);
-        go.name = "Autoplay";
-        go.transform.SetSiblingIndex(previous.GetSiblingIndex());
-        ((RectTransform)go.transform).anchoredPosition = autoplaySlot;
-
-        Text nextLabel = next.GetComponentInChildren<Text>(true);
-        Color arrowInk = nextLabel != null ? nextLabel.color : new Color(0.2f, 0.2f, 0.2f, 1f);
-        Sprite arrow = TourArrowButtons.MakeIcon(false);
-        TourArrowButtons.Arrange(previousRect, nextRect, arrow, arrowInk);
-
-        autoplayButton = go.GetComponent<Button>();
-        // Replacing the event drops Next Scene's persistent NextScene call.
-        autoplayButton.onClick = new Button.ButtonClickedEvent();
-        autoplayButton.onClick.AddListener(ToggleAutoplay);
-
-        autoplayLabel = go.GetComponentInChildren<Text>(true);
-        Color ink = autoplayLabel != null ? autoplayLabel.color : new Color(0.2f, 0.2f, 0.2f, 1f);
-        if (autoplayLabel != null)
-        {
-            // Room on the left for the play/pause icon.
-            RectTransform labelRect = autoplayLabel.rectTransform;
-            labelRect.offsetMin = new Vector2(labelRect.offsetMin.x + 18f, labelRect.offsetMin.y);
-        }
-
-        playSprite = arrow;
-        pauseSprite = TourArrowButtons.MakeIcon(true);
-        autoplayIcon = TourArrowButtons.AddIcon((RectTransform)go.transform, playSprite, ink, 12f, Vector2.zero,
-                                                leftInset: 16f);
-
-        UpdateAutoplayButton();
-    }
-
-    private void UpdateAutoplayButton()
-    {
-        if (autoplayButton == null) return;
-        if (autoplayLabel != null) autoplayLabel.text = autoplay ? "Autoplay: On" : "Autoplay";
-        if (autoplayIcon != null) autoplayIcon.sprite = autoplay ? pauseSprite : playSprite;
-        if (autoplayButton.targetGraphic != null)
-            autoplayButton.targetGraphic.color = autoplay ? AutoplayOnTint : Color.white;
-    }
-
+    // The arrow keys step through scenes while a scene's camera holds the
+    // view (they fly the camera when it is the user's): Right and Left as
+    // Next and Previous, Down as Replay.
     void Update()
     {
-        if (inTour)
+        if (!inTour || !TourActive) return;
+        if (!worldTour)
         {
-            if (Input.GetKeyDown(KeyCode.RightArrow))
-            {
-                NextScene();
-            }
-
-            if (Input.GetKeyDown(KeyCode.LeftArrow))
-            {
-                PreviousScene();
-            }
-            if (Input.GetKeyDown(KeyCode.UpArrow))
-            {
-                RestartTour();
-            }
-            if (Input.GetKeyDown(KeyCode.DownArrow))
-            {
-                ReplayScene();
-            }
+            // (an old tour)
+            if (Input.GetKeyDown(KeyCode.RightArrow)) NextScene();
+            if (Input.GetKeyDown(KeyCode.LeftArrow)) PreviousScene();
+            if (Input.GetKeyDown(KeyCode.UpArrow)) RestartTour();
+            if (Input.GetKeyDown(KeyCode.DownArrow)) ReplayScene();
+            return;
         }
+        if (!CameraHeld || eventLoader == null) return;
+        if (Input.GetKeyDown(KeyCode.RightArrow)) eventLoader.NextEvent();
+        if (Input.GetKeyDown(KeyCode.LeftArrow)) eventLoader.PreviousEvent();
+        if (Input.GetKeyDown(KeyCode.DownArrow)) eventLoader.AnimateHits();
     }
 }
