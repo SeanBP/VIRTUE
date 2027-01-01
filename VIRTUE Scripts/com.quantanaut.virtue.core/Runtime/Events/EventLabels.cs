@@ -248,9 +248,20 @@ namespace VirtueCore.Events
             if (!filtering) return false;
             Entry e = Part(name, tags, include, referenced, refTags);
             e.labelTags = labelTags != null && labelTags.Length > 0 ? labelTags : null;
-            if (NameTagLabel.WorldTour)
-                return Matches(e, show) && (NameTagLabel.Shown && LabelPicked(e, show) || labelShow != null && LabelPicked(e, labelShow));
+            // (a world's scene: the button is applied as the tag draws,
+            // ModelNameTag; those forced on are ForcedPart's)
             return Matches(e, show) && LabelPicked(e, show);
+        }
+
+        // Whether a world's scene forces an event's still part's label on
+        // ("show": true in its overrides), whatever the button says
+        // (ModelNameTag.TourForced).
+        public static bool ForcedPart(string name, string[] tags, string include = "", bool referenced = false, string[] refTags = null, string[] labelTags = null)
+        {
+            if (!NameTagLabel.InTour || !NameTagLabel.WorldTour || !filtering || labelShow == null) return false;
+            Entry e = Part(name, tags, include, referenced, refTags);
+            e.labelTags = labelTags != null && labelTags.Length > 0 ? labelTags : null;
+            return Matches(e, show) && LabelPicked(e, labelShow);
         }
 
         public static bool Shows(int label)
