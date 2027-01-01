@@ -7,7 +7,8 @@ tour scene becomes one scene of the new file:
   - a scene whose objects.show / objects.outline pick one of the world's
     scenes (by its tags) becomes a reference to it: {"scene": "TAG", ...};
   - a scene that picks none becomes a scene of its own with no objects;
-  - objects.show  -> "override": [{"hidden": true}, {"tags": SHOW, "hidden": false}]
+  - objects.show  -> "override": [{"hidden": true}, {"tags": SHOW, "hidden": false, "show": true}]
+    (its labels show whatever the Name Tags button says, as in old tours)
   - objects.outline -> {"tags": OUTLINE, "outline": true}
   - text {title, body} -> HUD texts tagged "Title" and "Text";
   - event.hud false -> "hud_defaults": false; event.hud [tags] -> "hud_defaults": [tags];
@@ -523,7 +524,9 @@ def convert(tour_path, keep_old_include=False):
         pending_path = None
         override = []
         if isinstance(show, str):
-            override += [{"hidden": True}, {"tags": show, "hidden": False}]
+            # (labels it picks show whatever the Name Tags button says, as
+            # in the old tours; Sean 2027-01-01)
+            override += [{"hidden": True}, {"tags": show, "hidden": False, "show": True}]
         if isinstance(outline, str) and outline.strip():
             override.append({"tags": outline, "outline": True})
         if override:
