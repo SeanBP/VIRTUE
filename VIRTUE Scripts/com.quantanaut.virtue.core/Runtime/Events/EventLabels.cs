@@ -177,6 +177,8 @@ namespace VirtueCore.Events
         private static bool LabelAtom(Entry e, string[] r)
         {
             if (r.Length == 0) return false;
+            // (a refined file's show: every shown object's label is the button's)
+            if (r[r.Length - 1] == VirtueCore.Shared.SceneFormat.LabelsFollow) return true;
             if (e.labelTags != null && System.Array.IndexOf(e.labelTags, VirtueCore.Shared.SceneFormat.LabelOfObject) >= 0) return Matches(e, r);
             string last = r[r.Length - 1];
             // ("*" and "ALIAS/*" pick labels too, as they pick their objects)

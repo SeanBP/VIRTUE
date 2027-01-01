@@ -1859,8 +1859,9 @@ namespace VirtueCore.Models
                 foreach (GameObject l in piece.Lines)
                 {
                     if (l == null) continue;
-                    if (wc != null && wc.Length >= 3 && l.TryGetComponent(out LineRenderer lr))
-                        lr.startColor = lr.endColor = new Color(wc[0], wc[1], wc[2], wc.Length > 3 ? wc[3] : 1f);
+                    // (no color given: white, the shapes file's own)
+                    if (l.TryGetComponent(out LineRenderer lr))
+                        lr.startColor = lr.endColor = wc != null && wc.Length >= 3 ? new Color(wc[0], wc[1], wc[2], wc.Length > 3 ? wc[3] : 1f) : Color.white;
                     l.SetActive(true);
                 }
                 result.WireObjects.AddRange(piece.Lines);

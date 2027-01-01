@@ -325,18 +325,24 @@ namespace VirtueCore.Shared
                     Scope found = null;
                     Def d = scope?.Find(c.n, out found);
                     var args = c.args.ConvertAll(x => Expand(x, scope, where, depth + 1, calling));
-                    if (d == null || d.opaque) return new Call { n = c.n, args = args };
+                    if (d == null || d.opaque) return Same(args, c.args) ? c : new Call { n = c.n, args = args };
                     return Apply(d, args, scope, found, where, depth, calling);
                 }
                 case Neg ng:
                 {
                     Node x = Expand(ng.x, scope, where, depth + 1, calling);
-                    return x is Num xn ? (Node)new Num(-xn.v) : new Neg { x = x };
+                    return x is Num xn ? (Node)new Num(-xn.v) : ReferenceEquals(x, ng.x) ? ng : new Neg { x = x };
                 }
                 case Bin b:
-                    return new Bin { op = b.op, l = Expand(b.l, scope, where, depth + 1, calling), r = Expand(b.r, scope, where, depth + 1, calling) };
+                    {
+                    Node l = Expand(b.l, scope, where, depth + 1, calling), r = Expand(b.r, scope, where, depth + 1, calling);
+                    return ReferenceEquals(l, b.l) && ReferenceEquals(r, b.r) ? b : new Bin { op = b.op, l = l, r = r };
+                }
                 case Seq s:
-                    return new Seq(s.items.ConvertAll(x => Expand(x, scope, where, depth + 1, calling)));
+                    {
+                    var items = s.items.ConvertAll(x => Expand(x, scope, where, depth + 1, calling));
+                    return Same(items, s.items) ? s : new Seq(items);
+                }
                 case Index ix:
                 {
                     Node target = Expand(ix.target, scope, where, depth + 1, calling);
@@ -354,10 +360,17 @@ namespace VirtueCore.Shared
                     }
                     // (a plain number indexed is the number)
                     if (target is Num) return target;
-                    return new Index { target = target, at = at };
+                    return ReferenceEquals(target, ix.target) && ReferenceEquals(at, ix.at) ? ix : new Index { target = target, at = at };
                 }
             }
             return n;
+        }
+
+        // (a tree nothing was written into is handed back itself)
+        private static bool Same(List<Node> a, List<Node> b)
+        {
+            for (int k = 0; k < a.Count; k++) if (!ReferenceEquals(a[k], b[k])) return false;
+            return true;
         }
 
         private static Node Apply(Def d, List<Node> args, Scope scope, Scope found, string where, int depth, List<string> calling)
@@ -443,38 +456,66 @@ namespace VirtueCore.Shared
             return Print(n);
         }
 
+        // A JSON value with the scopes' names written out. A formula that
+        // nothing is written into stays as it was given.
+        public static object Write(object v, Scope scope, string where)
+        {
+            if (v is List<object> l) return l.ConvertAll(x => Write(x, scope, where));
+            Node n = FromJson(v, where);
+            Node e = Expand(n, scope, where);
+            if (v is string && ReferenceEquals(e, n) && !IsFixed(e)) return v;
+            return ToJson(e);
+        }
+
+        // A tree as a formula, with the parentheses its order needs and no
+        // others (the formula reader's order: + and -, then * and /, then a
+        // leading -, then **; ** takes what follows it first).
         public static string Print(Node n)
         {
             var sb = new StringBuilder();
-            Print(n, sb);
+            Print(n, sb, 0);
             return sb.ToString();
         }
 
-        private static void Print(Node n, StringBuilder sb)
+        // `need`: what the place takes without parentheses -- 0 anything,
+        // 1 no + or - outside, 2 no * or / either (and no leading -), 3 only
+        // a name, a number, a call, a list or something in parentheses.
+        private static void Print(Node n, StringBuilder sb, int need)
         {
             switch (n)
             {
                 case Num x:
-                    if (x.v < 0) sb.Append('(').Append(x.v.ToString("R", CultureInfo.InvariantCulture)).Append(')');
+                    if (x.v < 0 && need > 0) sb.Append('(').Append(x.v.ToString("R", CultureInfo.InvariantCulture)).Append(')');
                     else sb.Append(x.v.ToString("R", CultureInfo.InvariantCulture));
                     break;
                 case Name nm: sb.Append(nm.n); break;
                 case Str s: sb.Append(s.s); break;
                 case Call c:
                     sb.Append(c.n).Append('(');
-                    for (int k = 0; k < c.args.Count; k++) { if (k > 0) sb.Append(", "); Print(c.args[k], sb); }
+                    for (int k = 0; k < c.args.Count; k++) { if (k > 0) sb.Append(", "); Print(c.args[k], sb, 0); }
                     sb.Append(')');
                     break;
-                case Neg ng: sb.Append("(-"); Print(ng.x, sb); sb.Append(')'); break;
-                case Bin b:
-                    sb.Append('('); Print(b.l, sb); sb.Append(b.op); Print(b.r, sb); sb.Append(')');
+                case Neg ng:
+                    if (need > 0) sb.Append('(');
+                    sb.Append('-'); Print(ng.x, sb, 2);
+                    if (need > 0) sb.Append(')');
                     break;
+                case Bin b:
+                {
+                    int level = b.op == "+" || b.op == "-" ? 0 : b.op == "**" ? 2 : 1;
+                    bool wrap = level < need;
+                    if (wrap) sb.Append('(');
+                    if (level == 2) { Print(b.l, sb, 3); sb.Append(b.op); Print(b.r, sb, 2); }
+                    else { Print(b.l, sb, level); sb.Append(b.op); Print(b.r, sb, level + 1); }
+                    if (wrap) sb.Append(')');
+                    break;
+                }
                 case Seq q:
                     sb.Append('[');
-                    for (int k = 0; k < q.items.Count; k++) { if (k > 0) sb.Append(", "); Print(q.items[k], sb); }
+                    for (int k = 0; k < q.items.Count; k++) { if (k > 0) sb.Append(", "); Print(q.items[k], sb, 0); }
                     sb.Append(']');
                     break;
-                case Index ix: Print(ix.target, sb); sb.Append('['); Print(ix.at, sb); sb.Append(']'); break;
+                case Index ix: Print(ix.target, sb, 3); sb.Append('['); Print(ix.at, sb, 0); sb.Append(']'); break;
             }
         }
     }

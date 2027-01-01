@@ -33,6 +33,56 @@ namespace VirtueCore.Shared
         // Whether a root was read as refined (Normalize).
         public static bool Is(Dictionary<string, object> root) => root != null && refined.TryGetValue(root, out _);
 
+        // Files whose scenes all show everything but the shapes' edges (the
+        // scenes entry's "show", e.g. "**/* && !**/Wireframe", and nothing
+        // else that makes a file play as a tour): read as a file without a
+        // show whose shapes have no edges, its includes' too, so it plays
+        // as worlds always have and no edge is built.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object> edgesOff =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Dictionary<string, object>, object>();
+
+        public static bool EdgesOff(Dictionary<string, object> root) => root != null && edgesOff.TryGetValue(root, out _);
+
+        // Whether a show picks every object and screen object, no label,
+        // and leaves out only edges (the tag "Wireframe", at any depth).
+        public static bool EdgesOffShow(string show, Dictionary<string, object> aliases = null)
+        {
+            if (string.IsNullOrWhiteSpace(show)) return false;
+            List<string> post;
+            try { post = Expand(TagExpression.Parse(show, "show"), aliases, "show", new List<string>()); }
+            catch (FormatException) { return false; }
+            bool other = false;
+            bool Value(bool edge) => TagExpression.Eval(post.ToArray(), a =>
+            {
+                if (a == "*" || a == "**/*") return true;
+                string t = a.StartsWith("**/", StringComparison.Ordinal) ? a.Substring(3) : a;
+                if (string.Equals(t, WireTag, StringComparison.OrdinalIgnoreCase)) return edge;
+                other = true;
+                return false;
+            }, (a, b) => a && b, (a, b) => a || b, a => !a, false);
+            bool whole = Value(false), edges = Value(true);
+            return !other && whole && !edges;
+        }
+
+        // Whether a refined file with that show in its scenes entry plays
+        // plainly: nothing else in it asks for a camera, a move or a pick.
+        private static bool PlaysPlain(Dictionary<string, object> root, List<object> defs, Dictionary<string, object> scenesEntry, Dictionary<string, object> aliases)
+        {
+            if (scenesEntry == null || !(scenesEntry.TryGetValue("show", out object sv) && sv is string show && EdgesOffShow(show, aliases))) return false;
+            if (scenesEntry.ContainsKey("camera")) return false;
+            foreach (object x in defs)
+                if (x is Dictionary<string, object> e && e != scenesEntry && e.TryGetValue("type", out object t) && t as string == "events" &&
+                    (e.ContainsKey("camera") || e.ContainsKey("show"))) return false;
+            if (root.TryGetValue("events", out object ev) && ev is List<object> scenes)
+                foreach (object x in scenes)
+                {
+                    if (!(x is Dictionary<string, object> s)) continue;
+                    if (s.ContainsKey("camera")) return false;
+                    if (s.TryGetValue("show", out object ss) && !(ss is string own && EdgesOffShow(own, aliases))) return false;
+                }
+            return true;
+        }
+
         // A tag no object or label has (a wildcard in a label pick: labels
         // are picked only by their own tags).
         private const string NoTag = "\u0002none";
@@ -110,11 +160,32 @@ namespace VirtueCore.Shared
                     string type = e.TryGetValue("type", out object tv) ? tv as string : null;
                     if (type == "clock") { clockDefs.Add(e); defs.RemoveAt(i--); continue; }
                     if (type == "events" && !e.ContainsKey("tags")) scenesEntry = e;
-                    if (e.ContainsKey("library")) throw new FormatException("defaults " + i + ": an entry has no \"library\" (libraries go on the file, a scene or an object)");
+                    // (an entry's library: functions for the objects it
+                    // matches, combined with theirs name by name)
+                    if (e.ContainsKey("functions")) throw new FormatException("defaults " + i + ": an entry's functions go in its \"library\": {\"functions\": {...}}");
+                    if (e.TryGetValue("library", out object elv))
+                    {
+                        var elib = elv as Dictionary<string, object> ?? throw new FormatException("defaults " + i + ": \"library\" must be an object");
+                        CheckLibrary(elib, "defaults " + i + ", library");
+                        if (elib.ContainsKey("types") || elib.ContainsKey("tag_aliases"))
+                            throw new FormatException("defaults " + i + ": an entry's library holds \"functions\" only");
+                        e.Remove("library");
+                        if (elib.TryGetValue("functions", out object ef)) { Flatten(ef, "defaults " + i + ", library"); e["functions"] = ef; }
+                    }
                 }
             // (the scenes entry: units and scale are the file's; its clock,
             // camera and show every scene's)
-            Dictionary<string, object> scenesClock = null, scenesTransition = null;
+            // (a file that only leaves out edges: no show, no edges)
+            bool noEdges = defs != null && PlaysPlain(root, defs, scenesEntry, aliases);
+            if (noEdges)
+            {
+                edgesOff.Add(root, root);
+                ex.noEdges = true;
+                scenesEntry.Remove("show");
+                if (root.TryGetValue("events", out object pev) && pev is List<object> pscenes)
+                    foreach (object x in pscenes) if (x is Dictionary<string, object> ps) ps.Remove("show");
+            }
+            Dictionary<string, object> scenesClock = null, scenesTransition = null, scenesFilled = null;
             // (its show, which a scene without one goes by, and the scenes
             // entries' screen objects, which each scene's show picks from)
             List<string> scenesShow = null;
@@ -130,7 +201,11 @@ namespace VirtueCore.Shared
                 scenesShow = ShowToOverride(scenesEntry, aliases, "defaults (scenes)");
                 Objects(scenesEntry, "defaults (scenes)", fileScope, ex);
                 MarkScreen(scenesEntry, defaultScreen, "defaults (scenes)");
-                if (scenesClock != null) Playback(scenesEntry, FillClock(scenesClock, null, clockDefs, "defaults (scenes), clock"), "defaults (scenes)");
+                if (scenesClock != null)
+                {
+                    scenesFilled = FillClock(scenesClock, null, clockDefs, "defaults (scenes), clock");
+                    Playback(scenesEntry, scenesFilled, "defaults (scenes)");
+                }
                 if (scenesTransition != null)
                 {
                     object t = TransitionOf(scenesTransition, clockDefs, "defaults (scenes), camera.transition");
@@ -177,7 +252,13 @@ namespace VirtueCore.Shared
                     {
                         var filled = reference ? FillClock(clock, null, new List<Dictionary<string, object>>(), where + ", clock")
                                                : FillClock(clock, scenesClock, clockDefs, where + ", clock");
-                        if (filled.Count > 0) Playback(s, filled, where);
+                        // (what the scenes entry gives every scene is the
+                        // file's already: only what differs is the scene's)
+                        if (!reference && scenesFilled != null)
+                            foreach (var kv in scenesFilled)
+                                if ((clock == null || !clock.ContainsKey(kv.Key)) && filled.TryGetValue(kv.Key, out object same) && Equals(same, kv.Value))
+                                    filled.Remove(kv.Key);
+                        if (filled.Count > 0) Playback(s, filled, where, false);
                     }
                     // (its own transition replaces the scenes entry's; one
                     // that switches at once, {} too, turns it off: null, as
@@ -190,10 +271,28 @@ namespace VirtueCore.Shared
                     Objects(s, where, s.TryGetValue("functions", out object sfn) ? FormulaTree.Functions(sfn, fileScope, where + ", library") : fileScope, ex);
                     ShowScreen(s, show, defaultScreen, where);
                 }
-            // (the app's own shapes took theirs already: Expander.Wire)
-            if (defs != null)
-                foreach (object x in defs)
-                    if (x is Dictionary<string, object> e) { e.Remove("wireframe"); e.Remove("wire_color"); }
+            // (edges: the entries' "wireframe" as the app's own shapes take
+            // it, "wire" 1 or -1, which reaches a shape by its own tags and
+            // those of the groups it is in; last, for a shape nothing gives
+            // it to, the type's own: none, white)
+            if (defs == null) lib["defaults"] = defs = new List<object>();
+            foreach (object x in defs)
+            {
+                if (!(x is Dictionary<string, object> e)) continue;
+                string w = "defaults";
+                if (e.TryGetValue("wireframe", out object wf))
+                {
+                    e.Remove("wireframe");
+                    if (wf != null) e["wire"] = Expander.Switch(wf, fileScope, w) && !noEdges ? 1.0 : -1.0;
+                }
+                if (e.TryGetValue("wire_color", out object wc))
+                {
+                    List<object> rgba = Expander.Rgba(wc, w + ", wire_color");
+                    if (rgba != null) e["wire_color"] = rgba; else e.Remove("wire_color");
+                }
+            }
+            foreach (string shape in Native)
+                defs.Add(new Dictionary<string, object> { ["type"] = shape, ["wire"] = -1.0 });
         }
 
         private static readonly HashSet<string> LibraryKeys = new HashSet<string> { "functions", "types", "tag_aliases" };
@@ -280,7 +379,7 @@ namespace VirtueCore.Shared
             }
         }
 
-        private static readonly HashSet<string> BuiltIn = new HashSet<string> { "spheroid", "triangle", "curve", "text", "image", "model" };
+        private static readonly HashSet<string> BuiltIn = new HashSet<string> { "spheroid", "triangle", "curve", "text", "image", "model", "token" };   // (token: the platformer's, private)
         // (the shapes file's, drawn by the app itself: the same shapes)
         private static readonly HashSet<string> Native = new HashSet<string> { "hexahedron", "tube" };
         // An object's fields whatever its type (a type's own fields can't take these names).
@@ -303,6 +402,7 @@ namespace VirtueCore.Shared
             public Types fileTypes;
             public Dictionary<string, object> lib;          // (the file's library: its collections get the groups)
             public List<object> entries;                    // (the defaults entries)
+            public bool noEdges;                            // (a file whose scenes leave out every edge: none is made)
             private int made;
 
             private Dictionary<string, object> Collections()
@@ -323,7 +423,13 @@ namespace VirtueCore.Shared
                 if (string.IsNullOrEmpty(type)) throw new FormatException(where + ": an object needs a \"type\"");
                 Dictionary<string, object> def = types.Find(type, out Types home);
                 bool native = def != null && home.shapes && Native.Contains(type);
-                if (def != null && !native) FillFromEntries(o, type, where);
+                if (def != null && !native)
+                {
+                    FillFromEntries(o, type, def, where);
+                    // (a type without fields or a library, used plainly: the
+                    // collection the reader takes, made once)
+                    if (!inType && !o.ContainsKey("repeat") && PlainUse(o, type, def, home)) { into.Add(o); return; }
+                }
                 FormulaTree.Scope own = o.TryGetValue("functions", out object fv) ? FormulaTree.Functions(fv, scope, where + ", library") : scope;
                 int n = 1;
                 bool repeated = o.TryGetValue("repeat", out object rv);
@@ -341,7 +447,7 @@ namespace VirtueCore.Shared
                     // (its edges: the app's own lines, for the shapes file's
                     // hexahedron and tube with "wireframe" 1 -- "wire": 1, or
                     // -1 for none, as every other object of these files)
-                    if (native) Wire(o, type, def, own, where);
+                    if (native) Wire(o, own, where);
                     else o["wire"] = -1.0;
                     if (!repeated && !inType) { into.Add(o); return; }
                     for (int i = 0; i < n; i++)
@@ -358,39 +464,226 @@ namespace VirtueCore.Shared
                     into.Add(Use(i == n - 1 ? o : (Dictionary<string, object>)Copy(o), type, def, home, own, i, where));
             }
 
-            // A hexahedron's or tube's "wireframe" (0 or 1, fixed) and
-            // "wire_color", its own or the defaults entries' or the type's:
-            // "wire" 1 (with "wire_color" r, g, b, a) or -1.
-            private void Wire(Dictionary<string, object> o, string type, Dictionary<string, object> def, FormulaTree.Scope scope, string where)
+            // A type that is a collection as the reader takes one: no fields
+            // and no library, its members built-in objects, the app's own
+            // shapes, or uses of such types. One collection is made for it,
+            // whatever the number of uses; a use hands its fields and its
+            // functions to the members as a collection's use does.
+            private sealed class Plain
             {
-                var got = new Dictionary<string, object>();
-                foreach (string k in new[] { "tags", "wireframe", "wire_color" })
-                    if (o.TryGetValue(k, out object v)) got[k] = v;
-                o.Remove("wireframe");
-                o.Remove("wire_color");
-                FillFromEntries(got, type, where);
-                var fields = def.TryGetValue("fields", out object fv) ? fv as Dictionary<string, object> : null;
-                if (!got.TryGetValue("wireframe", out object wf) && fields != null) fields.TryGetValue("wireframe", out wf);
-                bool on = false;
-                if (wf != null)
+                public string name;
+                public HashSet<string> below = new HashSet<string>(StringComparer.Ordinal);   // (fields its members give)
+                public HashSet<string> fns = new HashSet<string>(StringComparer.Ordinal);     // (functions its members give)
+                public HashSet<string> fields;     // (its own fields: each one every member takes under its own name)
+                public HashSet<string> needed;     // (those without a default)
+            }
+
+            private readonly Dictionary<Dictionary<string, object>, Plain> plain = new Dictionary<Dictionary<string, object>, Plain>();
+            private readonly HashSet<Dictionary<string, object>> plainBusy = new HashSet<Dictionary<string, object>>();
+
+            private Plain PlainOf(string type, Dictionary<string, object> def, Types home)
+            {
+                if (plain.TryGetValue(def, out Plain p)) return p;
+                if (!plainBusy.Add(def)) throw new FormatException("type \"" + type + "\" contains itself");
+                try { p = MakePlain(type, def, home); }
+                finally { plainBusy.Remove(def); }
+                plain[def] = p;
+                return p;
+            }
+
+            // Whether what a use (or a member that is one) gives can be
+            // handed down as it is: the shared fields only, and none that a
+            // member gives too (members win; a collection's use would).
+            private static bool Hands(Dictionary<string, object> o, Plain p, HashSet<string> above = null)
+            {
+                if (p.needed != null)
+                    foreach (string k in p.needed)
+                        if (!(above != null && above.Contains(k)) && (!o.TryGetValue(k, out object nv) || nv == null)) return false;
+                foreach (var kv in o)
                 {
-                    var ws = new FormulaTree.Scope(scope);
-                    ws.Set("i", new FormulaTree.Num(0));
-                    FormulaTree.Node r = FormulaTree.Expand(FormulaTree.FromJson(wf, where + ", wireframe"), ws, where + ", wireframe");
-                    if (!FormulaTree.TryNumber(r, out double d) || (d != 0.0 && d != 1.0))
-                        throw new FormatException(where + ": \"wireframe\" must be 0 or 1, fixed at load (" + FormulaTree.Print(r) + ")");
-                    on = d == 1.0;
+                    // (a field of the type that its members take as it is: the
+                    // use's value is every member's, as a collection's use gives it)
+                    if (p.fields != null && p.fields.Contains(kv.Key))
+                    {
+                        if (kv.Value == null || kv.Value is Dictionary<string, object> || UsesName(kv.Value, "i")) return false;
+                        continue;
+                    }
+                    if (!Shared.Contains(kv.Key) || kv.Value == null || kv.Key == "outline") return false;
+                    if (kv.Key == "functions")
+                    {
+                        if (kv.Value is Dictionary<string, object> fd)
+                            foreach (string sig in fd.Keys) if (p.fns.Contains(FunctionName(sig))) return false;
+                    }
+                    else if (p.below.Contains(kv.Key) && Array.IndexOf(Handed, kv.Key) >= 0) return false;
                 }
-                o["wire"] = on ? 1.0 : -1.0;
-                if (!on) return;
-                if (!got.TryGetValue("wire_color", out object wc) && fields != null) fields.TryGetValue("wire_color", out wc);
-                List<object> rgba = Rgba(wc, where + ", wire_color");
-                if (rgba != null) o["wire_color"] = rgba;
+                return true;
+            }
+
+            // The index name in a value (i: 0 without "repeat", written out
+            // only where formulas are).
+            private static bool UsesIndex(object v) => UsesName(v, "i");
+
+            // Whether a name stands in a value (as a whole word).
+            private static bool UsesName(object v, string name)
+            {
+                if (v is string s)
+                {
+                    for (int k = s.IndexOf(name, StringComparison.Ordinal); k >= 0; k = s.IndexOf(name, k + 1, StringComparison.Ordinal))
+                    {
+                        int e = k + name.Length;
+                        bool before = k == 0 || !(char.IsLetterOrDigit(s[k - 1]) || s[k - 1] == '_' || s[k - 1] == '.');
+                        bool after = e == s.Length || !(char.IsLetterOrDigit(s[e]) || s[e] == '_' || s[e] == '.');
+                        if (before && after) return true;
+                    }
+                    return false;
+                }
+                if (v is List<object> l) { foreach (object x in l) if (UsesName(x, name)) return true; return false; }
+                if (v is Dictionary<string, object> d) { foreach (var kv in d) if (UsesName(kv.Value, name)) return true; }
+                return false;
+            }
+
+            // (fields a collection's use doesn't give its members, or that are read here)
+            private static readonly HashSet<string> NotPassed = new HashSet<string>
+                { "i", "collection", "params", "name", "file", "interp", "wireframe", "wire_color", "wire", "items", "projection", "bubble" };
+
+            private Plain MakePlain(string type, Dictionary<string, object> def, Types home)
+            {
+                foreach (string k in def.Keys)
+                    if (k != "fields" && k != "objects" && k != "info") return null;
+                // (its fields, when every member takes each under its own name
+                // and nothing else is worked out from them: the members keep
+                // the defaults, and a use's values are its members' -- what a
+                // collection's use does)
+                Dictionary<string, object> fields = null;
+                if (def.TryGetValue("fields", out object fdv) && fdv != null)
+                {
+                    fields = fdv as Dictionary<string, object>;
+                    if (fields == null) return null;
+                    foreach (var kv in fields)
+                        if (Shared.Contains(kv.Key) || NotPassed.Contains(kv.Key) || kv.Value is Dictionary<string, object> || UsesName(kv.Value, "i")) return null;
+                    if (fields.Count == 0) fields = null;
+                }
+                if (!(def.TryGetValue("objects", out object mv) && mv is List<object> members)) return null;
+                var p = new Plain();
+                if (fields != null)
+                {
+                    p.fields = new HashSet<string>(fields.Keys, StringComparer.Ordinal);
+                    p.needed = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var kv in fields) if (kv.Value == null) p.needed.Add(kv.Key);
+                }
+                var outMembers = new List<object>(members.Count);
+                for (int m = 0; m < members.Count; m++)
+                {
+                    if (!(members[m] is Dictionary<string, object> md) || md.ContainsKey("repeat") || md.ContainsKey("anchor")) return null;
+                    var c = (Dictionary<string, object>)Copy(md);
+                    c.Remove("info");
+                    string w = "type \"" + type + "\", object " + m;
+                    Prepare(c, w);
+                    string mt = c.TryGetValue("type", out object tv) ? (tv as string)?.Trim() : null;
+                    if (string.IsNullOrEmpty(mt)) return null;
+                    foreach (var kv in c)
+                        if (kv.Key != "text" && kv.Key != "tags" && kv.Key != "type" && kv.Key != "file" && UsesIndex(kv.Value)) return null;
+                    if (fields != null)
+                    {
+                        foreach (var fk in fields)
+                        {
+                            if (!(c.TryGetValue(fk.Key, out object own) && own is string os && os.Trim() == fk.Key)) return null;
+                            foreach (var kv in c)
+                                if (kv.Key != fk.Key && kv.Key != "text" && kv.Key != "tags" && kv.Key != "type" && kv.Key != "file" && UsesName(kv.Value, fk.Key)) return null;
+                        }
+                        foreach (var fk in fields)
+                            if (fk.Value == null) c.Remove(fk.Key);
+                            else c[fk.Key] = Copy(fk.Value);
+                    }
+                    Dictionary<string, object> mdef = home.Find(mt, out Types mhome);
+                    if (mdef == null)
+                    {
+                        if (!BuiltIn.Contains(mt)) return null;
+                        c["wire"] = -1.0;
+                    }
+                    else if (mhome.shapes && Native.Contains(mt))
+                    {
+                        if (c.TryGetValue("wireframe", out object wf) && wf is string) return null;   // (a formula: written out)
+                        Wire(c, null, w);
+                    }
+                    else
+                    {
+                        FillFromEntries(c, mt, mdef, w);
+                        Plain inner = PlainOf(mt, mdef, mhome);
+                        if (inner == null || !Hands(c, inner, p.needed)) return null;
+                        // (a field handed on must be one of the member's type)
+                        if (fields != null)
+                            foreach (string fk in fields.Keys)
+                                if (inner.fields == null || !inner.fields.Contains(fk)) return null;
+                        c.Remove("type");
+                        c["collection"] = inner.name;
+                        p.below.UnionWith(inner.below);
+                        p.fns.UnionWith(inner.fns);
+                    }
+                    foreach (var kv in c)
+                        if (kv.Key == "functions")
+                        {
+                            if (kv.Value is Dictionary<string, object> fd) foreach (string sig in fd.Keys) p.fns.Add(FunctionName(sig));
+                        }
+                        else p.below.Add(kv.Key);
+                    outMembers.Add(c);
+                }
+                p.name = "\u0001" + type + " " + (++made);
+                Collections()[p.name] = outMembers;
+                return p;
+            }
+
+            // A use of a plain type, as the collection's use it is (the
+            // object itself, changed).
+            private bool PlainUse(Dictionary<string, object> o, string type, Dictionary<string, object> def, Types home)
+            {
+                Plain p = PlainOf(type, def, home);
+                if (p == null || !Hands(o, p)) return false;
+                o.Remove("type");
+                o["collection"] = p.name;
+                return true;
+            }
+
+            // A hexahedron's or tube's own "wireframe" (0 or 1, fixed) and
+            // "wire_color": "wire" 1 or -1, "wire_color" r, g, b, a. One
+            // that gives neither takes them from the defaults entries for
+            // its type and tags, its groups' tags too (Normalize writes the
+            // entries' the same way, and no edges as the last of them).
+            private void Wire(Dictionary<string, object> o, FormulaTree.Scope scope, string where)
+            {
+                if (o.TryGetValue("wireframe", out object wf))
+                {
+                    o.Remove("wireframe");
+                    if (wf != null) o["wire"] = Switch(wf, scope, where) && !noEdges ? 1.0 : -1.0;
+                }
+                if (o.TryGetValue("wire_color", out object wc))
+                {
+                    // (a type's field by name, or a list with formulas: written out)
+                    if (scope != null && (wc is List<object> || wc is string ws && !ws.TrimStart().StartsWith("#", StringComparison.Ordinal)))
+                    {
+                        var cs = new FormulaTree.Scope(scope);
+                        cs.Set("i", new FormulaTree.Num(0));
+                        wc = FormulaTree.ToJson(FormulaTree.Expand(FormulaTree.FromJson(wc, where + ", wire_color"), cs, where + ", wire_color"));
+                    }
+                    List<object> rgba = Rgba(wc, where + ", wire_color");
+                    if (rgba != null) o["wire_color"] = rgba; else o.Remove("wire_color");
+                }
+            }
+
+            // A "wireframe": 0 or 1, fixed at load.
+            public static bool Switch(object wf, FormulaTree.Scope scope, string where)
+            {
+                var ws = new FormulaTree.Scope(scope);
+                ws.Set("i", new FormulaTree.Num(0));
+                FormulaTree.Node r = FormulaTree.Expand(FormulaTree.FromJson(wf, where + ", wireframe"), ws, where + ", wireframe");
+                if (!FormulaTree.TryNumber(r, out double d) || (d != 0.0 && d != 1.0))
+                    throw new FormatException(where + ": \"wireframe\" must be 0 or 1, fixed at load (" + FormulaTree.Print(r) + ")");
+                return d == 1.0;
             }
 
             // A color as r, g, b, a numbers ("#rrggbb", "#rrggbbaa" or a
             // list of 3 or 4 fixed numbers); null: none given.
-            private static List<object> Rgba(object v, string where)
+            public static List<object> Rgba(object v, string where)
             {
                 if (v == null) return null;
                 if (v is string s)
@@ -432,7 +725,7 @@ namespace VirtueCore.Shared
                     object v = o[k];
                     if (v is Dictionary<string, object> || v == null || v is bool) continue;
                     string w = where + ", " + k;
-                    o[k] = FormulaTree.ToJson(FormulaTree.Expand(FormulaTree.FromJson(v, w), scope, w));
+                    o[k] = FormulaTree.Write(v, scope, w);
                 }
             }
 
@@ -481,7 +774,7 @@ namespace VirtueCore.Shared
                 foreach (string k in Handed)
                     if (o.TryGetValue(k, out object hv) && hv != null)
                         handed[k] = hv is bool || hv is Dictionary<string, object> ? hv
-                                  : FormulaTree.ToJson(FormulaTree.Expand(FormulaTree.FromJson(hv, where + ", " + k), given, where + ", " + k));
+                                  : FormulaTree.Write(hv, given, where + ", " + k);
                 var outMembers = new List<object>();
                 for (int m = 0; m < members.Count; m++)
                 {
@@ -499,8 +792,10 @@ namespace VirtueCore.Shared
                 var g = new Dictionary<string, object> { ["collection"] = name };
                 foreach (string k in new[] { "position", "rotation" })
                     if (o.TryGetValue(k, out object pv) && pv != null)
-                        g[k] = FormulaTree.ToJson(FormulaTree.Expand(FormulaTree.FromJson(pv, where + ", " + k), given, where + ", " + k));
-                foreach (string k in new[] { "tags", "text" })
+                        g[k] = FormulaTree.Write(pv, given, where + ", " + k);
+                // (its own functions too: for what the defaults give the
+                // members, which is written where they are used)
+                foreach (string k in new[] { "tags", "text", "functions" })
                     if (o.TryGetValue(k, out object kv2) && kv2 != null) g[k] = kv2;
                 return g;
             }
@@ -508,25 +803,65 @@ namespace VirtueCore.Shared
             // A use's fields left out, from the defaults entries for its
             // type and tags: type and a tag, a tag, its type (among equals,
             // the first entry).
-            private void FillFromEntries(Dictionary<string, object> o, string type, string where)
+            private List<(string type, List<string> tags, Dictionary<string, object> e)> entryList;
+
+            private void FillFromEntries(Dictionary<string, object> o, string type, Dictionary<string, object> def, string where)
             {
                 if (entries == null) return;
-                List<string> tags = Tags(o.TryGetValue("tags", out object tv) ? tv : null, where);
-                for (int pass = 0; pass < 3; pass++)
+                // (edges are the shapes' inside it unless the type has the
+                // fields itself: those take them from the entries, Wire)
+                var fields = def != null && def.TryGetValue("fields", out object fdv) ? fdv as Dictionary<string, object> : null;
+                // (the entries' types and tags: read once, a file has uses by the ten thousand)
+                if (entryList == null)
+                {
+                    entryList = new List<(string type, List<string> tags, Dictionary<string, object> e)>();
                     foreach (object x in entries)
                     {
-                        if (!(x is Dictionary<string, object> e)) continue;
-                        string et = e.TryGetValue("type", out object etv) ? (etv as string)?.Trim() : null;
-                        if (et == "events" || et == "clock") continue;
-                        List<string> etags = Tags(e.TryGetValue("tags", out object etg) ? etg : null, "defaults");
+                        if (!(x is Dictionary<string, object> xe)) continue;
+                        string xt = xe.TryGetValue("type", out object xtv) ? (xtv as string)?.Trim() : null;
+                        if (xt == "events" || xt == "clock") continue;
+                        entryList.Add((xt, Tags(xe.TryGetValue("tags", out object xtg) ? xtg : null, "defaults"), xe));
+                    }
+                }
+                if (entryList.Count == 0) return;
+                List<string> tags = Tags(o.TryGetValue("tags", out object tv) ? tv : null, where);
+                for (int pass = 0; pass < 3; pass++)
+                    foreach (var (et, etags, e) in entryList)
+                    {
                         bool typeMatch = et != null && et == type;
-                        bool tagMatch = etags != null && tags != null && etags.Exists(a => tags.Exists(b => string.Equals(a, b, StringComparison.OrdinalIgnoreCase)));
+                        if (pass != 1 && !typeMatch) continue;
+                        bool tagMatch = false;
+                        if (etags != null && tags != null)
+                            foreach (string a in etags)
+                            {
+                                foreach (string b in tags) if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) { tagMatch = true; break; }
+                                if (tagMatch) break;
+                            }
                         bool take = pass == 0 ? typeMatch && tagMatch
                                   : pass == 1 ? et == null && tagMatch
                                   : typeMatch && etags == null;
                         if (!take) continue;
                         foreach (var kv in e)
-                            if (kv.Key != "type" && kv.Key != "tags" && kv.Key != "info" && !o.ContainsKey(kv.Key)) o[kv.Key] = Copy(kv.Value);
+                        {
+                            if (kv.Key == "type" || kv.Key == "tags" || kv.Key == "info") continue;
+                            // (an entry by tag alone gives a use its type's
+                            // fields here; what every object takes -- color,
+                            // rotation... -- the reader gives the members,
+                            // which carry the use's tags: once, not twice)
+                            if (pass == 1 && (fields == null || !fields.ContainsKey(kv.Key))) continue;
+                            // (functions: name by name, the object's own first)
+                            if (kv.Key == "functions" && kv.Value is Dictionary<string, object> efd && o.TryGetValue("functions", out object ofv) &&
+                                ofv is Dictionary<string, object> ofd)
+                            {
+                                var have = new HashSet<string>(StringComparer.Ordinal);
+                                foreach (string sig in ofd.Keys) have.Add(FunctionName(sig));
+                                foreach (var fk in efd) if (have.Add(FunctionName(fk.Key))) ofd[fk.Key] = Copy(fk.Value);
+                                continue;
+                            }
+                            if (o.ContainsKey(kv.Key)) continue;
+                            if ((kv.Key == "wireframe" || kv.Key == "wire_color") && (fields == null || !fields.ContainsKey(kv.Key))) continue;
+                            o[kv.Key] = Copy(kv.Value);
+                        }
                     }
             }
         }
@@ -748,7 +1083,9 @@ namespace VirtueCore.Shared
 
         // A scene clock as the loader's playback: time_before (how far
         // before 0 it starts), time_after (its end), speed.
-        private static void Playback(Dictionary<string, object> s, Dictionary<string, object> clock, string where)
+        // (whole: a scene's own clock, which starts at 0 unless it says; a
+        // reference's gives only the fields it names)
+        private static void Playback(Dictionary<string, object> s, Dictionary<string, object> clock, string where, bool whole = true)
         {
             foreach (string k in new[] { "time_before", "time_after", "speed" })
                 if (s.ContainsKey(k)) throw new FormatException(where + ": \"" + k + "\" is the clock's now: \"clock\": {\"type\": \"clock\", \"start\", \"end\", \"speed\"}");
@@ -756,9 +1093,9 @@ namespace VirtueCore.Shared
             {
                 if (!(st is double sd)) throw new FormatException(where + ": a scene clock's \"start\" must be a number (yet)");
                 if (sd > 0) throw new FormatException(where + ": a scene clock starting after 0 isn't read yet");
-                s["time_before"] = -sd;
+                s["time_before"] = sd == 0.0 ? 0.0 : -sd;
             }
-            else s["time_before"] = 0.0;
+            else if (whole) s["time_before"] = 0.0;
             if (clock.TryGetValue("end", out object en))
             {
                 if (!(en is double)) throw new FormatException(where + ": a scene clock's \"end\" must be a number (yet)");
@@ -903,6 +1240,9 @@ namespace VirtueCore.Shared
             {
                 new Dictionary<string, object> { ["hidden"] = true },
                 new Dictionary<string, object> { ["tags"] = objects, ["hidden"] = false },
+                // (the labels of what it shows: the Show Text button's; those
+                // it picks by their own tags show whatever the button says)
+                new Dictionary<string, object> { ["tags"] = SceneFormat.LabelsFollow, ["hidden"] = false },
                 new Dictionary<string, object> { ["tags"] = Infix(labelPost), ["show"] = true },
                 new Dictionary<string, object> { ["tags"] = Infix(edgePost), ["outline"] = true },
             };

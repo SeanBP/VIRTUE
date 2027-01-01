@@ -214,3 +214,34 @@ with a hostile fixture that must fail with a message (no hang, no crash):
   rescaled, with a warning. A scene "camera" is a fixed view only.
 - Bubbles: every text is in a bubble unless `"bubble": false` (HUD texts and image items, labels, text
   objects); the converter writes none (bubbles on).
+
+## The refined format (2027-01-01, refine_v4.py)
+
+`refine_v4.py ROOT` lists what it would change; `--out DIR` writes converted copies; `--write` converts in
+place; `--reach M` sets the standard move's reach in meters (30; VR 50). Files already in the refined layout
+are left as they are. Names and extensions stay.
+
+- library.defaults -> top-level `defaults`; the units/scale entry joins the scenes entry (`"type": "scenes"`,
+  or `"events"` in a .vworld.json).
+- library.collections -> library.types (`{"fields"?, "objects"}`); a use's `collection` -> `type`. A use can
+  hand its members only color, time, glow, accept_light and draw_order, so a shape field that uses give
+  (size) becomes a field of the type: every member gets `"size": "size"`, the field's default is what the
+  member had (null when every use gives it). The app keeps such a type as one shared collection; anything
+  more involved is expanded use by use, which is slow for tens of thousands of uses. A use that gives what
+  its chain also gives (or a second label) is written out as the merged object.
+- An object's `functions` -> `library.functions`; a label (`text` as an object) -> a text child with
+  `"line": true`; an image's `items` -> `objects`.
+- Scenes: time_before/time_after/speed -> `clock` (start = -time_before; a reference writes its start even
+  when 0); `hud` and `objects` -> `objects` (screen objects have an anchor; an empty text without one gets
+  "center"); `hud_defaults` false is dropped, a tag list becomes empty texts with those tags.
+- `override` -> `show`: the unhidden tags; label tags are left out unless forced (`"show": true`), since a
+  show forces the labels it picks and the rest follow Show Text; outlined tags are added after
+  `(T) && !**/Wireframe`; then the scene's own screen tags (`Title || Text`).
+- Edges (Sean): parts some tour scene outlines get `"wireframe": 1` through a defaults entry in their world
+  file; a world whose includes have such parts gets `"show": "**/* && !**/Wireframe"` in its scenes entry,
+  which the app reads as "no edges" without making the file play as a tour.
+- `"transition": {}` -> the standard move in the scenes entry (`move_time(reach)` and `go(a, b)` from the
+  shapes file, reach = meters / (unit x scale)); a scene without a transition in such a file gets an empty
+  one in its camera. `{"seconds"}` and `{"camera"}` transitions are carried over.
+- Checked by translating each original and its converted copy in the app's loader (Editor
+  `VirtueCore.Editor.FormatCheck.Run`) and comparing the results as data, formulas by value.

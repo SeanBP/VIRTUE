@@ -2436,6 +2436,10 @@ namespace VirtueCore.Shared
         // are LabelOfObject: its label goes with the object itself.
         internal const string LabelTagsKey = "\u0001label_tags";
         public const string LabelOfObject = "\u0001object";
+        // (in a scene's show: the labels of every object it shows go by the
+        // Show Text button -- a refined file's "show", RefinedFormat; no
+        // object has this tag)
+        public const string LabelsFollow = "\u0002labels";
 
         // A label's own style (the file's "text": {"size", "color"}), kept
         // apart from the object's fields until Resolver.LabelStyle writes the
@@ -2879,6 +2883,11 @@ namespace VirtueCore.Shared
             {
                 oldHeader.Remove(Moving);
                 if (moving) oldHeader[chainOfFiles.Count == 0 ? "scene_moving" : Moving] = true;
+                // (a file whose scenes leave out every edge: its includes'
+                // shapes have none either)
+                if (chainOfFiles.Count == 0 && RefinedFormat.EdgesOff(root) && old["components"] is List<object> all)
+                    foreach (object co in all)
+                        if (co is Dictionary<string, object> c && c.TryGetValue("wire", out object w) && w is double wd && wd > 0) c["wire"] = -1.0;
             }
             if (!(header.TryGetValue("include", out object iv) && iv is List<object> includes) || includes.Count == 0)
             {
@@ -4308,7 +4317,14 @@ namespace VirtueCore.Shared
                             // a string; an override entry's is true or false)
                             k++;
                             while (k < n && char.IsWhiteSpace(text[k])) k++;
-                            if (k < n && text[k] == '"') return true;
+                            if (k < n && text[k] == '"')
+                            {
+                                // (one that only leaves out the shapes' edges
+                                // plays as a world always has: RefinedFormat.EdgesOff)
+                                int q = text.IndexOf('"', k + 1);
+                                if (q < 0 || text.IndexOf('\\', k + 1, q - k - 1) >= 0 || !RefinedFormat.EdgesOffShow(text.Substring(k + 1, q - k - 1)))
+                                    return true;
+                            }
                         }
                     }
                 }

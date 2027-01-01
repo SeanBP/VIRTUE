@@ -263,6 +263,13 @@ namespace VirtueCore.Models
                 var set = new System.Collections.Generic.HashSet<int>();
                 string label = g == null ? "" : g.Trim();
                 if (label.Length == 0) return set;
+                // (a refined file's show: every label, of the objects it shows)
+                if (label == VirtueCore.Shared.SceneFormat.LabelsFollow || label.EndsWith("/" + VirtueCore.Shared.SceneFormat.LabelsFollow, System.StringComparison.Ordinal))
+                {
+                    set.UnionWith(lookup.named);
+                    set.UnionWith(lookup.withObject);
+                    return set;
+                }
                 if (lookup.byLabelTag.TryGetValue(label, out var parts)) set.UnionWith(parts);
                 if (label.StartsWith("**/") && label.Length > 3)
                 {
