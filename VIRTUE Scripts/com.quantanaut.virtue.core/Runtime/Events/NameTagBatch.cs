@@ -416,11 +416,30 @@ namespace VirtueCore.Events
         private static FontStyle StyleOf(TextMarkup.Run r) =>
             r.bold && r.italic ? FontStyle.BoldAndItalic : r.bold ? FontStyle.Bold : r.italic ? FontStyle.Italic : FontStyle.Normal;
 
+        // A text's runs of one style. Unicode's superscript and subscript
+        // characters are drawn as plain ones, raised or lowered
+        // (TextMarkup.Scripted): the system font this draws with lacks some
+        // of them on some platforms.
+        private static List<TextMarkup.Run> Runs(string name)
+        {
+            List<TextMarkup.Run> runs = TextMarkup.Plain(name)
+                ? new List<TextMarkup.Run> { new TextMarkup.Run { text = name } }
+                : TextMarkup.Parse(name);
+            if (minus == '\0')
+            {
+                Font f = F;
+                minus = f != null && f.HasCharacter('\u2212') ? '\u2212' : '-';
+            }
+            return TextMarkup.Scripted(runs, minus);
+        }
+
+        private static char minus;   // (the minus sign when the font has one, else a hyphen)
+
         // The glyphs `name` needs (Request), with their styles.
         public static void CharsOf(string name, HashSet<int> chars)
         {
-            if (TextMarkup.Plain(name)) { foreach (char ch in name) chars.Add(ch); return; }
-            foreach (TextMarkup.Run r in TextMarkup.Parse(name))
+            if (TextMarkup.Plain(name) && !TextMarkup.HasScriptChars(name)) { foreach (char ch in name) chars.Add(ch); return; }
+            foreach (TextMarkup.Run r in Runs(name))
             {
                 int key = ((int)StyleOf(r) << 16) | (r.script != 0 ? ScriptBit : 0);
                 foreach (char ch in r.text) chars.Add(ch | key);
@@ -477,9 +496,7 @@ namespace VirtueCore.Events
             float line = LineHeight;
             // (its runs of one style, split into lines)
             var lines = new List<List<TextMarkup.Run>> { new List<TextMarkup.Run>() };
-            List<TextMarkup.Run> runs = TextMarkup.Plain(name)
-                ? new List<TextMarkup.Run> { new TextMarkup.Run { text = name } }
-                : TextMarkup.Parse(name);
+            List<TextMarkup.Run> runs = Runs(name);
             foreach (TextMarkup.Run run in runs)
             {
                 string[] parts = run.text.Split('\n');

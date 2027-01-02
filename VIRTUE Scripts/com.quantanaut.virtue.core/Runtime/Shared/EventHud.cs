@@ -193,7 +193,21 @@ namespace VirtueCore.Shared
 
         // Markdown (TextMarkup) as TMP rich text; the text's own "<" is kept
         // from being read as a tag.
-        private static string Rich(string s) => TextMarkup.ToRichText(s);
+        // Unicode's superscript and subscript characters (e⁻, π⁺) as <sup>
+        // and <sub> of plain ones: the UI font has no ⁺ or ⁻ (an empty box).
+        private static string Rich(string s)
+        {
+            TMP_FontAsset fa = TmpFont();
+            if (minusFor != fa || minus == '\0')
+            {
+                minusFor = fa;
+                minus = fa != null && fa.HasCharacter('\u2212', true, true) ? '\u2212' : '-';
+            }
+            return TextMarkup.ToRichText(s, minus);
+        }
+
+        private static char minus;               // (the minus sign when the font has one, else a hyphen)
+        private static TMP_FontAsset minusFor;
 
         private Item Make(object o, RectTransform parent)
         {
@@ -359,6 +373,31 @@ namespace VirtueCore.Shared
                 float fromEdge = it.anchor.y < 0.5f ? meant.yMin : screenH - meant.yMax;
                 order.Add((i, meant, fromEdge));
             }
+            // (on a narrow screen a text can reach one meant at the other
+            // side of the same rows, a title the clock: the wider of the two
+            // wraps short of the other, rather than push it to a row of its
+            // own and everything below it further along)
+            for (int a = 0; a < order.Count; a++)
+            {
+                Item it = items[order[a].index];
+                if (it.image || string.IsNullOrWhiteSpace(it.text)) continue;
+                Rect ra = order[a].meant;
+                float room = ra.width;
+                for (int b = 0; b < order.Count; b++)
+                {
+                    Item other = items[order[b].index];
+                    if (b == a || other.image || string.IsNullOrWhiteSpace(other.text)) continue;
+                    if (Mathf.Abs(other.anchor.x - it.anchor.x) < 0.75f || other.anchor.y != it.anchor.y) continue;
+                    Rect rb = order[b].meant;
+                    if (!ra.Overlaps(rb) || rb.width >= ra.width) continue;
+                    room = Mathf.Min(room, it.anchor.x < other.anchor.x ? rb.xMin - StackGap * H - ra.xMin : ra.xMax - rb.xMax - StackGap * H);
+                }
+                if (room >= ra.width || room < MinWrap * safe.width) continue;
+                Vector2 size = Size(it, t, H, room);
+                Vector2 at = new Vector2(it.anchor.x * W + (float)it.x.At(t) * H, it.anchor.y * screenH + (float)it.y.At(t) * H);
+                var meant = new Rect(at - Vector2.Scale(it.anchor, size), size);
+                order[a] = (order[a].index, meant, it.anchor.y < 0.5f ? meant.yMin : screenH - meant.yMax);
+            }
             order.Sort((a, b) => a.fromEdge != b.fromEdge ? a.fromEdge.CompareTo(b.fromEdge) : a.index.CompareTo(b.index));
             foreach (var o in order)
             {
@@ -487,6 +526,7 @@ namespace VirtueCore.Shared
         // longer, sits in its bubble) pushes the ones after it along. Images
         // neither move nor push.
         private const float StackGap = 0.004f;   // (screen heights)
+        private const float MinWrap = 0.4f;      // (the least width a text is wrapped to beside another, in screen widths)
         private static readonly List<Rect> placedRects = new List<Rect>();
         private static readonly List<(int index, Rect meant, float fromEdge)> order = new List<(int index, Rect meant, float fromEdge)>();
 
@@ -613,6 +653,8 @@ namespace VirtueCore.Shared
             Font = null;
             madeFrom = null;
             tmpFont = null;
+            minusFor = null;
+            minus = '\0';
             avoid.Clear();
         }
     }

@@ -95,12 +95,81 @@ namespace VirtueCore.Shared
             return runs;
         }
 
+        // Unicode's superscript and subscript characters (² ⁰ ⁺ ⁻ ₂ ...) as
+        // their plain characters, raised or lowered like ^...^ and ~...~: a
+        // system font may lack them (Android's has no ⁺ or ⁻, and "e⁻" showed
+        // an empty box). `minus`: the character drawn for ⁻ and ₋.
+        public static bool ScriptChar(char c, char minus, out char plain, out int script)
+        {
+            plain = c;
+            script = 0;
+            if (c < '\u00B2' || c > '\u208E') return false;
+            switch (c)
+            {
+                case '\u00B2': plain = '2'; script = 1; return true;
+                case '\u00B3': plain = '3'; script = 1; return true;
+                case '\u00B9': plain = '1'; script = 1; return true;
+                case '\u2070': plain = '0'; script = 1; return true;
+                case '\u2071': plain = 'i'; script = 1; return true;
+                case '\u207F': plain = 'n'; script = 1; return true;
+            }
+            int n;
+            if (c >= '\u2074' && c <= '\u207E') { n = c - '\u2070'; script = 1; }
+            else if (c >= '\u2080') { n = c - '\u2080'; script = -1; }
+            else return false;
+            plain = n < 10 ? (char)('0' + n) : n == 10 ? '+' : n == 11 ? minus : n == 12 ? '=' : n == 13 ? '(' : ')';
+            return true;
+        }
+
+        public static bool HasScriptChars(string s)
+        {
+            foreach (char c in s)
+                if (c >= '\u00B2' && ScriptChar(c, '-', out _, out _)) return true;
+            return false;
+        }
+
+        // `runs` with those characters in runs of their own (the same list
+        // when it has none). In a run already raised or lowered, only the
+        // character changes.
+        public static List<Run> Scripted(List<Run> runs, char minus)
+        {
+            bool any = false;
+            foreach (Run r in runs) if (HasScriptChars(r.text)) { any = true; break; }
+            if (!any) return runs;
+            var result = new List<Run>();
+            var sb = new StringBuilder();
+            foreach (Run r in runs)
+            {
+                int script = r.script;
+                sb.Clear();
+                foreach (char c in r.text)
+                {
+                    int s = r.script;
+                    char p = c;
+                    if (ScriptChar(c, minus, out char plain, out int own)) { p = plain; if (r.script == 0) s = own; }
+                    if (s != script && sb.Length > 0)
+                    {
+                        result.Add(new Run { text = sb.ToString(), bold = r.bold, italic = r.italic, script = script });
+                        sb.Clear();
+                    }
+                    script = s;
+                    sb.Append(p);
+                }
+                if (sb.Length > 0) result.Add(new Run { text = sb.ToString(), bold = r.bold, italic = r.italic, script = script });
+            }
+            return result;
+        }
+
         // As TextMeshPro rich text: <b>, <i>, <sup>, <sub>; the text's own
         // "<" kept from being read as a tag.
-        public static string ToRichText(string s)
+        // minus: given, Unicode's superscript and subscript characters are
+        // written as <sup> and <sub> of plain ones (Scripted).
+        public static string ToRichText(string s, char minus = '\0')
         {
             var sb = new StringBuilder();
-            foreach (Run r in Parse(s))
+            List<Run> runs = Parse(s);
+            if (minus != '\0') runs = Scripted(runs, minus);
+            foreach (Run r in runs)
             {
                 if (r.bold) sb.Append("<b>");
                 if (r.italic) sb.Append("<i>");

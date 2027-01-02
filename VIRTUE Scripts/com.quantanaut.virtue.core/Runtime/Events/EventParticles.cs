@@ -102,13 +102,18 @@ namespace VirtueCore.Events
             private void Make(float scale)
             {
                 sets = new List<Set>();
+                // (a batch holds the items a scene shows or hides together,
+                // EventLabels.ShowGroup: within a batch glows sort by depth,
+                // between batches they do not, so a glow with a name tag
+                // stays in the batch of the glows round it)
                 bool mixed = false;
-                foreach (GlowBatch.Item item in items) if (item.label != 0) { mixed = true; break; }
+                foreach (GlowBatch.Item item in items) if (EventLabels.ShowGroup(item.label) != 0) { mixed = true; break; }
                 if (!mixed) { sets.Add(Make(items, 0, scale)); return; }
                 var byLabel = new SortedDictionary<int, List<GlowBatch.Item>>();
                 foreach (GlowBatch.Item item in items)
                 {
-                    if (!byLabel.TryGetValue(item.label, out var list)) byLabel[item.label] = list = new List<GlowBatch.Item>();
+                    int group = EventLabels.ShowGroup(item.label);
+                    if (!byLabel.TryGetValue(group, out var list)) byLabel[group] = list = new List<GlowBatch.Item>();
                     list.Add(item);
                 }
                 foreach (var kv in byLabel) sets.Add(Make(kv.Value, kv.Key, scale));

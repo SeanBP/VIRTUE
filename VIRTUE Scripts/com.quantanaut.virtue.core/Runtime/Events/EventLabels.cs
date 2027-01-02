@@ -33,6 +33,7 @@ namespace VirtueCore.Events
             public bool referenced;  // an event's the file references from an include
             public string[] refTags; // (its reference's tags)
             public string[] labelTags; // (its label's own: EventObject.label_tags)
+            public int group;        // the label of the same object without labelTags (ShowGroup)
         }
 
         private static readonly List<Entry> entries = new List<Entry> { new Entry { include = "", name = "" } };
@@ -73,19 +74,45 @@ namespace VirtueCore.Events
             bool noRefTags = o.ref_tags == null || o.ref_tags.Length == 0;
             bool noLabelTags = o.label_tags == null || o.label_tags.Length == 0;
             if (!o.top && inc.Length == 0 && noTags && noLabelTags) return 0;
-            string key = (o.top ? "1" : "0") + number + "\u0001" + inc + "\u0001" + (noTags ? "" : string.Join("\u0002", o.tags)) +
-                         (o.referenced ? "\u0001r" + (noRefTags ? "" : string.Join("\u0002", o.ref_tags)) : "") +
-                         (noLabelTags ? "" : "\u0001l" + string.Join("\u0002", o.label_tags));
+            string plainKey = (o.top ? "1" : "0") + number + "\u0001" + inc + "\u0001" + (noTags ? "" : string.Join("\u0002", o.tags)) +
+                              (o.referenced ? "\u0001r" + (noRefTags ? "" : string.Join("\u0002", o.ref_tags)) : "");
+            string key = noLabelTags ? plainKey : plainKey + "\u0001l" + string.Join("\u0002", o.label_tags);
             // (files may be read off the main thread)
             lock (entries)
             {
                 if (index.TryGetValue(key, out int id)) return id;
+                // (its show group: the same object without its label's tags)
+                int group = -1;
+                if (!noLabelTags)
+                {
+                    if (!o.top && inc.Length == 0 && noTags) group = 0;
+                    else if (!index.TryGetValue(plainKey, out group))
+                    {
+                        group = entries.Count;
+                        entries.Add(new Entry { top = o.top, include = inc, name = name, tags = noTags ? null : o.tags, number = number,
+                                                referenced = o.referenced, refTags = noRefTags ? null : o.ref_tags, group = group });
+                        index[plainKey] = group;
+                    }
+                }
                 id = entries.Count;
                 entries.Add(new Entry { top = o.top, include = inc, name = name, tags = noTags ? null : o.tags, number = number,
-                                        referenced = o.referenced, refTags = noRefTags ? null : o.ref_tags, labelTags = noLabelTags ? null : o.label_tags });
+                                        referenced = o.referenced, refTags = noRefTags ? null : o.ref_tags, labelTags = noLabelTags ? null : o.label_tags,
+                                        group = group < 0 ? id : group });
                 index[key] = id;
                 return id;
             }
+        }
+
+        // The label a label shares its Shows with: the same object without
+        // its label's own tags, which only its name tag reads (0: the event's
+        // own). Glows batch by it (EventParticles): batches draw in no fixed
+        // order against each other, so a glow whose label had tags, in a
+        // batch of its own, drew over all the others on some launches -- the
+        // Milky Way's Sagittarius A* marker, a white dot in front of the bulge.
+        public static int ShowGroup(int label)
+        {
+            if (label <= 0) return 0;
+            lock (entries) return label < entries.Count ? entries[label].group : 0;
         }
 
         // A GameObject made for an object (only those with a label of their own are kept).
