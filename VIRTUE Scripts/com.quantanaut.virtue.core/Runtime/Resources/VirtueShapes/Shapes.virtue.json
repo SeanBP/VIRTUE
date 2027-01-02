@@ -2,7 +2,7 @@
  "header": {
   "version": "4.0.0",
   "hidden": true,
-  "info": "VIRTUE's shapes: its library is outside every file's own, so these types are used by name. Each takes wireframe (0 or 1) and wire_color; edges are curves tagged Wireframe. Its functions ease, go and move_time make the standard camera move."
+  "info": "VIRTUE's shapes: its library is outside every file's own, so these types are used by name. Each takes wireframe (0 or 1) and wire_color; edges are curves tagged Wireframe. Its functions ease, go, look and move_time make the standard camera move: the camera goes straight to its new place while the view turns evenly to its new direction (look)."
  },
  "library": {
   "functions": {
@@ -19,6 +19,25 @@
       "dp": "sqrt(p(0)**2+p(1)**2+p(2)**2)",
       "df": "sqrt(f(0)**2+f(1)**2+f(2)**2)",
       "turn": "acos(min(max((a(0)*b(0)+a(1)*b(1)+a(2)*b(2)+1e-30)/(sqrt(a(0)**2+a(1)**2+a(2)**2)*sqrt(b(0)**2+b(1)**2+b(2)**2)+1e-30),-1),1))*180/PI"
+     }
+    }
+   },
+   "look(k)": {
+    "formula": "go(position[0][k], position[1][k])+(d0+(d1-d0)*u)*((k-1)*(k-2)/2*cos(pitch)*sin(yaw)-k*(k-2)*sin(pitch)+k*(k-1)/2*cos(pitch)*cos(yaw))",
+    "library": {
+     "functions": {
+      "a(i)": "focus[0][i]-position[0][i]",
+      "b(i)": "focus[1][i]-position[1][i]",
+      "u": "ease((t-time[0])/(time[1]-time[0]))",
+      "d0": "sqrt(a(0)**2+a(1)**2+a(2)**2)",
+      "d1": "sqrt(b(0)**2+b(1)**2+b(2)**2)",
+      "yaw0": "atan2(a(0)+1e-9*b(0), a(2)+1e-9*b(2))",
+      "yaw1": "atan2(b(0)+1e-9*a(0), b(2)+1e-9*a(2))",
+      "swing": "yaw1-yaw0-2*PI*floor((yaw1-yaw0)/(2*PI)+0.5)",
+      "yaw": "yaw0+swing*u",
+      "pitch0": "atan2(a(1), sqrt(a(0)**2+a(2)**2))",
+      "pitch1": "atan2(b(1), sqrt(b(0)**2+b(2)**2))",
+      "pitch": "pitch0+(pitch1-pitch0)*u"
      }
     }
    }

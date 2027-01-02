@@ -403,16 +403,25 @@ public class PauseMenu : MonoBehaviour
         if (menuContainer == null) return;
         if (front) menuContainer.SetAsLastSibling();
         else menuContainer.SetSiblingIndex(containerIndex);
-        // (its own image doesn't take taps meanwhile, as the submenus do)
+        containerFront = front;
+        ContainerTaps();
+    }
+
+    // The container's own image takes taps only while the menu is open and
+    // the container isn't in front (there the submenus take them). With the
+    // menu closed it would take the taps meant for what it reaches over:
+    // the Previous arrow, and the scene behind it.
+    private void ContainerTaps()
+    {
+        if (menuContainer == null) return;
         var image = menuContainer.GetComponent<Graphic>();
-        if (image != null)
-        {
-            if (containerTakesTaps == null) containerTakesTaps = image.raycastTarget;
-            image.raycastTarget = !front && containerTakesTaps.Value;
-        }
+        if (image == null) return;
+        if (containerTakesTaps == null) containerTakesTaps = image.raycastTarget;
+        image.raycastTarget = GameIsPaused && !containerFront && containerTakesTaps.Value;
     }
 
     private bool? containerTakesTaps;
+    private bool containerFront;
 
 #if VIRTUE_DEV
     // Development builds: what a tap at the center of each shown button of
@@ -425,6 +434,12 @@ public class PauseMenu : MonoBehaviour
             if (part.activeInHierarchy && part.GetComponent<Button>() != null) targets.Add(part);
         if (currentActiveMenu != null && currentActiveMenu.transform.Find("Back") is Transform back && back.gameObject.activeInHierarchy)
             targets.Add(back.gameObject);
+        // (the scene arrows, while the menu is closed)
+        if (!GameIsPaused && arrowPrevious != null && arrowNext != null)
+        {
+            targets.Add(arrowPrevious.gameObject);
+            targets.Add(arrowNext.gameObject);
+        }
         if (menuContainer != null)
             UnityEngine.Debug.Log("DevTapCheck: container at " + menuContainer.GetSiblingIndex() + " of " + navigationMenu.transform.childCount
                 + " (home " + containerIndex + "), open " + (currentActiveMenu != null ? currentActiveMenu.name : "none"));
@@ -741,6 +756,7 @@ public class PauseMenu : MonoBehaviour
 
         LayOutForOrientation();
         UpdateSceneArrows();
+        ContainerTaps();
 
         // Swipes on the credits or the controls scroll them; they don't pause or resume;
         // touches in a file browser are its own (scrolling its list).

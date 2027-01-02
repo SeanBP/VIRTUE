@@ -83,9 +83,9 @@ namespace VirtueCore.Tours
             return new[] { (unityCoordinates ? w.x : -w.x) / s, w.y / s, w.z / s };
         }
 
-        // Optional: "orthographic" (or "ortho") shows the scene with an
-        // orthographic camera, looking from position toward focus, once the
-        // camera has arrived; anything else (or nothing) is perspective.
+        // "orthographic" (a file's "perspective": false) shows the scene
+        // with an orthographic camera, looking from position toward focus,
+        // once the camera has arrived; else perspective.
         public string projection = "perspective";
 
         // A world's scene without a "camera" (WorldTour): no camera is
@@ -98,14 +98,7 @@ namespace VirtueCore.Tours
         // follows them while the scene plays.
         [System.NonSerialized] public System.Func<double, double>[] movingPosition, movingFocus;
 
-        public bool IsOrthographic
-        {
-            get
-            {
-                string p = projection == null ? "" : projection.Trim().ToLowerInvariant();
-                return p == "orthographic" || p == "ortho";
-            }
-        }
+        public bool IsOrthographic => projection == "orthographic";
 
         // Orthographic zoom for this scene, sized from the camera's distance
         // to its focus the same way the Front/Side/Top views size it from

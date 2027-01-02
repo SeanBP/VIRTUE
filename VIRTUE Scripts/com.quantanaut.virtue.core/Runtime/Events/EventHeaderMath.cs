@@ -77,6 +77,36 @@ namespace VirtueCore.Events
             return (float)metres;
         }
 
+        // Radians per angle unit: the radian with any SI prefix ("mrad",
+        // "urad"; case matters there), or a named unit below, whose case
+        // doesn't: degrees, arcminutes (1/60 degree), arcseconds (1/3600)
+        // and milliarcseconds. None: degrees. Returns false for a name
+        // VIRTUE doesn't know, which counts as radians.
+        public static bool TryAngleUnitToRadians(string unit, out double radians)
+        {
+            const double Degree = Math.PI / 180.0;
+            string u = (unit ?? "").Trim();
+            if (u.Length == 0) { radians = Degree; return true; }
+            if (TrySiPrefixed(u, "rad", 0, out radians)) return true;
+            switch (u.ToLowerInvariant())
+            {
+                case "rad":
+                case "radian":
+                case "radians": radians = 1.0; return true;
+                case "deg":
+                case "degree":
+                case "degrees": radians = Degree; return true;
+                case "arcmin":
+                case "arcminute":
+                case "arcminutes": radians = Degree / 60.0; return true;
+                case "arcsec":
+                case "arcsecond":
+                case "arcseconds": radians = Degree / 3600.0; return true;
+                case "mas": radians = Degree / 3600000.0; return true;
+                default: radians = 1.0; return false;
+            }
+        }
+
         public static double EnergyUnitToScale(string unit)
         {
             return unit switch

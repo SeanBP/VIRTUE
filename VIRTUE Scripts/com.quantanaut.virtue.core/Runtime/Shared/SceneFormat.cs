@@ -3016,7 +3016,7 @@ namespace VirtueCore.Shared
         private const string TaggedOverrideKey = "\u0001override_defaults";
         private const string SceneTransitionKey = "\u0001transition";
         private const string TaggedTransitionKey = "\u0001transition_defaults";
-        private static readonly HashSet<string> CameraFields = new HashSet<string> { "position", "focus", "projection" };
+        private static readonly HashSet<string> CameraFields = new HashSet<string> { "position", "focus", "perspective" };
         private static readonly HashSet<string> PathCameraFields = new HashSet<string> { "position", "focus", "time" };
 
         private static Dictionary<string, object> CameraField(object v, string where)
@@ -3029,10 +3029,12 @@ namespace VirtueCore.Shared
                     throw new FormatException(where + ": a scene's camera is where the view stays; a timed camera is a path, given in the " +
                                               "scene's transition: \"transition\": {\"camera\": {\"time\": ..., \"position\": ..., \"focus\": ...}}");
                 if (!CameraFields.Contains(k))
-                    throw new FormatException(where + ": unknown camera setting \"" + k + "\" (position, focus, projection)");
+                    throw new FormatException(where + ": unknown camera setting \"" + k + "\" (position, focus, perspective)");
             }
-            if (cd.TryGetValue("projection", out object pv) && !(pv is string))
-                throw new FormatException(where + ": camera \"projection\" must be \"perspective\" or \"orthographic\"");
+            // ("perspective": false is an orthographic camera, sized by how
+            // far position is from focus; true, or none, a perspective one)
+            if (cd.TryGetValue("perspective", out object pv) && !(pv is bool))
+                throw new FormatException(where + ": camera \"perspective\" must be true or false");
             return (Dictionary<string, object>)DeepCopy(cd);
         }
 
@@ -3055,7 +3057,7 @@ namespace VirtueCore.Shared
                         foreach (string k in cd.Keys)
                             if (!PathCameraFields.Contains(k))
                                 throw new FormatException(where + ": unknown transition camera setting \"" + k + "\" (position, focus, time" +
-                                                          (k == "projection" ? "; a projection is the scene camera's" : "") + ")");
+                                                          (k == "perspective" ? "; \"perspective\" is the scene camera's" : "") + ")");
                         break;
                     case "info":
                         break;
@@ -3184,7 +3186,7 @@ namespace VirtueCore.Shared
         }
 
         // A camera as it plays: {"position", "focus"} (fixed, numbers), with
-        // "projection" kept.
+        // "projection": "orthographic" for "perspective": false.
         private static Dictionary<string, object> CompiledCamera(Dictionary<string, object> cam, Context cx, Func<Dictionary<string, object>> ps, string where)
         {
             var cd = (Dictionary<string, object>)DeepCopy(cam);
@@ -3195,7 +3197,7 @@ namespace VirtueCore.Shared
                     if (kv0 is string || kv0 is List<object>) cd[k] = cx.fn.KeyRef(kv0);
                 }
             var o = new Dictionary<string, object>();
-            if (cd.TryGetValue("projection", out object pj)) o["projection"] = pj;
+            if (cd.TryGetValue("perspective", out object pj) && pj is bool perspective && !perspective) o["projection"] = "orthographic";
             // A camera that changes with the scene's clock (formulas of t;
             // Sean 2027-01-01): "position" / "focus" are where it is at the
             // clock's 0, and "moving" keeps the formulas (the library's
@@ -5055,6 +5057,9 @@ namespace VirtueCore.Shared
                 col = cx.Array(col, 4, "color", where);
                 if (col is List<object> && AnyString(col)) c["color"] = Point(col, cx, leaf.parameters, where + ", color");
             }
+            // (a curve without one: DefaultThickness of the file's length
+            // unit, scaled from there on as a given one is)
+            if (!c.ContainsKey("thickness") && leaf.type.Trim().ToLowerInvariant() == "curve") c["thickness"] = DefaultThickness;
             if (c.TryGetValue("thickness", out object thk) && AnyString(thk))
                 c["thickness"] = thk is List<object> ? (object)Point(thk, cx, leaf.parameters, where + ", thickness")
                                                      : Fixed(thk, cx, leaf.parameters, "thickness", where);
@@ -5455,13 +5460,20 @@ namespace VirtueCore.Shared
             return ends;
         }
 
+        // A curve's "thickness" when neither it nor the file's defaults give
+        // one: in the file's length unit, and scaled with it, by the scene's
+        // scale and by an include, exactly as a given thickness is (Sean
+        // 2027-01-01; it was 0.04 m of the shown scene whatever the units).
+        public const double DefaultThickness = 0.05;
+
         private static double AngleRad(Dictionary<string, object> header)
         {
             if (header.TryGetValue("units", out object u) && u is Dictionary<string, object> units &&
                 units.TryGetValue("angle", out object a) && a is string s)
             {
-                s = s.Trim().ToLowerInvariant();
-                if (s == "rad" || s == "radian" || s == "radians") return 1.0;
+                // (one reading of the name for every reader: FileFormat's too)
+                VirtueCore.Events.EventHeaderMath.TryAngleUnitToRadians(s, out double radians);
+                return radians;
             }
             return Math.PI / 180.0;
         }
@@ -6365,6 +6377,10 @@ namespace VirtueCore.Shared
                         o["position"] = leaf.position != null ? Inline(leaf.position, cx, ref usesTime) : new List<object> { 0.0, 0.0, 0.0 };
                     }
                     if (o.TryGetValue("size", out object sz)) o["size"] = Inline(cx.Array(sz, 0, "size", where), cx, ref usesTime);
+                    // (none: 1, as a spheroid that doesn't change has -- one
+                    // default for every spheroid, Sean 2027-01-01; the loader's
+                    // own were 100 for a particle and 0 for a hit)
+                    else o["size"] = 1.0;
                     break;
                 }
                 case "hexahedron":
@@ -6468,13 +6484,13 @@ namespace VirtueCore.Shared
                             for (int i = 1; i < n; i++) at[i - 1] = i / (double)n;
                             o["middle"] = new List<object>(CurveAt(leaf, cx, where, true, at, out _, own));
                         }
-                        if (leaf.fields.TryGetValue("thickness", out object th)) o["thickness"] = Inline(th, cx, ref usesTime);
+                        o["thickness"] = leaf.fields.TryGetValue("thickness", out object th) ? Inline(th, cx, ref usesTime) : DefaultThickness;
                     }
                     else
                     {
                         kind = "tracks";
                         o["path"] = PathOf(leaf.position, cx, ref usesTime);
-                        if (leaf.fields.TryGetValue("thickness", out object th)) o["width"] = Inline(th, cx, ref usesTime);
+                        o["width"] = leaf.fields.TryGetValue("thickness", out object th) ? Inline(th, cx, ref usesTime) : DefaultThickness;
                         if (leaf.fields.TryGetValue("segment", out object sg)) o["segment"] = Fixed(sg, cx, leaf.parameters, "segment", where);
                     }
                     break;

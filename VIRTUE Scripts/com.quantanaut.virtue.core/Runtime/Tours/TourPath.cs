@@ -179,8 +179,10 @@ namespace VirtueCore.Tours
             return Keyframes.FromJson(dict, 3, where);
         }
 
-        private static readonly Regex Indexed = new Regex(@"\b(position|focus)\s*\[\s*(\d+)\s*\]\s*\[\s*(\d+)\s*\]", RegexOptions.CultureInvariant);
-        private static readonly Regex TimeIndex = new Regex(@"\btime\s*\[\s*(\d+)\s*\]", RegexOptions.CultureInvariant);
+        // (an index may come in brackets of its own: a function's parameter
+        // used as one -- position[0][k] called with 0 -- arrives as "(0)")
+        private static readonly Regex Indexed = new Regex(@"\b(position|focus)\s*\[[\s(]*(\d+)[\s)]*\]\s*\[[\s(]*(\d+)[\s)]*\]", RegexOptions.CultureInvariant);
+        private static readonly Regex TimeIndex = new Regex(@"\btime\s*\[[\s(]*(\d+)[\s)]*\]", RegexOptions.CultureInvariant);
 
         // position[a][b], focus[a][b] and time[a] as the names Bind gives.
         private static string Names(string text, string where)

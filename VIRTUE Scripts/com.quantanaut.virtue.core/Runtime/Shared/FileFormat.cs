@@ -92,8 +92,7 @@ namespace VirtueCore.Shared
                     case "energy" when energy: header["energy_unit"] = s; break;
                     case "angle":
                         // (a name VIRTUE doesn't know: radians)
-                        string a = s.Trim().ToLowerInvariant();
-                        radiansPerAngle = a == "deg" || a == "degree" || a == "degrees" ? Math.PI / 180.0 : 1.0;
+                        VirtueCore.Events.EventHeaderMath.TryAngleUnitToRadians(s, out radiansPerAngle);
                         break;
                     default:
                         throw new FormatException(where + ": unknown unit \"" + kv.Key + "\"");
