@@ -113,9 +113,13 @@ public class OrientationControl : MonoBehaviour
                 Screen.orientation = ScreenOrientation.LandscapeRight;
         }
 
-        // The view is left to the tour or VR mode while they run.
-        bool portrait = Screen.height > Screen.width;
-        if (busy || portrait == wasPortrait) return;
+        // The view is left to VR mode while it runs. A tour's is the
+        // landscape view, set as it starts: one that started with the phone
+        // upright used to keep the wider portrait view all the way through,
+        // every scene far smaller than its camera was made for.
+        if (vr != null && vr.IsActive) return;
+        bool portrait = Screen.height > Screen.width && !busy;
+        if (portrait == wasPortrait) return;
         wasPortrait = portrait;
         if (view == null) view = Camera.main;
         if (view != null) view.fieldOfView = portrait ? PortraitFov() : baseFov;
