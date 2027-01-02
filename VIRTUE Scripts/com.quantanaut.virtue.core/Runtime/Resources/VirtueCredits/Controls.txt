@@ -1,12 +1,12 @@
 ?desktop,lite # Fly Mode (Camera Menu)
 ?desktop,lite Mouse :: Look around (menu closed)
-?desktop,lite W A S D, arrows :: Move forward, left, back and right
+?desktop,lite W A S D :: Move forward, left, back and right
 ?desktop Space :: Move up, or jump with gravity on
 ?lite Space :: Move up
 ?desktop,lite Shift :: Move down
 ?desktop,lite R :: Free or lock the cursor (menu closed)
 ?desktop,lite # Front, Side and Top Views
-?desktop,lite W A S D, arrows :: Pan
+?desktop,lite W A S D :: Pan
 ?desktop,lite Shift :: Zoom in
 ?desktop,lite Space :: Zoom out
 ?desktop,lite # Circle Camera (Camera Menu)
@@ -29,11 +29,10 @@
 ?desktop,lite H :: Show or hide the HUD
 ?desktop,lite F :: Enter or exit fullscreen
 ?desktop V :: Mute or unmute the music
-?desktop,lite # Tours
+?desktop,lite # Scenes
 ?desktop,lite Right arrow :: Next scene
 ?desktop,lite Left arrow :: Previous scene
 ?desktop,lite Down arrow :: Replay the scene
-?desktop,lite Up arrow :: Restart the tour
 ?desktop,lite # Screenshots and Videos
 ?desktop,lite P :: Take a screenshot (Recorder open)
 ?desktop,lite C :: Start or stop recording (Recorder open)

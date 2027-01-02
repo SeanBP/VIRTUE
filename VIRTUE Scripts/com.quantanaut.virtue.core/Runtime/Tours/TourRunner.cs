@@ -215,7 +215,8 @@ namespace VirtueCore.Tours
         //   - Path: the parts fade and the camera follows the path from
         //     wherever it is to the scene's camera.
         // After a move its animated objects start on arrival. Pressed
-        // mid-move: on from the scene being approached.
+        // mid-move: on from the scene being approached. The scene's screen
+        // objects and text show from the press in every case.
         private IEnumerator WorldGo(int dir)
         {
             if (Stop < 0) yield break;
@@ -226,6 +227,9 @@ namespace VirtueCore.Tours
             Moving = true;
             Stop = from;
             TourScene s = scenes[target];
+            // (its screen objects and text show from the press, whatever the
+            // arrival: pressing ahead shows each scene's at once)
+            VirtueCore.SceneLoading.EventLoaderBase.HudAhead = s.event_settings != null ? s.event_settings.index : -1;
             WorldArrival a = s.arrival ?? new WorldArrival();
             bool free = IsFree(target);
 #if VIRTUE_DEV

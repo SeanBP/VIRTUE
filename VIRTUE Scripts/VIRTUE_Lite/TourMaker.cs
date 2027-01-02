@@ -766,12 +766,15 @@ public class TourMaker : MonoBehaviour, ITourStage
         if (runner == null) return;
         Run(runner.Back());
     }
-    // The arrow keys step through scenes while a scene's camera holds the
-    // view (they fly the camera when it is the user's): Right and Left as
-    // Next and Previous, Down as Replay.
+    // The arrow keys step through a file's scenes, whoever has the camera:
+    // Right and Left as Next and Previous, Down as Replay. (The camera
+    // flies on W, A, S and D alone: the project's Horizontal and Vertical
+    // axes have no arrow keys. Sean 2027-01-01.) Not while a file browser is
+    // open or a text box is being typed in: the keys are its own there.
     void Update()
     {
         if (!inTour || !TourActive) return;
+        if (FileBrowser.IsOpen || TypingText()) return;
         if (!worldTour)
         {
             // (an old tour)
@@ -781,9 +784,18 @@ public class TourMaker : MonoBehaviour, ITourStage
             if (Input.GetKeyDown(KeyCode.DownArrow)) ReplayScene();
             return;
         }
-        if (!CameraHeld || eventLoader == null) return;
+        if (eventLoader == null) return;
         if (Input.GetKeyDown(KeyCode.RightArrow)) eventLoader.NextEvent();
         if (Input.GetKeyDown(KeyCode.LeftArrow)) eventLoader.PreviousEvent();
         if (Input.GetKeyDown(KeyCode.DownArrow)) eventLoader.AnimateHits();
+    }
+
+    private static bool TypingText()
+    {
+        var system = UnityEngine.EventSystems.EventSystem.current;
+        GameObject selected = system != null ? system.currentSelectedGameObject : null;
+        if (selected == null) return false;
+        if (selected.GetComponent<InputField>() is InputField field && field.isFocused) return true;
+        return selected.GetComponent<TMP_InputField>() is TMP_InputField tmp && tmp.isFocused;
     }
 }

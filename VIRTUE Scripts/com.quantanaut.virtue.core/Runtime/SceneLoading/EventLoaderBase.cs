@@ -719,6 +719,14 @@ namespace VirtueCore.SceneLoading
             tourView = view;
         }
 
+        // The scene a step is heading for (TourRunner sets it as Next or
+        // Previous is pressed), -1 for none: its screen objects and text show
+        // from the press, not from the camera's arrival, so pressing ahead a
+        // few times shows each scene's at once (Sean 2027-01-01). Cleared
+        // when that scene becomes the one playing, and with the file.
+        public static int HudAhead = -1;
+        private int HudScene => ScenesPlaying && HudAhead >= 0 ? HudAhead : iEvt;
+
         private void ShowHud()
         {
             if (!hudReady)
@@ -744,7 +752,8 @@ namespace VirtueCore.SceneLoading
             bool hudOff = inTour ? tourView == null || !tourView.hud : tourView != null && !tourView.hud;
             if (!loadingEvent && !Quiet && !hudOff)
             {
-                Event_Data d = eventPlayback != null && iEvt >= 0 && iEvt < eventPlayback.Length ? eventPlayback[iEvt] : null;
+                int shown = HudScene;
+                Event_Data d = eventPlayback != null && shown >= 0 && shown < eventPlayback.Length ? eventPlayback[shown] : null;
                 json = hasEventContent ? d?.hud_json : headerHud;
             }
             VirtueCore.Shared.EventHud.Show(json, tourView?.hide);
@@ -832,9 +841,15 @@ namespace VirtueCore.SceneLoading
         public void StepEvent(EventSettings settings)
         {
             if (settings == null || loadingEvent || hitObjects == null || settings.index < 0 || settings.index >= hitObjects.Length) return;
-            // (something still being cleared: once it has been)
+            // (something still being cleared: once it has been -- and whether
+            // it plays then is whether this one was playing, as after a move)
             if (activeCoroutines != 0)
             {
+                if (!stepCleared)
+                {
+                    stepCleared = true;
+                    stepResume = animating;
+                }
                 AnimateEvent(settings);
                 return;
             }
@@ -847,6 +862,7 @@ namespace VirtueCore.SceneLoading
             }
             StartCoroutine(ClearHitsCoroutine(iEvt));
             iEvt = settings.index;
+            HudAhead = -1;
             ApplyStop(settings.filtered ? settings : null);
             if (animating) RestartClock();
         }
@@ -905,6 +921,7 @@ namespace VirtueCore.SceneLoading
                 tourLoop = settings.loop;
             }
 
+            HudAhead = -1;
             if (settings.index != -1)
             {
                 iEvt = settings.index;
@@ -1047,6 +1064,7 @@ namespace VirtueCore.SceneLoading
                 ApplyStop(null);
             }
             stepCleared = false;
+            HudAhead = -1;
             if (!inTour) loadedWorld = null;
 
             if (activeLoadCoroutine != null)
@@ -1759,7 +1777,7 @@ namespace VirtueCore.SceneLoading
                 ApplyEventUnits(iEvt);
                 // Another file loaded since the platformer's: no longer quiet.
                 if (quietFile != null && !Quiet) quietFile = null;
-                if (!inTour) ShowInfo(ShownInfo(iEvt));
+                if (!inTour) ShowInfo(ShownInfo(HudScene));
                 ShowHud();
 
                 if (colorOn)
@@ -1929,9 +1947,12 @@ namespace VirtueCore.SceneLoading
 
         public void NextEvent()
         {
+            // (a file's scenes: the stepper takes every press, also one made
+            // while the scene before is still being cleared or the camera is
+            // on its way -- pressing ahead goes on from the scene headed for)
+            if (!loadingEvent && ScenesPlaying && SceneStep != null && SceneStep(1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
-                if (ScenesPlaying && SceneStep != null && SceneStep(1)) return;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt++;
                 if (iEvt == hitObjects.Length)
@@ -1952,9 +1973,9 @@ namespace VirtueCore.SceneLoading
 
         public void PreviousEvent()
         {
+            if (!loadingEvent && ScenesPlaying && SceneStep != null && SceneStep(-1)) return;
             if (activeCoroutines == 0 && loadingEvent == false)
             {
-                if (ScenesPlaying && SceneStep != null && SceneStep(-1)) return;
                 StartCoroutine(ClearHitsCoroutine(iEvt));
                 iEvt--;
                 if (iEvt == -1)

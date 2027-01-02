@@ -305,7 +305,29 @@ public class PauseMenu : MonoBehaviour
             right = logo.InverseTransformPoint(corners[2]).x;
         }
         float width = (right - left - gap) * 0.5f;
-        float y = logo.rect.yMax + gap + height * 0.5f;
+        // (above the logo as drawn: its picture is clear above and below the
+        // logo -- over a quarter of its height each -- so the box's own top
+        // would leave empty space under the buttons. The picture's outline
+        // mesh gives the drawn part's top.)
+        float logoTop = logo.rect.yMax;
+        var picture = logo.GetComponent<UnityEngine.UI.Image>();
+        Sprite sprite = picture != null ? picture.sprite : null;
+        if (sprite != null && sprite.rect.width > 0f && sprite.rect.height > 0f)
+        {
+            float drawn = picture.preserveAspect
+                ? Mathf.Min(logo.rect.height, logo.rect.width * sprite.rect.height / sprite.rect.width)
+                : logo.rect.height;
+            float top = 1f;   // the drawn part's top, as a fraction of the picture's height
+            Vector2[] outline = sprite.vertices;
+            if (outline != null && outline.Length > 0)
+            {
+                float highest = float.MinValue;
+                foreach (Vector2 v in outline) highest = Mathf.Max(highest, v.y);
+                top = Mathf.Clamp01((highest * sprite.pixelsPerUnit + sprite.pivot.y) / sprite.rect.height);
+            }
+            logoTop = logo.rect.center.y + (top - 0.5f) * drawn;
+        }
+        float y = logoTop + gap + height * 0.5f;
         Sprite triangle = VirtueCore.Shared.TourArrowButtons.MakeIcon(false);
         arrowPrevious = MakeSceneArrow(previous, hr, "Previous Arrow", triangle, true, scale, new Vector2(left + width * 0.5f, y), new Vector2(width, height));
         arrowNext = MakeSceneArrow(next, hr, "Next Arrow", triangle, false, scale, new Vector2(right - width * 0.5f, y), new Vector2(width, height));
@@ -322,7 +344,7 @@ public class PauseMenu : MonoBehaviour
                     pr.GetWorldCorners(corners);
                     foot = Mathf.Min(foot, logo.InverseTransformPoint(corners[0]).y);
                 }
-            float up = logo.rect.yMax + height + 2f * gap - foot;
+            float up = logoTop + height + 2f * gap - foot;
             foreach (Transform part in hint)
                 if (part is RectTransform pr) pr.anchoredPosition += new Vector2(0f, up);
         }
@@ -738,44 +760,88 @@ public class PauseMenu : MonoBehaviour
         {
             Touch touch = Input.GetTouch(0);
 
-            // Check if the touch is within the bounds of the swipeAreaImage
-            if (RectTransformUtility.RectangleContainsScreenPoint(swipeAreaImage, touch.position))
+            // A swipe starts on the logo, the scene arrows or the "Menu"
+            // hint (InSwipeArea) and may leave them on its way.
+            if (touch.phase == TouchPhase.Began)
             {
-                if (touch.phase == TouchPhase.Began)
+                touchStartPos = touch.position;
+                isSwiping = InSwipeArea(touch.position);
+            }
+            else if (touch.phase == TouchPhase.Moved && isSwiping)
+            {
+                // (a tap's small wander is no swipe: a tap on a scene arrow
+                // would open the menu instead of stepping the scene)
+                Vector2 swipeDelta = touch.position - touchStartPos;
+                if (swipeDelta.magnitude >= SwipePixels)
                 {
-                    // Store the touch starting position when the user touches down
-                    touchStartPos = touch.position;
-                    isSwiping = true;
-                }
-                else if (touch.phase == TouchPhase.Moved && isSwiping)
-                {
-                    // Check if it's a swipe, compare to the initial touch position
-                    Vector2 swipeDelta = touch.position - touchStartPos;
-
-                    // If the swipe is detected vertically, check if it is up or down
-                    if (Mathf.Abs(swipeDelta.x) < Mathf.Abs(swipeDelta.y)) // Ensure it's mostly vertical
+                    if (Mathf.Abs(swipeDelta.x) < Mathf.Abs(swipeDelta.y)) // mostly vertical
                     {
-                        if (swipeDelta.y > 0)  // Swipe up
-                        {
-                            if (!GameIsPaused)
-                            {
-                                Pause();
-                            }
-                        }
-                        else if (swipeDelta.y < 0)  // Swipe down
-                        {
-                            if (GameIsPaused)
-                            {
-                                Resume();
-                            }
-                        }
-                        isSwiping = false;  // Once a swipe is detected, stop detecting further moves
+                        if (swipeDelta.y > 0 && !GameIsPaused) Pause();        // up
+                        else if (swipeDelta.y < 0 && GameIsPaused) Resume();   // down
                     }
+                    isSwiping = false;  // decided: no further moves of this touch count
                 }
             }
+            else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                isSwiping = false;
         }
+        else isSwiping = false;
 
 
+    }
+
+    // How far a touch moves before it counts as a swipe: a tenth of an inch.
+    private static float SwipePixels => 0.1f * (Screen.dpi > 0f ? Screen.dpi : 160f);
+
+    // Where a menu swipe may start: one box holding the scene's swipe box
+    // around the logo, the scene arrows above the logo and, until the menu's
+    // first opening, the "Menu" hint over them (its height only: the word's
+    // own box runs on far to its right). The canvas is an overlay, so world
+    // corners are screen points, as for the swipe box's own test. A touch
+    // that starts here doesn't move the camera (PlayerController).
+    public bool InSwipeArea(Vector2 screenPoint)
+    {
+        if (swipeAreaImage == null) return false;
+        var corners = new Vector3[4];
+        swipeAreaImage.GetWorldCorners(corners);
+        float xMin = corners[0].x, yMin = corners[0].y, xMax = corners[2].x, yMax = corners[2].y;
+        foreach (Button arrow in new[] { arrowPrevious, arrowNext })
+        {
+            if (arrow == null) continue;
+            ((RectTransform)arrow.transform).GetWorldCorners(corners);
+            xMin = Mathf.Min(xMin, corners[0].x); xMax = Mathf.Max(xMax, corners[2].x);
+            yMin = Mathf.Min(yMin, corners[0].y); yMax = Mathf.Max(yMax, corners[2].y);
+        }
+        if (swiper != null && swiper.activeInHierarchy)
+            foreach (Transform part in swiper.transform)
+                if (part is RectTransform pr && part.gameObject.activeInHierarchy)
+                {
+                    pr.GetWorldCorners(corners);
+                    yMin = Mathf.Min(yMin, corners[0].y); yMax = Mathf.Max(yMax, corners[2].y);
+                }
+        return screenPoint.x >= xMin && screenPoint.x <= xMax && screenPoint.y >= yMin && screenPoint.y <= yMax;
+    }
+
+    // Development check (DevClicks "PauseMenu.LogSwipeArea()"): whether a
+    // swipe may start at the middle of the logo, of each scene arrow and of
+    // each part of the "Menu" hint, and at the middle of the screen (no).
+    private void LogSwipeArea()
+    {
+        var parts = new List<RectTransform> { logo, swipeAreaImage };
+        if (arrowPrevious != null) parts.Add((RectTransform)arrowPrevious.transform);
+        if (arrowNext != null) parts.Add((RectTransform)arrowNext.transform);
+        if (swiper != null) foreach (Transform part in swiper.transform) parts.Add(part as RectTransform);
+        var line = new System.Text.StringBuilder("[SwipeArea] " + Screen.width + "x" + Screen.height);
+        var corners = new Vector3[4];
+        foreach (RectTransform part in parts)
+        {
+            if (part == null) continue;
+            part.GetWorldCorners(corners);
+            Vector2 middle = (corners[0] + corners[2]) * 0.5f;
+            line.Append($"; {part.name} ({middle.x:0},{corners[0].y:0}-{corners[2].y:0}) {InSwipeArea(middle)}");
+        }
+        line.Append("; screen middle " + InSwipeArea(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f)));
+        UnityEngine.Debug.Log(line.ToString());
     }
 
     // ---- HUD corner tap ----

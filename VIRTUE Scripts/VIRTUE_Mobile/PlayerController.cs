@@ -607,9 +607,21 @@ public class PlayerController : MonoBehaviour
             Touch touch = Input.GetTouch(i);
             if (touch.phase != TouchPhase.Began) continue;
             uiTouches.Remove(touch.fingerId);
-            if (VirtueCore.Shared.FileBrowser.IsOpen || VirtueCore.Shared.CreditsView.IsOpen || IsTouchOverUIElement(touch))
+            if (VirtueCore.Shared.FileBrowser.IsOpen || VirtueCore.Shared.CreditsView.IsOpen || IsTouchOverUIElement(touch)
+                || StartsMenuSwipe(touch.position))
                 uiTouches.Add(touch.fingerId);
         }
+    }
+
+    // A touch that may become the menu swipe is the menu's too: on the logo,
+    // the scene arrows above it and the "Menu" hint, and in the gaps between
+    // them (PauseMenu.InSwipeArea).
+    private PauseMenu menuForSwipes;
+
+    private bool StartsMenuSwipe(Vector2 position)
+    {
+        if (menuForSwipes == null) menuForSwipes = FindAnyObjectByType<PauseMenu>(FindObjectsInactive.Include);
+        return menuForSwipes != null && menuForSwipes.InSwipeArea(position);
     }
 
     // Raises an orbiting camera to at least this height (metres), for models
